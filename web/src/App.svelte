@@ -10,6 +10,7 @@
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import ConfigPanel from './components/ConfigPanel.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
   import {
     upsertNotification, markAllRead, dismiss, whenText,
@@ -774,27 +775,7 @@
             </div>
           </div>
         {:else if r.tab === 'config'}
-          <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4 space-y-3">
-            {#each CONFIG_GROUPS as g}
-            <details open={g.open} class='mb-2'>
-              <summary class='text-[13px] font-medium cursor-pointer py-1'>{g.name} ({g.items.length})</summary>
-              <div class='space-y-2 pt-2'>
-                {#each g.items as it}
-                  <div class='flex items-center gap-2 text-[12.5px]'>
-                    <span class='w-32 text-[var(--dim)]'>{it.label}</span>
-                    {#if it.type==='switch'}
-                      <span class='font-mono'>{it.value?'开':'关'}</span>
-                    {:else}
-                      <span class='font-mono'>{it.value}{it.unit?' '+it.unit:''}</span>
-                    {/if}
-                    {#if it.restart}<span class='text-[10px] px-1 py-0.5 rounded bg-[var(--amber)]/20 text-[var(--amber)]'>需重启</span>{/if}
-                  </div>
-                {/each}
-              </div>
-            </details>
-          {/each}
-            <p class="text-[12px] text-[var(--dim2)]">配置页（schema 驱动表单）— 见 prototype 深链 #/a/datengu/config。M0 仅占位，M2 实现。</p>
-          </div>
+          <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast} />
         {:else if r.tab === 'history'}
           <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
             <div class="text-[13px] font-medium mb-3">运行记录</div>

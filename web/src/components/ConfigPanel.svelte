@@ -1,0 +1,249 @@
+<script lang="ts">
+  /**
+   * 配置页：schema 驱动表单（UI-SPEC §4.5）
+   *
+   * 三层结构：[搜索] [预设] [原始 JSON]
+   *           ▾ 分组（默认展开常用，其余折叠）
+   *           sticky 底部批次条：已应用 / 需重启
+   */
+  import ConfigRow from './ConfigRow.svelte';
+  import {
+    flatten, isEnabled, validateItem, diffPending, applyPreset,
+    presetNames, matchItems,
+    type SchemaItem, type SchemaGroup, type FormSchema, type PendingChange,
+  } from '../lib/form';
+  import { API_BASE } from '../lib/commands';
+
+  let {
+    aid,
+    accName,
+    onpublish,
+  }: { aid: string; accName: string; onpublish: (msg: string) => void } = $props();
+
+  let schema = $state<FormSchema | null>(null);
+  let loading = $state(true);
+  let loadError = $state<string | null>(null);
+
+  let values = $state<Record<string, unknown>>({});
+  let baseline = $state<Record<string, unknown>>({});
+  let rev = $state('');
+
+  let q = $state('');
+  let openGroups = $state<Set<string>>(new Set());
+  let appliedPreset = $state<Record<string, string>>({});
+  let saving = $state(false);
+  let showRaw = $state(false);
+
+  const items = $derived<Record<string, SchemaItem>>(schema ? flatten(schema.groups) : {});
+
+  const pending = $derived<PendingChange[]>(diffPending(items, baseline, values));
+  const errors = $derived.by(() => {
+    const out: Record<string, string> = {};
+    for (const [k, it] of Object.entries(items)) {
+      if (!isEnabled(it, values)) continue;
+      const e = validateItem(it, values[k]);
+      if (e) out[k] = e;
+    }
+    return out;
+  });
+  const hitGroups = $derived(schema ? matchItems(schema.groups, q) : []);
+  const presets = $derived(presetNames(items));
+
+  async function load() {
+    loading = true;
+    loadError = null;
+    try {
+      const [sr, cr] = await Promise.all([
+        fetch(`${API_BASE}/api/schema/tasks`),
+        fetch(`${API_BASE}/api/accounts/${aid}/config`),
+      ]);
+      if (!sr.ok) throw new Error((await sr.json())?.detail?.message ?? '读取 schema 失败');
+      schema = await sr.json();
+      const cfg = cr.ok ? await cr.json() : { values: {}, rev: '' };
+
+      // 用 schema 默认值打底，再用账号已保存值覆盖
+      const merged: Record<string, unknown> = {};
+      for (const [k, it] of Object.entries(flatten(schema!.groups))) merged[k] = it.value;
+      for (const [k, v] of Object.entries(cfg.values ?? {})) {
+        for (const sk of Object.keys(merged)) if (sk.endsWith(`.${k}`)) merged[sk] = v;
+      }
+      values = merged;
+      baseline = { ...merged };
+      rev = cfg.rev ?? '';
+
+      // 默认展开：常用组 + 前两个
+      const ids = schema!.groups.map((g) => g.id);
+      openGroups = new Set(ids.slice(0, 2));
+    } catch (e: any) {
+      loadError = String(e?.message ?? e);
+    } finally {
+      loading = false;
+    }
+  }
+
+  $effect(() => {
+    if (aid) load();
+  });
+
+  function toggleGroup(id: string) {
+    const next = new Set(openGroups);
+    next.has(id) ? next.delete(id) : next.add(id);
+    openGroups = next;
+  }
+
+  function usePreset(name: string) {
+    const patch = applyPreset(items, name);
+    if (!Object.keys(patch).length) {
+      onpublish(`没有配置项支持预设「${name}」`);
+      return;
+    }
+    values = { ...values, ...patch };
+    appliedPreset = { ...appliedPreset, [name]: name };
+    onpublish(`已套用「${name}」（${Object.keys(patch).length} 项），可撤销`);
+  }
+
+  function undoPreset(name: string) {
+    // 整体回滚：恢复 baseline 里对应的值
+    const patch: Record<string, unknown> = {};
+    for (const k of Object.keys(values)) patch[k] = baseline[k];
+    values = patch;
+    const { [name]: _, ...rest } = appliedPreset;
+    appliedPreset = rest;
+    onpublish(`已撤销「${name}」`);
+  }
+
+  async function save() {
+    const bad = Object.keys(errors);
+    if (bad.length) {
+      onpublish(`${bad.length} 项校验未通过，已定位到第一项`);
+      document.querySelector(`[data-key="${bad[0]}"]`)?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (!pending.length) return;
+    saving = true;
+    try {
+      const payload: Record<string, unknown> = {};
+      for (const c of pending) payload[c.key] = c.to;
+      const r = await fetch(`${API_BASE}/api/accounts/${aid}/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: payload, base_rev: rev }),
+      });
+      if (r.status === 409) {
+        const d = (await r.json()).detail;
+        onpublish(`配置已在别处被修改（${d?.message ?? '版本冲突'}），请刷新`);
+        return;
+      }
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        onpublish(`保存失败：${d?.detail?.message ?? r.status}`);
+        return;
+      }
+      const res = await r.json();
+      baseline = { ...values };
+      rev = res.rev;
+      const nRestart = pending.filter((c) => c.requiresRestart).length;
+      onpublish(nRestart ? `已保存 ${res.applied.length} 项，其中 ${nRestart} 项需重启任务后生效` : `已保存 ${res.applied.length} 项`);
+    } finally {
+      saving = false;
+    }
+  }
+
+  function discard() {
+    values = { ...baseline };
+    appliedPreset = {};
+    onpublish('已放弃未保存的改动');
+  }
+</script>
+
+<div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+  {#if loading}
+    <div class="space-y-2">
+      {#each Array(6) as _}<div class="h-8 rounded bg-[var(--panel2)] animate-pulse"></div>{/each}
+    </div>
+  {:else if loadError}
+    <div class="text-[12.5px] text-[var(--red)]">
+      读不到配置 schema：{loadError}
+      <div class="text-[11px] text-[var(--dim2)] mt-1">
+        需要 gateway 以 <code class="font-mono">OAS_ROOT</code> 指向 OAS 仓库启动。
+      </div>
+    </div>
+  {:else if schema}
+    <!-- 工具条 -->
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <input
+        bind:value={q}
+        class="flex-1 min-w-[160px] text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] outline-none focus:border-[var(--blue)]"
+        placeholder="搜索参数…"
+      />
+      {#each presets as p}
+        <button
+          class="text-[11.5px] px-2 py-1 rounded-md border border-[var(--line)] {appliedPreset[p] ? 'bg-[var(--panel2)] text-[var(--text)]' : 'text-[var(--dim)]'}"
+          onclick={() => (appliedPreset[p] ? undoPreset(p) : usePreset(p))}
+        >{appliedPreset[p] ? '撤销 ' : ''}{p}</button>
+      {/each}
+      <button class="text-[11.5px] px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={() => (showRaw = !showRaw)}>
+        {showRaw ? '收起原始 JSON' : '原始 JSON'}
+      </button>
+    </div>
+
+    {#if showRaw}
+      <pre class="text-[11px] font-mono bg-[var(--panel2)] rounded-lg p-3 max-h-[40vh] overflow-auto mb-3">{JSON.stringify(baseline, null, 2)}</pre>
+    {/if}
+
+    <!-- 分组 -->
+    <div class="space-y-1">
+      {#each schema.groups as g}
+        {@const matching = hitGroups.find((h) => h.groupId === g.id)}
+        {@const open = openGroups.has(g.id) || !!matching}
+        <div class="rounded-lg border border-[var(--line)]">
+          <button class="w-full flex items-center gap-2 px-3 py-2 text-left" onclick={() => toggleGroup(g.id)}>
+            <span class="text-[11px] text-[var(--dim2)]">{open ? '▾' : '▸'}</span>
+            <span class="text-[12.5px] font-medium">{g.name}</span>
+            <span class="text-[10.5px] text-[var(--dim2)]">({g.items.length})</span>
+            <div class="flex-1"></div>
+            {#if matching}<span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--amber)]/20 text-[var(--amber)]">命中 {matching.keys.length}</span>{/if}
+          </button>
+          {#if open}
+            <div class="px-3 pb-2">
+              {#each g.items as it}
+                {@const enabled = isEnabled(it, values)}
+                <div data-key={it.key}>
+                  <ConfigRow
+                    item={it}
+                    value={values[it.key]}
+                    error={errors[it.key] ?? null}
+                    disabled={!enabled}
+                    onchange={(v) => (values = { ...values, [it.key]: v })}
+                  />
+                  {#if !enabled}
+                    <div class="text-[10.5px] text-[var(--dim2)] -mt-1 pb-1">依赖项未开启，此项已置灰</div>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+        </div>
+      {/each}
+    </div>
+
+    <!-- sticky 批次条 -->
+    {#if pending.length}
+      {@const nRestart = pending.filter((c) => c.requiresRestart).length}
+      <div class="sticky bottom-0 mt-3 -mx-4 -mb-4 px-4 py-2.5 bg-[var(--panel2)] border-t border-[var(--line2)] flex flex-wrap items-center gap-2">
+        <span class="text-[12px]">
+          待保存 <b class="font-mono">{pending.length}</b> 项
+          {#if nRestart}<span class="text-[var(--amber)]">· {nRestart} 项需重启后生效</span>{/if}
+          {#if Object.keys(errors).length}<span class="text-[var(--red)]">· {Object.keys(errors).length} 项有误</span>{/if}
+        </span>
+        <div class="flex-1"></div>
+        <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={discard}>放弃</button>
+        <button
+          class="text-[12px] px-3 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
+          disabled={saving || Object.keys(errors).length > 0}
+          onclick={save}
+        >{saving ? '保存中…' : '保存'}</button>
+      </div>
+    {/if}
+  {/if}
+</div>

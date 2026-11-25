@@ -500,3 +500,103 @@ web/tests/run.sh     3 组全过（timeline / points / keys+notif，共 60+ 断�
 ```
 
 前端测试已从 `/tmp` 固化到 `web/tests/`，带 `run.sh`。
+
+
+---
+
+## 14. M2：schema 驱动配置
+
+### 数据源：读 OAS 的构建产物，不重写解析
+
+`module/config/argument/args.json` 是 OAS 自己生成的产物（57 组 / 1200+ 字段原值）。
+重新解析 `argument.yaml` 必然与上游漂移，所以 gateway 只做**投影**：
+
+```
+args.json  ──project──▶  FormSchema { rev, groups[] }
+```
+
+真实结构是**三层**（这点踩过）：
+
+```json
+{ "<任务组>": { "<子组>": { "<字段>": { "type","value","option","display","validate" } } } }
+```
+
+初版按两层解析，结果 0 组 0 字段。修正后得到 **174 组 / 770 字段**。
+
+### 类型归一化
+
+OAS 的 7 种原始类型 → 契约的 5 种 widget：
+
+| OAS | FormSchema | 说明 |
+|---|---|---|
+| `checkbox` | `switch` | |
+| `select` | `select` | option 已内联在 args.json（394 个里只有 12 个是引用形式） |
+| `input` + 数字值 | `number` | 按 value 的类型推断 |
+| `input` + 字符串 | `text` | |
+| `datetime` | `time` | `YYYY-MM-DD HH:MM:SS` |
+| `textarea` | `text` | |
+| `storage` / `lock` / `Command` | 不渲染 | 调度器内部量，显示无意义 |
+
+`display: disabled` → 置灰不让改；`display: hide` → 不渲染。
+
+### REST
+
+| 端点 | 语义 |
+|---|---|
+| `GET /api/schema/tasks` | FormSchema（带 mtime 缓存，args.json 更新自动失效） |
+| `GET /api/accounts/{id}/config` | `{values, rev, exists}` |
+| `PUT /api/accounts/{id}/config` | `{values, base_rev}`；冲突 → `409 REV_CONFLICT` + `server_values` |
+
+写入规则：
+- 未知 key → 进 `rejected`，不落盘
+- 数字字段收到非数字 → 拒绝
+- **全部被拒时不写文件**（否则白白改 rev，让别的写入者误判冲突——这个 bug 修过）
+- 写回时按 key 路径重建**嵌套结构**，与 OAS 配置文件格式一致
+
+### 前端
+
+- 通用渲染器 `ConfigRow.svelte`：5 种 widget，**依赖不满足时置灰而非隐藏**（UI-SPEC §4.5）
+- 就地校验：红字说明，不阻塞其他参数编辑
+- 搜索：命中即临时展开所有相关分组并标记「命中 N」
+- 预设：一键套用，可整体撤销（恢复 baseline）
+- 批次条：sticky 底部，显示「待保存 N 项 · M 项需重启」
+- 原始 JSON：只读展示
+
+### 实测
+
+| 项 | 结果 |
+|---|---|
+| schema 加载 | 174 组 / 770 字段，首组「调度」 |
+| 改 switch → 批次条 | ✅「待保存 1 项」 |
+| 搜索 `Emulator` | ✅ 命中 2 组 |
+| 保存 | ✅「已保存 1 项」，写入 `config/datengu.json` 且前缀为 `{"Scheduler":{"Enable":true}}` |
+| 旧 rev 再写 | ✅ `409 REV_CONFLICT` + `server_values` |
+| 全部非法 | ✅ 不创建文件 |
+
+### 抓到的一个真实数据问题
+
+校验误报 **12 项全红**，导致保存被卡死。查下来是上游数据：
+
+```yaml
+# argument.yaml:119
+Event:
+  value: campaign_main
+  option: [ campaign_main ]
+```
+
+`Event.Campaign.Event` 的 value 与 option 由 override 注入，**默认值本身不在选项列表里**。
+校验规则改为：**原值放行**，只拦用户改出来的非法值。否则上游一行数据就能让整页不可保存。
+
+### 测试
+
+```
+gateway/tests_schema.py   8 passed（真实 args.json 驱动）
+web/tests/form_test.mjs   26 断言全过
+全部回归：schema 8 / actions 6 / proc 10 / m1 6 / parser 15 / web 5 组
+```
+
+### 待补
+
+- `requires_restart` 目前 schema 里没有数据源（OAS 没有这个标注），批次条只显示数量不会触发重启
+- 预设也没有数据源，`presetNames` 返回空，工具条不显示预设按钮 —— 需要上游补 `x-ui` 命名空间或本地维护一份
+- 配置写入后未通知 OAS 热加载（契约 §6 应走 OAS 的 PUT 路由）

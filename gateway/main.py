@@ -10,6 +10,7 @@ from engine.tap import tail_loop
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
+from engine.schema import build_form_schema, flatten as flatten_schema
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -54,6 +55,23 @@ EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OA
 # 执行面：仅当显式指定 OAS_ROOT 且存在 script.py 时才接管进程
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
 PROC = ProcManager(oas_root=_Path(_OAS_ROOT)) if _OAS_ROOT else None
+
+# 配置 schema 来源：OAS 的构建产物 args.json
+ARGS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/args.json") if _OAS_ROOT else None
+OPTIONS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/options.json") if _OAS_ROOT else None
+_SCHEMA_CACHE: dict = {"rev": None, "data": None}
+
+
+def load_schema() -> dict | None:
+    """带 mtime 缓存的 schema 读取；OAS 重新生成 args.json 后自动失效。"""
+    if not ARGS_JSON or not ARGS_JSON.exists():
+        return None
+    st = ARGS_JSON.stat()
+    sig = f"{int(st.st_mtime)}-{st.st_size}"
+    if _SCHEMA_CACHE["rev"] != sig:
+        _SCHEMA_CACHE["data"] = build_form_schema(ARGS_JSON, OPTIONS_JSON)
+        _SCHEMA_CACHE["rev"] = sig
+    return _SCHEMA_CACHE["data"]
 USE_MOCK = _os.environ.get("OAS_MOCK", "0") == "1"
 
 
@@ -348,6 +366,124 @@ async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20
                           {"action": act, "ok": ok, "reason": reason,
                            "duration_ms": int((time.monotonic() - started) * 1000)})
     await _publish(aid, evt)
+
+
+@app.get("/api/schema/tasks")
+async def schema_tasks():
+    """FormSchema 投影（契约 §7）。"""
+    sc = load_schema()
+    if sc is None:
+        raise HTTPException(status_code=503, detail={
+            "code": "SCHEMA_UNAVAILABLE",
+            "message": "读不到 OAS 的 args.json（需要设置 OAS_ROOT）",
+            "hint": "OAS_ROOT=<OAS 仓库> 启动 gateway",
+        })
+    return sc
+
+
+# OAS 的用户配置目录（每个账号一个 json）
+def _config_dir() -> _Path | None:
+    if not _OAS_ROOT:
+        return None
+    d = _Path(_OAS_ROOT) / "config"
+    return d if d.exists() else None
+
+
+def _account_config_path(aid: str) -> _Path:
+    d = _config_dir()
+    if d is None:
+        raise HTTPException(status_code=503, detail={"code": "NO_OAS_ROOT",
+                                                     "message": "未设置 OAS_ROOT", "hint": ""})
+    return d / f"{aid}.json"
+
+
+@app.get("/api/accounts/{aid}/config")
+async def get_account_config(aid: str):
+    _acc_or_404(aid)
+    path = _account_config_path(aid)
+    if not path.exists():
+        return {"values": {}, "rev": "", "exists": False}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    st = path.stat()
+    return {"values": data, "rev": f"{int(st.st_mtime)}-{st.st_size}", "exists": True}
+
+
+@app.put("/api/accounts/{aid}/config")
+async def put_account_config(aid: str, payload: dict = Body(...)):
+    """写配置。乐观锁：payload.base_rev 必须与当前 rev 一致，否则 409。
+
+    契约 §6：冲突时返回 409 + server_values，前端逐项对比，不做静默覆盖。
+    """
+    _acc_or_404(aid)
+    path = _account_config_path(aid)
+    values = payload.get("values") or {}
+    base_rev = payload.get("base_rev")
+    if not isinstance(values, dict) or not values:
+        raise HTTPException(status_code=400, detail={"code": "EMPTY_PAYLOAD",
+                                                     "message": "values 不能为空", "hint": ""})
+
+    cur_rev = ""
+    cur_values = {}
+    if path.exists():
+        cur_values = json.loads(path.read_text(encoding="utf-8"))
+        st = path.stat()
+        cur_rev = f"{int(st.st_mtime)}-{st.st_size}"
+
+    if base_rev != cur_rev:
+        raise HTTPException(status_code=409, detail={
+            "code": "REV_CONFLICT",
+            "message": "配置已被修改，请刷新后重试",
+            "hint": "前端应逐项对比，不要静默覆盖",
+            "server_values": cur_values,
+            "server_rev": cur_rev,
+        })
+
+    # 校验：schema 里有的 key 才允许写，数值型要能转
+    sc = load_schema() or {"groups": []}
+    known = flatten_schema(sc)
+    applied, rejected = [], {}
+    def apply(node, keypath):
+        k = keypath.split(".")
+        # values 用扁平 key（组.字段）？OAS 配置是嵌套的，需要写回嵌套结构
+        cur = node
+        for part in k[:-1]:
+            cur = cur.setdefault(part, {}) if isinstance(cur, dict) else {}
+            if not isinstance(cur, dict):
+                return
+        cur[k[-1]] = values[keypath]
+
+    merged = json.loads(json.dumps(cur_values)) if cur_values else {}
+    for k, v in values.items():
+        if known and k not in known:
+            rejected[k] = "未知配置项"
+            continue
+        it = known.get(k) if known else None
+        if it and it.get("type") == "number" and not isinstance(v, (int, float)):
+            rejected[k] = "需要数字"
+            continue
+        try:
+            apply(merged, k if len(k.split(".")) > 1 else k)
+            applied.append(k)
+        except Exception as e:  # noqa: BLE001
+            rejected[k] = str(e)
+
+    # 全部被拒绝时不落盘：否则会白白改 rev，让别的写入者误判冲突
+    if not applied:
+        return {"applied": [], "requires_restart": [], "rev": cur_rev, "rejected": rejected}
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    st = path.stat()
+    new_rev = f"{int(st.st_mtime)}-{st.st_size}"
+
+    evt = _emit_synthetic(aid, "config.changed",
+                          {"paths": applied, "by": "user", "requires_restart": [],
+                           "values": {k: values[k] for k in applied if k in values}})
+    await _publish(aid, evt)
+    _SCHEMA_CACHE["rev"] = None
+
+    return {"applied": applied, "requires_restart": [], "rev": new_rev,
+            "rejected": rejected}
 
 
 @app.get("/api/accounts/{aid}/events")
