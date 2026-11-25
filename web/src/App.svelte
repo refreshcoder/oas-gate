@@ -7,6 +7,14 @@
   import { windowFor, classify, pct, toMin, fmt, statusText, statusClass } from './lib/timeline';
   import { layoutTicks, axisTicks, stepFor } from './lib/timeline.points';
   import { onMount } from 'svelte';
+  import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
+  import NotifDrawer from './components/NotifDrawer.svelte';
+  import ShortcutSheet from './components/ShortcutSheet.svelte';
+  import { isTypingTarget, modKey } from './lib/keys';
+  import {
+    upsertNotification, markAllRead, dismiss, whenText,
+    type Notification,
+  } from './lib/notifications';
   import './app.css';
 
   let routeState = $state<{name:string;id?:string;tab?:string}>({name:'wall'});
@@ -137,6 +145,157 @@
 
   const isPending = (id: string) => pending[id] ?? null;
 
+  // ── 浮层（命令面板 / 通知 / 快捷键表）──
+  let paletteOpen = $state(false);
+  let notifOpen = $state(false);
+  let shortcutsOpen = $state(false);
+  /** 关闭浮层后把焦点还给原来的元素（不做"焦点丢失"） */
+  let restoreFocusTo: HTMLElement | null = null;
+
+  function openPalette() {
+    restoreFocusTo = document.activeElement as HTMLElement | null;
+    // 浮层互斥：同时只留一个，避免叠在一起
+    notifOpen = false;
+    shortcutsOpen = false;
+    paletteOpen = true;
+  }
+
+  function openNotifications() {
+    paletteOpen = false;
+    shortcutsOpen = false;
+    notifOpen = true;
+    notifications = markAllRead(notifications);
+  }
+  function closePalette() {
+    paletteOpen = false;
+    restoreFocusTo?.focus?.();
+    restoreFocusTo = null;
+  }
+
+  // ── 通知：以 error 事件为源，按 code 聚合 ──
+  let notifications = $state<Notification[]>([]);
+  let handledErrKeys = $state<Set<string>>(new Set());
+
+  const unread = $derived(notifications.reduce((n, x) => n + (x.read ? 0 : 1), 0));
+
+  $effect(() => {
+    // stream 里的错误事件流（liveLines 只收 log；这里用 actionResults 之外的通道）
+    const errs = stream.errorEvents;
+    if (!errs.length) return;
+    const e = errs[0];
+    const key = `${e.acc}:${e.code}:${e.seq}`;
+    if (handledErrKeys.has(key)) return;
+    handledErrKeys = new Set([...handledErrKeys, key].slice(-200));
+    const accName = accounts.find((a) => a.id === e.acc)?.name ?? e.acc;
+    notifications = upsertNotification(notifications, {
+      acc: e.acc, accName, code: e.code, hint: e.hint,
+    });
+  });
+
+  function openNotifFor(n: Notification) {
+    notifOpen = false;
+    go(`#/a/${n.acc}/logs`);
+  }
+
+  async function notifAct(n: Notification, actionId: string) {
+    await runAction(n.acc, n.accName, actionId, n.title);
+    notifications = dismiss(notifications, n.id);
+  }
+
+  // ── 命令面板命令集：动词开头的完整句 ──
+  const cmds = $derived.by<Cmd[]>(() => {
+    const out: Cmd[] = [];
+    // 动作
+    for (const a of accounts) {
+      if (a.state === 'RUNNING' || a.state === 'PREPARING' || a.state === 'QUEUED') {
+        out.push({ id: `stop:${a.id}`, label: `暂停 ${a.name}`, group: '动作', run: () => runStop(a.id, a.name) });
+      } else {
+        out.push({ id: `start:${a.id}`, label: `启动 ${a.name}`, group: '动作', run: () => runStart(a.id, a.name) });
+      }
+    }
+    if (accounts.some((a) => a.state === 'RUNNING')) {
+      out.push({ id: 'pause-all', label: '全部暂停', group: '动作', run: pauseAll });
+    }
+    out.push({ id: 'start-all', label: '启动所有空闲账号', group: '动作', run: startAll });
+    out.push({ id: 'open-notif', label: '打开通知中心', group: '动作', run: openNotifications });
+    out.push({ id: 'help', label: '查看快捷键', group: '动作', run: () => { paletteOpen = false; notifOpen = false; shortcutsOpen = true; } });
+    // 导航
+    out.push({ id: 'nav-wall', label: '回到账号墙', group: '导航', run: () => go('#/wall') });
+    for (const a of accounts) {
+      for (const [tab, label] of [['overview', '概览'], ['timeline', '时间轴'], ['logs', '日志'], ['config', '配置'], ['history', '历史']] as const) {
+        out.push({ id: `nav:${a.id}:${tab}`, label: `打开 ${a.name} 的${label}`, group: '导航', run: () => go(`#/a/${a.id}/${tab}`) });
+      }
+    }
+    // 搜索
+    if (acc) {
+      out.push({ id: 'search-log', label: `在 ${acc.name} 的日志中搜索`, group: '搜索', run: () => {
+        go(`#/a/${acc.id}/logs`);
+        setTimeout(() => (document.querySelector('input[placeholder*="搜索"]') as HTMLInputElement | null)?.focus(), 120);
+      } });
+    }
+    return out;
+  });
+
+  // ── 全局键盘 ──
+  let gwPending = false;
+  let gwTimer: any = null;
+
+  function onKeydown(e: KeyboardEvent) {
+    const typing = isTypingTarget(e.target);
+
+    // Esc：永远是"退一层"
+    if (e.key === 'Escape') {
+      if (paletteOpen) { paletteOpen = false; restoreFocusTo?.focus?.(); return; }
+      if (shortcutsOpen) { shortcutsOpen = false; return; }
+      if (notifOpen) { notifOpen = false; return; }
+      return;
+    }
+
+    // ⌘K / Ctrl+K：任何地方都可用（含输入框内）
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      paletteOpen ? closePalette() : openPalette();
+      return;
+    }
+
+    // 浮层打开时不处理单键
+    if (paletteOpen || shortcutsOpen || notifOpen) return;
+    if (typing) return;      // 单键不抢输入焦点
+
+    if (e.key === '/') { e.preventDefault(); openPalette(); return; }
+    if (e.key === '?') { e.preventDefault(); paletteOpen = false; notifOpen = false; shortcutsOpen = true; return; }
+
+    // g w：依次按下回账号墙
+    if (e.key === 'g') {
+      gwPending = true;
+      clearTimeout(gwTimer);
+      gwTimer = setTimeout(() => { gwPending = false; }, 1200);
+      return;
+    }
+    if (e.key === 'w' && gwPending) {
+      gwPending = false;
+      clearTimeout(gwTimer);
+      go('#/wall');
+      return;
+    }
+
+    // 1–5 切标签
+    if (acc && e.key >= '1' && e.key <= '5') {
+      const tabs = ['overview', 'timeline', 'logs', 'config', 'history'] as const;
+      const t = tabs[Number(e.key) - 1];
+      if (t) { e.preventDefault(); go(`#/a/${acc.id}/${t}`); }
+      return;
+    }
+
+    // s 启停当前账号
+    if (e.key === 's' && acc) { e.preventDefault(); toggleAccount(); return; }
+  }
+
+  onMount(() => {
+    window.addEventListener('keydown', onKeydown);
+    return () => window.removeEventListener('keydown', onKeydown);
+  });
+
   /** 时间轴标记点的颜色（只承载语义，旁边必有文字） */
   function dotClass(st: string): string {
     if (st === 'ok') return 'bg-[var(--green)]';
@@ -212,16 +371,31 @@
   {:else if stream.conn === 'online' && stream.syncedCount > 0}
     <div class="px-4 py-1.5 text-[12.5px] bg-[#0f2a1c] border-b border-[#1f5a3a] text-[var(--green)]">已连接引擎 · 已同步 {stream.syncedCount} 条遗漏事件</div>
   {/if}
+  {#if paletteOpen}
+    <CommandPalette commands={cmds} onclose={closePalette} />
+  {/if}
+  {#if notifOpen}
+    <NotifDrawer
+      items={notifications}
+      onclose={() => (notifOpen = false)}
+      onact={notifAct}
+      onreadall={() => (notifications = markAllRead(notifications))}
+      onopen={openNotifFor}
+    />
+  {/if}
+  {#if shortcutsOpen}
+    <ShortcutSheet onclose={() => (shortcutsOpen = false)} />
+  {/if}
   {#if toast}
     <div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[var(--panel2)] border border-[var(--line2)] text-[13px] shadow-lg">{toast}</div>
   {/if}
   <!-- top bar -->
-  <header class="flex items-center gap-3 px-4 h-[52px] border-b border-[var(--line)] bg-[rgba(14,17,22,.85)] backdrop-blur">
+  <header class="flex items-center gap-3 px-4 h-[52px] min-w-0 overflow-hidden border-b border-[var(--line)] bg-[rgba(14,17,22,.85)] backdrop-blur">
     <button class="flex items-center gap-2 font-bold tracking-wide shrink-0 whitespace-nowrap" onclick={() => go('#/wall')}>
       <span class="w-[9px] h-[9px] rounded-full bg-[var(--green)] shadow-[0_0_0_4px_rgba(61,220,132,.12)]"></span>
       OAS Cockpit <small class="text-[var(--dim2)] font-medium text-[11px]">v2</small>
     </button>
-    <div class="flex gap-1.5 shrink-0">
+    <div class="hidden md:flex gap-1.5 shrink-0">
       <button class="flex items-center gap-1.5 text-[12.5px] text-[var(--dim)] px-2 py-1 rounded-lg whitespace-nowrap hover:bg-[var(--panel)] hover:text-[var(--text)]" onclick={() => filter='run'}>
         ● <b class="text-[var(--text)] font-semibold font-mono">{running}</b> 运行中
       </button>
@@ -233,12 +407,26 @@
       </button>
     </div>
     <div class="flex-1 min-w-4"></div>
-    <span class="text-[11.5px] text-[var(--amber)] border border-[#4a3a1c] bg-[#241d10] px-2 py-1 rounded-md whitespace-nowrap shrink-0">引擎 v1.2.3 · 有新提交</span>
+    <button class="ghost shrink-0" onclick={openPalette} title="命令面板">
+      <span class="kbd hidden sm:inline">{modKey()}K</span> 命令
+    </button>
+    <button
+      class="relative px-2 py-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] shrink-0"
+      onclick={openNotifications}
+      aria-label={unread ? `通知，${unread} 条未读` : '通知'}
+      title="通知"
+    >
+      <span class="text-[13px]">🔔</span>
+      {#if unread}
+        <span class="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--red)] text-[#2a0b0b] text-[10px] font-mono font-bold leading-4 text-center">{unread}</span>
+      {/if}
+    </button>
+    <span class="hidden lg:inline text-[11.5px] text-[var(--amber)] border border-[#4a3a1c] bg-[#241d10] px-2 py-1 rounded-md whitespace-nowrap shrink-0">引擎 v1.2.3 · 有新提交</span>
     <span class="text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}</span>
     <span class="text-[12.5px] font-mono text-[var(--dim2)] min-w-[64px] text-right">{new Date().toLocaleTimeString('zh-CN',{hour12:false})}</span>
   </header>
 
-  <div class="flex flex-1 min-h-0">
+  <div class="flex flex-1 min-h-0 min-w-0">
     <!-- rail -->
     {#if r.name === 'account'}
     <aside class="w-[220px] border-r border-[var(--line)] flex flex-col bg-[var(--panel)]/40">
@@ -260,7 +448,7 @@
     </aside>
     {/if}
 
-    <main class="flex-1 overflow-y-auto p-5 min-w-0">
+    <main class="flex-1 overflow-y-auto p-5 min-w-0 overflow-x-hidden">
       {#if r.name === 'wall'}
         <div class="mb-4 flex items-center justify-between">
           <h1 class="text-[19px] font-semibold">全部账号 ({filtered.length})</h1>
