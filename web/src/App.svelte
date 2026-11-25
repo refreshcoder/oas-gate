@@ -4,7 +4,8 @@
   import type { Account } from './lib/types';
   import { createStream } from './lib/events.svelte';
   import { commands } from './lib/commands';
-  import { windowFor, classify, pct, toMin, fmt, statusText, statusClass, barClass } from './lib/timeline';
+  import { windowFor, classify, pct, toMin, fmt, statusText, statusClass } from './lib/timeline';
+  import { layoutTicks, axisTicks, stepFor } from './lib/timeline.points';
   import { onMount } from 'svelte';
   import './app.css';
 
@@ -101,6 +102,15 @@
   }
 
   const isPending = (id: string) => pending[id] ?? null;
+
+  /** 时间轴标记点的颜色（只承载语义，旁边必有文字） */
+  function dotClass(st: string): string {
+    if (st === 'ok') return 'bg-[var(--green)]';
+    if (st === 'fail') return 'bg-[var(--red)]';
+    if (st === 'running') return 'bg-[var(--blue)]';
+    if (st === 'queued' || st === 'waiting') return 'bg-[var(--amber)]';
+    return 'bg-[var(--dim2)]';
+  }
 
   const liveLines = $derived(stream.logLines.filter(l => l.acc === (r.name === 'account' ? r.id : '')));
 
@@ -334,6 +344,9 @@
         {:else if r.tab === 'timeline'}
           {@const win = windowFor(tlSpan, nowMin())}
           {@const g = classify(acc.schedule as any, win)}
+          {@const lay = layoutTicks(g.inWindow as any, win)}
+          {@const step = stepFor(win)}
+          {@const axis = axisTicks(win, step)}
           <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <div class="text-[13px] font-medium">今天 · {fmt(win[0])} – {fmt(win[1])}</div>
@@ -354,24 +367,36 @@
               </div>
             </div>
 
-            <div class="relative h-10 bg-[var(--panel2)] rounded overflow-hidden">
-              {#each g.inWindow as b}
-                {@const l = pct(toMin(b.s), win)}
-                {@const r2 = pct(toMin(b.e), win)}
-                {@const w = Math.max(1.2, r2 - l)}
-                <div class="absolute top-1 bottom-1 rounded text-[10px] flex items-center px-1.5 overflow-hidden whitespace-nowrap {barClass(b.st)}"
-                  style="left:{l}%;width:{w}%" title="{b.task} {b.s}–{b.e} · {statusText(b.st)}">
-                  {w > 6 ? b.task : ''}
+            <div class="relative bg-[var(--panel2)] rounded px-1 py-1 overflow-hidden"
+              style="height:{(28 + lay.lanes * 20)}px">
+              <!-- 时刻网格 -->
+              {#each axis as t}
+                <div class="absolute top-0 bottom-4 w-px bg-[var(--line)]/60" style="left:{t.x}%"></div>
+                <div class="absolute bottom-0 text-[9.5px] font-mono text-[var(--dim2)]"
+                  style="left:{t.x}%;{t.x < 3 ? '' : t.x > 97 ? 'transform:translateX(-100%)' : 'transform:translateX(-50%)'}">{fmt(t.min)}</div>
+              {/each}
+
+              <!-- 当前时刻线 -->
+              <div class="absolute top-0 bottom-4 w-px bg-[var(--red)]" style="left:{pct(nowMin(), win)}%"></div>
+
+              <!-- 时刻标记：不做宽度，只标位置 -->
+              {#each lay.ticks as tk}
+                <div class="absolute flex items-center gap-1 whitespace-nowrap text-[10.5px] leading-none"
+                  style="left:{tk.x}%;top:{(4 + tk.lane * 20)}px;{tk.flip ? 'transform:translateX(-100%)' : ''}"
+                  title="{tk.block.task} · {tk.block.s} · {statusText(tk.block.st)}">
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotClass(tk.block.st)}"></span>
+                  <span class="font-mono text-[var(--dim2)]">{tk.block.s}</span>
+                  <span class="text-[var(--dim)] max-w-[150px] truncate">{tk.block.task}</span>
                 </div>
               {/each}
-              <div class="absolute top-0 bottom-0 w-px bg-[var(--red)]" style="left:{pct(nowMin(), win)}%"></div>
             </div>
             <div class="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--dim2)]">
-              <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--green)]/60 mr-1"></i>完成</span>
-              <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--red)]/60 mr-1"></i>失败</span>
-              <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--blue)]/70 mr-1"></i>进行中</span>
-              <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--amber)]/50 mr-1"></i>排队</span>
-              <span><i class="inline-block w-2 h-2 rounded-sm border border-[var(--line2)] mr-1"></i>计划</span>
+              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--green)] mr-1"></i>完成</span>
+              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--red)] mr-1"></i>失败</span>
+              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--blue)] mr-1"></i>进行中</span>
+              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--amber)] mr-1"></i>排队</span>
+              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--dim2)] mr-1"></i>计划</span>
+              <span><i class="inline-block w-px h-2 bg-[var(--red)] mr-1"></i>当前时刻</span>
             </div>
             <div class="mt-1 text-[11.5px] text-[var(--dim2)]">
               点击任一行可在日志中定位该任务 · 窗口外的任务见下方明细
