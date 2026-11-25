@@ -8,7 +8,18 @@ export type Conn = 'connecting' | 'online' | 'offline';
 interface SnapshotAcc { id: string; name: string; state: State; last_seq: number }
 
 export function createStream() {
-  let accounts = $state<Account[]>([...ACCOUNTS]);
+  /**
+   * 初始为空，不再预填 mock。
+   *
+   * 曾经用 `[...ACCOUNTS]` 打底，结果是：gateway 挂掉时页面显示「离线快照」，
+   * 却仍然列出「大天狗/小号A/小号B」三个看起来真实的账号和进度条——
+   * 用户会以为它们在跑。空列表 + 明确的离线提示才是诚实的。
+   */
+  let accounts = $state<Account[]>([]);
+  /** 是否曾成功连上过（区分"还没加载"和"连不上"） */
+  let loaded = $state(false);
+  /** 演示数据只在显式开启时使用（VITE_USE_MOCK=1） */
+  const useMock = (import.meta as any).env?.VITE_USE_MOCK === '1';
   let conn = $state<Conn>('connecting');
   let serverTime = $state<string>('');
   let syncedCount = $state(0);
@@ -163,6 +174,12 @@ export function createStream() {
       const r = await fetch(`${API}/api/accounts`);
       if (!r.ok) throw new Error('bad status');
       const list = await r.json();
+      loaded = true;
+      // 服务端返回空列表也照实显示为空，不回落 mock
+      if (Array.isArray(list) && list.length === 0) {
+        accounts = [];
+        return;
+      }
       for (const s of list) {
         seqs[s.id] = s.last_seq ?? seqs[s.id] ?? 0;
         patchAcc(s.id, a => ({
@@ -172,7 +189,11 @@ export function createStream() {
           stats: s.stats || a.stats,
         }));
       }
-    } catch { /* keep mock, WS will retry */ }
+    } catch {
+      // 连不上服务端：保持空列表（或仅在显式开启时用演示数据），
+      // 绝不把 mock 账号伪装成真实账号。
+      if (useMock && accounts.length === 0) accounts = [...ACCOUNTS];
+    }
   }
 
   function start() { hydrate(); connect(); }
@@ -180,6 +201,7 @@ export function createStream() {
 
   return {
     get accounts() { return accounts; },
+    get loaded() { return loaded; },
     get conn() { return conn; },
     get serverTime() { return serverTime; },
     get syncedCount() { return syncedCount; },

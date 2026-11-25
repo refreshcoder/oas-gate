@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ACCOUNTS, CONFIG_GROUPS, EMUS } from './lib/mock';
+  import { EMUS } from './lib/mock';
   import { STATE_TEXT } from './lib/types';
   import type { Account } from './lib/types';
   import { createStream } from './lib/events.svelte';
@@ -491,6 +491,28 @@
             </div>
           </div>
         </div>
+        {#if filtered.length === 0}
+          <div class="rounded-[var(--r)] border border-dashed border-[var(--line2)] bg-[var(--panel)]/40 p-10 text-center">
+            {#if !stream.loaded}
+              <div class="text-[14px] text-[var(--dim)]">还没有连上引擎</div>
+              <div class="text-[12px] text-[var(--dim2)] mt-1">
+                启动 gateway 后会自动连接；也可点右上角「立即重试」。
+              </div>
+              <div class="text-[11px] text-[var(--dim2)] mt-2 font-mono">
+                gateway/.venv/bin/python gateway/main.py
+              </div>
+            {:else if accounts.length === 0}
+              <div class="text-[14px] text-[var(--dim)]">还没有账号</div>
+              <div class="text-[12px] text-[var(--dim2)] mt-1">
+                引擎连上了，但还没有任何账号配置。
+              </div>
+            {:else}
+              <div class="text-[14px] text-[var(--dim)]">当前筛选下没有账号</div>
+              <button class="mt-2 text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]"
+                onclick={() => (filter = 'all')}>显示全部</button>
+            {/if}
+          </div>
+        {/if}
         <div class="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]">
           {#each filtered as a}
             <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4 flex flex-col gap-2">
