@@ -21,6 +21,7 @@ export interface Tick {
 export function layoutTicks(
   blocks: Block[],
   win: [number, number],
+  /** 标签大约占多少百分比（至少留这么多间隔才允许同行） */
   minGapPct = 12,
   flipThreshold = 85,
 ): { ticks: Tick[]; lanes: number } {
@@ -55,6 +56,22 @@ export function axisTicks(win: [number, number], stepMin: number): { min: number
     out.push({ min: m, x: pct(m, win) });
   }
   return out;
+}
+
+/**
+ * 按容器实际像素宽度推出「一行能放几个标签」，再换算成百分比间隔。
+ *
+ * 固定 12% 在窄屏（~360px）只相当于 43px，两个「08:05 日常·小杂签到」
+ * 必然重叠。所以间隔要跟随容器宽度走。
+ */
+export function gapPctFor(containerPx: number, labelPx = 150): number {
+  if (!containerPx || containerPx <= 0) return 12;
+  return Math.min(80, Math.max(12, (labelPx / containerPx) * 100));
+}
+
+/** 窄屏只保留起始时刻（不显示任务名），避免挤成一团 */
+export function compactFor(containerPx: number): boolean {
+  return containerPx > 0 && containerPx < 480;
 }
 
 /** 根据窗口跨度选择刻度间隔，保证标签不挤。 */

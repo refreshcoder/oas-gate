@@ -5,7 +5,7 @@
   import { createStream } from './lib/events.svelte';
   import { commands } from './lib/commands';
   import { windowFor, classify, pct, toMin, fmt, statusText, statusClass } from './lib/timeline';
-  import { layoutTicks, axisTicks, stepFor } from './lib/timeline.points';
+  import { layoutTicks, axisTicks, stepFor, gapPctFor, compactFor } from './lib/timeline.points';
   import { onMount } from 'svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
@@ -347,6 +347,8 @@
 
   let filter = $state<'all'|'run'|'need'>('all');
   let tlSpan = $state(18);
+  /** 时间轴轨道实际像素宽度（用于自适应分行与刻度密度） */
+  let trackW = $state(0);
   const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
   function scrollToGroup(id: string) {
     const el = document.getElementById(id);
@@ -422,14 +424,21 @@
       {/if}
     </button>
     <span class="hidden lg:inline text-[11.5px] text-[var(--amber)] border border-[#4a3a1c] bg-[#241d10] px-2 py-1 rounded-md whitespace-nowrap shrink-0">引擎 v1.2.3 · 有新提交</span>
-    <span class="text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}</span>
-    <span class="text-[12.5px] font-mono text-[var(--dim2)] min-w-[64px] text-right">{new Date().toLocaleTimeString('zh-CN',{hour12:false})}</span>
+    <span
+      class="text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}"
+      title={stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}
+    >
+      <span class="hidden sm:inline">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}</span>
+      <span class="sm:hidden" aria-hidden="true">{stream.conn==='online'?'●':stream.conn==='connecting'?'◐':'▲'}</span>
+    </span>
+    <span class="hidden sm:inline text-[12.5px] font-mono text-[var(--dim2)] min-w-[64px] text-right">{new Date().toLocaleTimeString('zh-CN',{hour12:false})}</span>
   </header>
 
-  <div class="flex flex-1 min-h-0 min-w-0">
+  <div class="flex flex-1 min-h-0 min-w-0 {r.name === 'account' ? 'pt-[42px] md:pt-0' : ''}">
     <!-- rail -->
     {#if r.name === 'account'}
-    <aside class="w-[220px] border-r border-[var(--line)] flex flex-col bg-[var(--panel)]/40">
+    <!-- ≥820px：左侧竖栏 -->
+    <aside class="hidden md:flex w-[220px] shrink-0 border-r border-[var(--line)] flex-col bg-[var(--panel)]/40">
       <div class="flex items-center justify-between px-3 py-2 text-[12px] text-[var(--dim2)] border-b border-[var(--line)]">
         <span>账号</span>
         <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--line)]" onclick={() => go('#/wall')}>全部</button>
@@ -438,7 +447,7 @@
         {#each accounts as a}
           <button class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[var(--panel2)] {a.id === r.id ? 'bg-[var(--panel2)]' : ''}" onclick={() => go('#/a/'+a.id+'/overview')}>
             <div class="flex items-center gap-2 text-[13px]">
-              <span class="w-2 h-2 rounded-full {a.state==='RUNNING'?'bg-[var(--green)]':a.state==='NEEDS_HUMAN'?'bg-[var(--red)]':a.state==='QUEUED'?'bg-[var(--amber)]':'bg-[var(--dim2)]'}"></span>
+              <span class="w-2 h-2 rounded-full {dotClass(a.state)}"></span>
               <span class="font-medium">{a.name}</span>
             </div>
             <div class="text-[11px] text-[var(--dim2)] ml-4 truncate">{STATE_TEXT[a.state]}</div>
@@ -446,9 +455,24 @@
         {/each}
       </div>
     </aside>
+
+    <!-- <820px：顶部横向账号 chips -->
+    <div class="md:hidden fixed top-[52px] left-0 right-0 z-30 bg-[var(--panel)] border-b border-[var(--line)]">
+      <div class="flex items-center gap-2 px-3 py-2 overflow-x-auto no-scrollbar">
+        <button class="shrink-0 text-[11.5px] px-2 py-1 rounded-md border border-[var(--line)]"
+          onclick={() => go('#/wall')}>← 全部</button>
+        {#each accounts as a}
+          <button class="shrink-0 flex items-center gap-1.5 text-[12.5px] px-2.5 py-1 rounded-md border
+            {a.id === r.id ? 'border-[var(--blue)] bg-[var(--panel2)]' : 'border-[var(--line)]'}"
+            onclick={() => go('#/a/'+a.id+'/overview')}>
+            <span class="w-1.5 h-1.5 rounded-full {dotClass(a.state)}"></span>{a.name}
+          </button>
+        {/each}
+      </div>
+    </div>
     {/if}
 
-    <main class="flex-1 overflow-y-auto p-5 min-w-0 overflow-x-hidden">
+    <main class="flex-1 overflow-y-auto p-3.5 sm:p-5 min-w-0 overflow-x-hidden">
       {#if r.name === 'wall'}
         <div class="mb-4 flex items-center justify-between">
           <h1 class="text-[19px] font-semibold">全部账号 ({filtered.length})</h1>
@@ -464,7 +488,7 @@
             </div>
           </div>
         </div>
-        <div class="grid gap-4" style="grid-template-columns: repeat(auto-fill, minmax(280px, 1fr))">
+        <div class="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]">
           {#each filtered as a}
             <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4 flex flex-col gap-2">
               <div class="flex items-center justify-between">
@@ -515,17 +539,17 @@
           <div class="text-[12px] text-[var(--dim2)]">{acc.emu} · 已运行 2h14m · 今日完成 {acc.stats.done} 项</div>
         </div>
 
-        <nav class="flex gap-1 mb-4 border-b border-[var(--line)]">
+        <nav class="flex gap-1 mb-4 border-b border-[var(--line)] overflow-x-auto no-scrollbar whitespace-nowrap">
           {#each tabs as t}
-            <button class="px-3 py-2 text-[13px] border-b-2 {r.tab===t?'border-[var(--blue)] text-[var(--text)]':'border-transparent text-[var(--dim)]'}" onclick={() => go('#/a/'+acc.id+'/'+t)}>
+            <button class="shrink-0 px-3 py-2 text-[13px] border-b-2 {r.tab===t?'border-[var(--blue)] text-[var(--text)]':'border-transparent text-[var(--dim)]'}" onclick={() => go('#/a/'+acc.id+'/'+t)}>
               {t==='overview'?'概览':t==='timeline'?'时间轴':t==='logs'?'日志':t==='config'?'配置':'历史'}
             </button>
           {/each}
         </nav>
 
         {#if r.tab === 'overview'}
-          <div class="grid gap-4" style="grid-template-columns: 1fr 320px">
-            <div class="space-y-4">
+          <div class="grid gap-4 grid-cols-1 xl:grid-cols-[1fr_320px]">
+            <div class="space-y-4 min-w-0">
               <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-5">
                 <div class="text-[12px] text-[var(--dim2)] mb-1">现在在做什么</div>
                 <div class="text-[26px] font-semibold leading-tight">{acc.current.task}</div>
@@ -583,9 +607,11 @@
         {:else if r.tab === 'timeline'}
           {@const win = windowFor(tlSpan, nowMin())}
           {@const g = classify(acc.schedule as any, win)}
-          {@const lay = layoutTicks(g.inWindow as any, win)}
+          {@const gap = gapPctFor(trackW)}
+          {@const compact = compactFor(trackW)}
+          {@const lay = layoutTicks(g.inWindow as any, win, gap, 85)}
           {@const step = stepFor(win)}
-          {@const axis = axisTicks(win, step)}
+          {@const axis = axisTicks(win, step).filter((t, i) => compact ? i % 2 === 0 : true)}
           <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <div class="text-[13px] font-medium">今天 · {fmt(win[0])} – {fmt(win[1])}</div>
@@ -606,8 +632,10 @@
               </div>
             </div>
 
-            <div class="relative bg-[var(--panel2)] rounded px-1 py-1 overflow-hidden"
-              style="height:{(28 + lay.lanes * 20)}px">
+            <div
+              bind:clientWidth={trackW}
+              class="relative bg-[var(--panel2)] rounded px-1 py-1 overflow-x-auto overflow-y-hidden no-scrollbar"
+              style="height:{(28 + lay.lanes * 20)}px;min-width:0">
               <!-- 时刻网格 -->
               {#each axis as t}
                 <div class="absolute top-0 bottom-4 w-px bg-[var(--line)]/60" style="left:{t.x}%"></div>
@@ -625,7 +653,9 @@
                   title="{tk.block.task} · {tk.block.s} · {statusText(tk.block.st)}">
                   <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotClass(tk.block.st)}"></span>
                   <span class="font-mono text-[var(--dim2)]">{tk.block.s}</span>
-                  <span class="text-[var(--dim)] max-w-[150px] truncate">{tk.block.task}</span>
+                  {#if !compact}
+                    <span class="text-[var(--dim)] max-w-[150px] truncate">{tk.block.task}</span>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -643,8 +673,8 @@
           </div>
 
           <div class="mt-3 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="flex items-baseline gap-2 mb-2">
-              <div class="text-[13px] font-medium">计划明细</div>
+            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mb-2">
+              <div class="text-[13px] font-medium shrink-0">计划明细</div>
               <div class="text-[11px] text-[var(--dim2)]">时刻为引擎上报的计划开始时间；引擎不提供时长，故不显示区间</div>
             </div>
 
@@ -731,11 +761,14 @@
             {/if}
             <div class="font-mono text-[12px] space-y-0.5 max-h-[60vh] overflow-y-auto">
               {#each acc.logs.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || l.task.includes(logQ))) as l}
-                <div class="flex gap-2 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
+                <!-- 小屏隐藏任务列（改为行内第二行），见 UI-SPEC §7 -->
+                <div class="flex flex-wrap gap-x-2 gap-y-0 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
                   <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
                   <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
-                  <span class="text-[var(--blue)] w-28 shrink-0 truncate">{l.task}</span>
-                  <span class="flex-1 break-all">{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}</span>
+                  <span class="hidden sm:inline text-[var(--blue)] w-28 shrink-0 truncate">{l.task}</span>
+                  <span class="flex-1 min-w-0 break-words">
+                    <span class="sm:hidden text-[var(--blue)] mr-1.5">[{l.task}]</span>{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}
+                  </span>
                 </div>
               {/each}
             </div>
@@ -797,5 +830,3 @@
     </main>
   </div>
 </div>
-EOF
-echo done
