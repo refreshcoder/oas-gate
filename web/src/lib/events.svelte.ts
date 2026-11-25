@@ -62,12 +62,11 @@ export function createStream() {
           const sameDay = t.toDateString() === now.toDateString();
           const tomorrow = new Date(now.getTime() + 86400000).toDateString() === t.toDateString();
           const mins = t.getHours() * 60 + t.getMinutes();
-          const end = mins + 30;
           const hh = (n: number) => String(Math.floor(n / 60) % 24).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+          // 只给起始时刻：OAS 不提供时长，伪造 e 会误导（见 UI-SPEC §12）
           next.push({
             task: it.name,
             s: hh(mins),
-            e: hh(end),
             st,
             day: sameDay ? '今天' : tomorrow ? '明日' : `${t.getMonth() + 1}-${t.getDate()}`,
           });

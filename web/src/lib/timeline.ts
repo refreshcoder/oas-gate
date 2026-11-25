@@ -17,8 +17,11 @@ export interface Block {
   task: string;
   /** "HH:MM" */
   s: string;
-  /** "HH:MM" */
-  e: string;
+  /**
+   * 结束时刻。**可选且当前不使用**：OAS 只提供 next_run，不给时长，
+   * 伪造结束时间会把估算伪装成精确值（见 UI-SPEC §12）。
+   */
+  e?: string;
   st: string;
   /** "明日" / "后天" 等；缺省表示今天 */
   day?: string;

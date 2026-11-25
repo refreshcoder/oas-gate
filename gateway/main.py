@@ -127,13 +127,11 @@ def project_schedule(d: dict, now=None) -> list[dict]:
             t = _dt.fromisoformat(str(nr))
         except Exception:
             return
-        start = t.hour * 60 + t.minute
-        # OAS 只给起始时间，没有时长；用历史均值兜底（暂定 30 分钟）
-        dur = 30
-        end = start + dur
+        # OAS 只给起始时刻（next_run），**不提供时长**。
+        # 不要伪造结束时间：曾经的 e=s+30min 是估算值，会把宽度色块和
+        # 明细里的「09:00–09:30」误导成精确区间。宁可只给 s。
         day = "今天" if t.date() == now.date() else ("明日" if (t.date() - now.date()).days == 1 else t.strftime("%m-%d"))
         out.append({"task": name, "s": f"{t.hour:02d}:{t.minute:02d}",
-                    "e": f"{(end // 60) % 24:02d}:{end % 60:02d}",
                     "st": status, "day": day, "next_run": str(nr)})
 
     add(d.get("running"), "running")

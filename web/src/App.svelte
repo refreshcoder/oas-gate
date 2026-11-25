@@ -404,7 +404,10 @@
           </div>
 
           <div class="mt-3 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="text-[13px] font-medium mb-2">计划明细</div>
+            <div class="flex items-baseline gap-2 mb-2">
+              <div class="text-[13px] font-medium">计划明细</div>
+              <div class="text-[11px] text-[var(--dim2)]">时刻为引擎上报的计划开始时间；引擎不提供时长，故不显示区间</div>
+            </div>
 
             {#if g.undetermined.length}
               <div class="mb-3">
@@ -412,7 +415,7 @@
                 {#each g.undetermined as b}
                   <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                     <span class="flex-1">{b.task}</span>
-                    <span class="font-mono text-[var(--dim2)]">{b.eta || (b.s ? `${b.s}–${b.e}` : '—')}</span>
+                    <span class="font-mono text-[var(--dim2)]">{b.eta || b.s || '—'}</span>
                     <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
                   </div>
                 {/each}
@@ -425,7 +428,7 @@
                 {#each g.pastEarly as b}
                   <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                     <span class="flex-1">{b.task}</span>
-                    <span class="font-mono text-[var(--dim2)]">{b.s}–{b.e}</span>
+                    <span class="font-mono text-[var(--dim2)]">{b.s}</span>
                     <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
                   </div>
                 {/each}
@@ -438,7 +441,7 @@
                 {#each g.inWindow as b}
                   <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                     <span class="flex-1">{b.task}</span>
-                    <span class="font-mono text-[var(--dim2)]">{b.s}–{b.e}</span>
+                    <span class="font-mono text-[var(--dim2)]">{b.s}</span>
                     <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
                   </div>
                 {/each}
@@ -453,7 +456,7 @@
                     {#each f.blocks as b}
                       <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                         <span class="flex-1">{b.task}</span>
-                        <span class="font-mono text-[var(--dim2)]">{b.s}–{b.e}</span>
+                        <span class="font-mono text-[var(--dim2)]">{b.s}</span>
                         <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
                       </div>
                     {/each}
