@@ -12,7 +12,7 @@ import threading
 import re
 
 from ..emitter import get_emitter
-from ..parsers.logs import classify
+from ..parsers.logs import classify, match_screen_dir, is_screen_dir_marker
 from ..parsers.steps import StepTracker
 
 # `<<< UI GOTO PAGE_MAIN >>>` 出现在 classify 输出的 log.text 里（rich 标签已剥）
@@ -36,7 +36,10 @@ def _format(msg, args) -> str:
             return "<unprintable>"
 
 
-_state = {"task": None, "failed": False}
+_state = {"task": None, "failed": False,
+          # OAS 的错误截图目录。日志里先出现「保存详细错误...」标记行，
+          # **下一行**才是路径，所以要留一个 pending 位。
+          "screen_dir": None, "expect_screen_dir": False}
 _steps = StepTracker()
 
 
@@ -46,11 +49,15 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
             text = _format(msg, args)
             em = get_emitter()
             if em.enabled and text:
+                # 截图路径是独立的两行（标记行 + 路径行），先于 classify 处理
+                _catch_screen_dir(text)
                 for type_, data in classify(logging.getLevelName(level), text):
                     # 跟踪当前任务成败，修正 task.finished 的 result
                     if type_ == "task.started":
                         _state["task"] = data.get("task")
                         _state["failed"] = False
+                        _state["screen_dir"] = None
+                        _state["expect_screen_dir"] = False
                         _steps.reset(data.get("task"))
                     elif type_ == "log":
                         # 任务进行中的 `<<< TITLE >>>` 聚合成 task.step。
@@ -61,6 +68,8 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                                 em.emit("task.step", step)
                     elif type_ == "error":
                         _state["failed"] = True
+                        if _state["screen_dir"]:
+                            data = {**data, "screen_dir": _state["screen_dir"]}
                     elif type_ == "task.finished":
                         # OAS 的 "Scheduler: End task" 无论成败都会打，
                         # 因此结果要靠期间是否出现过 error 判定
@@ -83,6 +92,18 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
         pass  # 埋点绝不影响引擎
     return _orig_log(self, level, msg, args, exc_info=exc_info, extra=extra,
                      stack_info=stack_info, stacklevel=stacklevel)
+
+
+def _catch_screen_dir(text: str):
+    """捕获 OAS 打印的错误截图目录（标记行 + 下一行路径）。"""
+    if is_screen_dir_marker(text):
+        _state["expect_screen_dir"] = True
+        return
+    if _state["expect_screen_dir"]:
+        p = match_screen_dir(text)
+        if p:
+            _state["screen_dir"] = p
+        _state["expect_screen_dir"] = False
 
 
 def install() -> bool:

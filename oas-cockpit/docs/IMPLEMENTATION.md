@@ -940,6 +940,106 @@ gateway/tests_ai.py   21 passed
 
 ### 待补
 
-- AI 的判定依据里没有截图（受限于「截图不进事件流」的设计）
+- ~~AI 看不到截图~~ → 已实现，见 §20
 - 没有「AI 历史处理方式」的复用（UI-SPEC §10 提的第 4 个动作）
 - 额度按进程内记忆，gateway 重启会清零（更保守，可接受）
+
+
+---
+
+## 20. 让 AI 看到截图
+
+### 前提：不破坏「截图不进事件流」
+
+契约 `event-contract.md §1`：**大对象（截图）不进事件，只带 `screen_id`**。
+
+本次没有破例：
+- 事件里只多了一个**路径字符串** `screen_dir`
+- 图片由 gateway **按需读取、用完即弃**，不入库、不广播、不进 snapshot
+
+### 数据从哪来
+
+OAS 报错时会把最近 60 张截图存到 `log/error/<时间戳>/`（`script.py:101-121`），
+并在日志里打两行：
+
+```
+保存详细错误的日志和截图到路径:
+/app/OnmyojiAutoScript/log/error/1794326426183
+```
+
+tap 在 hook 层捕获这两行（**标记行 + 下一行路径**，所以需要状态而不是纯函数），
+把目录挂到随后的 `error` 事件上。零改动 OAS。
+
+### 容器路径映射（关键坑）
+
+OAS 在 Docker 里跑时打的是**容器内路径**：
+
+```
+/app/OnmyojiAutoScript/log/error/1794326426183
+```
+
+`resolve_path()` 按三种情况解析，任何一步找不到就返回 None，绝不抛异常：
+
+| 输入形态 | 处理 |
+|---|---|
+| 以容器根开头 | 换成宿主 `OAS_ROOT` 再查 |
+| 本来就是宿主绝对路径 | 直接查 |
+| 相对路径 | 相对 `OAS_ROOT` 查 |
+
+容器根可用 `OAS_CONTAINER_ROOT` 覆盖（默认 `/app/OnmyojiAutoScript`）。
+
+### 挑哪几张
+
+OAS 一次存 60 张，全发既贵又没必要。`pick_images()` 取**最后 3 张**
+（按文件名时间戳排序，最后几张才是出错那一刻），并跳过 >3MB 的。
+
+### 多模态消息
+
+有图时 user content 用标准 OpenAI 多模态格式：
+
+```json
+{"role":"user","content":[
+  {"type":"text","text":"...可选动作：resume, skip"},
+  {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}
+]}
+```
+
+无图时保持纯字符串（兼容只支持文本的端点）。
+
+### 降级：模型不支持视觉怎么办
+
+**带图调用失败时自动重试一次纯文本**。实测：
+
+```
+IMAGE  ← 200 拒了（400 this model does not support image input）
+TEXT   ← 自动重试，成功给出 resume
+```
+
+日志里能看到 IMAGE→TEXT 的调用序列，最终 `ok: true`。
+
+### 实测
+
+| 项 | 结果 |
+|---|---|
+| tap 捕获路径 | ✅ `screen_dir` 挂到 error 事件 |
+| 容器路径 → 宿主 | ✅ `/app/OnmyojiAutoScript/...` 解析到真实目录 |
+| 图片送达模型 | ✅ `images: 3`，content 为 1 text + 3 image 块 |
+| 模型拒绝图片 | ✅ 自动降级纯文本，仍成功决策 |
+| UI | ✅ AI 卡片显示「· 截图 3 张」 |
+
+### 测试
+
+```
+gateway/tests_screens.py  13 passed
+  - 4 项路径映射（容器/宿主/相对/缺失）
+  - 3 项挑选（取尾部/空目录/跳过超大）
+  - 2 项编码与端到端
+  - 3 项多模态消息格式
+  - 1 项永不抛异常
+```
+
+### 成本提示
+
+带图后单次 token 显著增加（一张 1280×720 PNG base64 后约 1–2MB）。
+默认每日 20 次额度 + 每次最多 3 张，已经限制了上限；若嫌贵可调
+`MAX_IMAGES`（`engine/screens.py`）。

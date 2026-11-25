@@ -612,6 +612,9 @@
                           <span class="text-[var(--amber)]">未能判定</span>
                         {/if}
                         <span class="font-mono text-[10px] text-[var(--dim2)]">{d.code}</span>
+                        {#if d.images}
+                          <span class="text-[10px] text-[var(--dim2)]">· 截图 {d.images} 张</span>
+                        {/if}
                       </div>
                       <div class="text-[10.5px] text-[var(--dim2)] mt-0.5 break-words">
                         {d.reason || d.error}

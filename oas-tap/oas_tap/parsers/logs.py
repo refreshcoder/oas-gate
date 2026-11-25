@@ -28,6 +28,28 @@ _TASK_END = re.compile(r"Scheduler: End task `([^`]+)`")
 _FAIL_3X = re.compile(r"Task `([^`]+)` failed (\d+) or more times")
 _TAKEOVER = re.compile(r"Request human takeover", re.I)
 
+# OAS 保存错误截图：script.py:115-116 先打「保存详细错误的日志和截图到路径:」，
+# 下一行才是路径。真实日志形态：
+#   保存详细错误的日志和截图到路径:
+#   /app/OnmyojiAutoScript/log/error/1794326426183
+_SCREEN_DIR_MARK = re.compile(r"保存详细错误的日志和截图到路径")
+_SCREEN_DIR_PATH = re.compile(r"^(/\S+|\S*log/error/\d+)\s*$")
+
+
+def match_screen_dir(text: str) -> str | None:
+    """从单独一行里认出错误截图目录（绝对路径）。"""
+    m = _SCREEN_DIR_PATH.match((text or "").strip())
+    if m:
+        p = m.group(1)
+        if "log/error/" in p or p.startswith("/app/"):
+            return p.rstrip("/")
+    return None
+
+
+def is_screen_dir_marker(text: str) -> bool:
+    """「保存详细错误的日志和截图到路径:」这一行本身。"""
+    return bool(_SCREEN_DIR_MARK.search(text or ""))
+
 # ---- rich 装饰线（hr），要去掉，避免污染文本与误判 ----
 _DECOR_LINE = re.compile(r"^[═─—=\-]{6,}$")
 _DECOR_INLINE = re.compile(r"^[═─—=\-]{4,}\s*(.+?)\s*[═─—=\-]{4,}$")

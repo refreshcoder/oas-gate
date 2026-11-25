@@ -88,16 +88,39 @@ class AiOps:
             self._last_ai[(acc, code)] = now
 
     # ---------- 决策 ----------
-    def decide(self, ctx: dict, api_key: str | None = None) -> Decision:
-        """同步调用模型并解析。**不执行任何动作**。"""
+    def decide(self, ctx: dict, api_key: str | None = None,
+               images: list[tuple[str, str]] | None = None,
+               allow_images: bool = True) -> Decision:
+        """同步调用模型并解析。**不执行任何动作**。
+
+        图片是可选增强：`allow_images=False` 或没有图时退回纯文本，
+        保证在只支持文本的模型/端点上仍然可用。
+        """
         key = api_key or self.api_key
         if not key:
             return Decision(ok=False, error="缺少 API key")
+
+        use_images = images if (allow_images and images) else None
+        if images and not allow_images:
+            ctx = {**ctx, "image_count": 0}
+        elif use_images:
+            ctx = {**ctx, "image_count": len(use_images)}
+
         try:
             raw = call_model(key, self.model, build_prompt(ctx),
+                             images=use_images,
                              base_url=self.base_url, timeout=self.timeout)
         except Exception as e:  # noqa: BLE001
-            return Decision(ok=False, error=f"调用失败：{type(e).__name__}: {str(e)[:120]}")
+            err = f"调用失败：{type(e).__name__}: {str(e)[:120]}"
+            # 带图失败（模型不支持视觉）时降级为纯文本重试一次
+            if use_images:
+                try:
+                    raw = call_model(key, self.model, build_prompt({**ctx, "image_count": 0}),
+                                     images=None, base_url=self.base_url, timeout=self.timeout)
+                except Exception as e2:  # noqa: BLE001
+                    return Decision(ok=False, error=f"{err}（降级纯文本也失败：{e2}）")
+            else:
+                return Decision(ok=False, error=err)
         return parse_decision(raw, self.allowed_actions(ctx))
 
     @staticmethod

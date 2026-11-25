@@ -128,6 +128,8 @@ def build_prompt(ctx: dict) -> str:
     ]
     for l in (ctx.get("recent_logs") or []):
         lines.append(f"  - {l}")
+    if ctx.get("image_count"):
+        lines.append(f"附上出错时刻的截图 {ctx['image_count']} 张（按时间先后），请结合画面判断。")
     lines.append(f"可选动作：{', '.join(actions) if actions else '（无）'}")
     return "\n".join(lines)
 
@@ -185,7 +187,24 @@ def parse_decision(raw: str, allowed: list[str]) -> Decision:
 
 
 # ── 调用模型 ───────────────────────────────────────────────
+def build_user_content(prompt: str, images: list[tuple[str, str]] | None) -> str | list:
+    """构造 user message content。
+
+    有图时用 OpenAI 多模态格式；无图时保持纯字符串（兼容只支持文本的模型）。
+    """
+    if not images:
+        return prompt
+    parts: list[dict] = [{"type": "text", "text": prompt}]
+    for mime, b64 in images:
+        parts.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:{mime};base64,{b64}"},
+        })
+    return parts
+
+
 def call_model(api_key: str, model: str, prompt: str, *,
+               images: list[tuple[str, str]] | None = None,
                base_url: str = "https://api.deepseek.com",
                timeout: float = DEFAULT_TIMEOUT) -> str:
     """调用 OpenAI 兼容的 /chat/completions。异常由调用方处理。"""
@@ -194,7 +213,7 @@ def call_model(api_key: str, model: str, prompt: str, *,
         "model": model,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
+            {"role": "user", "content": build_user_content(prompt, images)},
         ],
         "temperature": 0.2,
         "max_tokens": 300,

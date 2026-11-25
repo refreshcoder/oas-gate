@@ -14,6 +14,7 @@ from engine.schema import build_form_schema, flatten as flatten_schema
 from engine.hotload import push_to_oas, infer_types
 from engine.history import list_runs, daily_stats
 from engine.ai_orchestrator import AiOps, build_context
+from engine.screens import collect_images
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -224,7 +225,11 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
     recent = [l.get("text", "") for l in (rt.get("recent_logs") or [])][-12:]
     ctx = build_context(acc, a.get("name", acc), evt_data, repeat,
                         a.get("state", "IDLE"), rt["current"].get("task"), recent)
-    decision = await asyncio.to_thread(AI.decide, ctx)
+    # 截图：只带路径不进事件流（契约 §1）；这里按需读取、用完即弃
+    imgs = await asyncio.to_thread(
+        collect_images, evt_data.get("screen_dir"), _Path(_OAS_ROOT) if _OAS_ROOT else None)
+    ctx["image_count"] = len(imgs)
+    decision = await asyncio.to_thread(AI.decide, ctx, None, imgs)
 
     # 无论成败都发一条 ai.decision 事件，让界面能看到"AI 想了什么"
     evt = _emit_synthetic(acc, "ai.decision", {
@@ -232,6 +237,8 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
         "mode": AI.mode,
         "code": code,
         "repeat": repeat,
+        "images": len(imgs),
+        "screen_dir": evt_data.get("screen_dir"),
     })
     await _publish(acc, evt)
 
