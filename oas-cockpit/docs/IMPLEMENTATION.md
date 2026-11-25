@@ -1105,3 +1105,82 @@ gateway/tests_vision.py  11 passed
   - 5 项两轮流程（惰性、第二轮失败退回、无图退回）
   - 1 项 need_image 解析
 ```
+
+
+---
+
+## 22. 修正：`script.py` 不能直接用来启动指定账号（重要）
+
+### 问题
+
+`gateway/engine/proc.py` 原本这样启动脚本：
+
+```python
+subprocess.Popen([python, "script.py", account], ...)
+```
+
+但 `vendor/oas/script.py` 的入口是**硬编码**的：
+
+```python
+if __name__ == "__main__":
+    ensure_ocr_server_started()
+    script = Script("oas1")     # ← 写死 oas1，命令行参数完全被忽略
+    script.loop()
+```
+
+后果：
+- `python script.py xiaoB` 实际跑的是 **oas1**
+- 我们的 `OAS_ACCOUNT=xiaoB` 环境变量还会把日志**标成 xiaoB**
+- → **事件被挂到错误的账号下**，而且看起来一切正常
+
+这是最危险的一类 bug：不报错、有产出、但数据是错的。
+
+### 修正
+
+改用 OAS 自己的子进程入口（`module/server/script_process.py:123`）：
+
+```python
+def func(config: str, state_queue, log_pipe_in) -> None:
+```
+
+新增 `gateway/engine/oas_runner.py`，在 OAS 根目录内以正确账号调用它：
+
+```bash
+python3 /path/to/gateway/engine/oas_runner.py <config_name>
+```
+
+三个必须处理的细节：
+
+1. **`sys.path`**：runner 在 `gateway/engine/` 下，`sys.path[0]` 不是 OAS 根，
+   必须显式把 `cwd`（OAS 根）插到最前，否则 `import module.xxx` 失败。
+2. **`state_queue` / `log_pipe_in` 不能传 None**：`func` 内部会调用
+   `log_pipe_in.send()`、`log_pipe_in.close()`、`state_queue.put()`，
+   传 None 会直接崩。造真实但没人读的 Pipe/Queue 即可。
+3. **不改 OAS 一行**：wrapper 在 gateway 侧，符合零侵入原则。
+
+### 防护测试
+
+```python
+def test_script_py_hardcodes_oas1():
+    """上游一旦改了 script.py 的启动逻辑，这里会失败提醒重新评估 wrapper。"""
+    tail = src[src.rindex("if __name__"):]
+    assert 'Script("oas1")' in tail
+
+def test_runner_receives_correct_account():
+    """搭最小假 OAS 树，断言 runner 把传入的账号名交给了 func。"""
+    m.start("xiaoB")
+    assert (tmp / "got_account.txt").read_text().split()[0] == "xiaoB"
+```
+
+### 测试
+
+```
+gateway/tests_runner.py   3 passed
+gateway/tests_proc.py    11 passed（新增账号名传递断言）
+```
+
+### 教训
+
+之前 `tests_proc.py` 用的是**假 `script.py`**，它当然会正常跑——
+测试通过只证明"subprocess 起得来"，**没有覆盖账号名传递这条关键路径**。
+换成能在真实路径上记录账号名的假 OAS 树之后，才具备验证能力。

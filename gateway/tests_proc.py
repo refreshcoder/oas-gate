@@ -20,12 +20,32 @@ from engine.proc import ProcManager, MAX_FAILS, FAIL_COOLDOWN  # noqa: E402
 
 
 def make_manager(tmp: Path) -> ProcManager:
-    """构造一个把 script.py 换成「长睡眠」的 manager，避免依赖真实 OAS。"""
-    (tmp / "script.py").write_text(
-        "import signal, sys, time\n"
-        "def h(s, f):\n    sys.exit(0)\n"
-        "signal.signal(signal.SIGTERM, h)\n"
-        "time.sleep(300)\n",
+    """构造一个「长睡眠」的假 OAS。
+
+    注意：`proc.PROCMANAGER` 启动的是 **oas_runner.py**，它从 OAS 根目录
+    `import module.server.script_process`。所以这里搭一个**最小的假 OAS 树**，
+    让 runner 能跑通，并记录它收到的账号名——这样测试才真正覆盖启动路径，
+    而不是只测 subprocess 起没起来。
+    """
+    (tmp / "script.py").write_text("# placeholder\n", encoding="utf-8")
+
+    # 假 module.server.script_process.func
+    mod = tmp / "module" / "server"
+    mod.mkdir(parents=True, exist_ok=True)
+    (tmp / "module" / "__init__.py").write_text("", encoding="utf-8")
+    (mod / "__init__.py").write_text("", encoding="utf-8")
+    (mod / "script_process.py").write_text(
+        "import os, signal, sys, time\n"
+        "def func(config, state_queue, log_pipe_in):\n"
+        "    def h(s, f):\n"
+        "        with open(os.path.join(os.getcwd(), 'got_account.txt'), 'a') as fp:\n"
+        "            fp.write(config + chr(10))\n"
+        "        sys.exit(0)\n"
+        "    signal.signal(signal.SIGTERM, h)\n"
+        "    # 立刻记录一次，证明账号名传进来了\n"
+        "    with open(os.path.join(os.getcwd(), 'got_account.txt'), 'a') as fp:\n"
+        "        fp.write(config + chr(10))\n"
+        "    time.sleep(300)\n",
         encoding="utf-8",
     )
     m = ProcManager(oas_root=tmp, python=sys.executable)
@@ -43,6 +63,25 @@ def test_start_stop_cycle():
         ok, msg = m.stop("acc1", grace=5)
         assert ok, msg
         assert not m.is_running("acc1"), "停止后不应再认为在运行"
+        m.shutdown()
+
+
+def test_runner_receives_correct_account():
+    """核心验证：runner 必须把**传入的账号名**交给 OAS。
+
+    背景：`vendor/oas/script.py` 的 __main__ 写死 `Script("oas1")`，
+    直接 `python script.py <acc>` 会跑错账号。改用 oas_runner.py 后
+    账号名经 func(config=...) 传入，这里断言它真的到达了。
+    """
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        m = make_manager(tmp)
+        ok, msg = m.start("xiaoB")
+        assert ok, msg
+        time.sleep(0.8)
+        got = (tmp / "got_account.txt").read_text(encoding="utf-8").split()
+        assert got and got[0] == "xiaoB", f"runner 收到的账号不对：{got}"
+        m.stop("xiaoB", grace=5)
         m.shutdown()
 
 

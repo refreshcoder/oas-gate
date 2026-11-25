@@ -51,6 +51,10 @@ class ProcManager:
     _cooldown_until: dict[str, float] = field(default_factory=dict)
     _ready: dict[str, float] = field(default_factory=dict)
     _last_exit: dict[str, int | None] = field(default_factory=dict)
+    """启动用的 wrapper 路径（见 engine/oas_runner.py）
+       为什么不用 script.py：它的 __main__ 写死了 Script("oas1")，
+       命令行传入的账号名会被忽略，导致事件挂到错误账号下。"""
+    _runner: Path = field(default_factory=lambda: Path(__file__).with_name("oas_runner.py"))
     _tap_dir: Path | None = None
 
     def __post_init__(self):
@@ -104,6 +108,8 @@ class ProcManager:
 
         if not (self.oas_root / "script.py").exists():
             return False, f"OAS 目录不完整：{self.oas_root}"
+        if not self._runner.exists():
+            return False, f"缺少启动入口：{self._runner}"
 
         env = dict(os.environ)
         env["OAS_ACCOUNT"] = account
@@ -115,7 +121,7 @@ class ProcManager:
 
         try:
             proc = subprocess.Popen(
-                [self.python, "script.py", account],
+                [self.python, str(self._runner), account],
                 cwd=str(self.oas_root),
                 env=env,
                 stdout=subprocess.DEVNULL,
