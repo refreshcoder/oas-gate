@@ -154,3 +154,78 @@ NEEDS_HUMAN→RUNNING by user`（seq 3）→ UI 状态随之变「战斗中」�
 - 命令目前只改 gateway 内的状态机，**没有真正拉起/杀掉 OAS 子进程**（M0 的 `proc.py` 未做）。
 - 处方动作只做状态流转，没有真正执行重连/重启逻辑。
 - 停止后 `state.changed → IDLE` 目前由 gateway 直接发，真实实现应由引擎发出。
+
+
+---
+
+## 9. 执行面 + OAS 依赖管理
+
+### 为什么不把 OAS 当 pip 依赖
+
+核实过上游：**OAS 没有 `setup.py` / `pyproject.toml`**，它是应用不是库。强行包装会有三个问题：
+
+1. **依赖硬冲突**：OAS 锁 `fastapi==0.104.1` / `starlette==0.27.0` / `pydantic==2.10.0`，
+   gateway 用 `fastapi==0.115.0` / `pydantic==2.9.0`。同一个 venv 装不下。
+2. **Python 版本**：OAS 锁定 3.10，宿主机是 3.13。
+3. **import 副作用**：`module/logger.py:59` 在 **import 时执行 `os.chdir`**，
+   gateway 一旦 import OAS，工作目录就被劫持。
+
+### 采用：git submodule + 独立运行时 + 进程边界
+
+```
+git submodule add ... vendor/oas      # 锁 commit 69b7ca1a
+scripts/oas-version.txt               # 期望 commit，CI 校验
+```
+
+| 组件 | 运行时 | 通信方式 |
+|---|---|---|
+| gateway | 宿主 Python 3.13 | — |
+| web | Node / Vite | HTTP + WS |
+| OAS | Docker 内 Python 3.10 | NDJSON 文件 |
+
+三者**不共享进程、不共享 venv、不 import 彼此**。版本升级 = 改 submodule 指针：
+
+```bash
+cd vendor/oas && git fetch && git checkout <new-commit>
+cd ../.. && ./scripts/check-oas-version.sh --update
+git add vendor/oas scripts/oas-version.txt
+git commit -m "chore: bump OAS to <sha>"
+```
+
+### 执行面安全约束（`gateway/engine/proc.py`）
+
+| 约束 | 做法 | 原因 |
+|---|---|---|
+| 不重复启动 | 启动前探活，已有进程则 409 | 两个进程会抢同一模拟器 |
+| 优雅停止 | 先 `SIGTERM` → 等 10s → 才 `SIGKILL` | OAS 有 signal handler 要关 pipe/queue |
+| 不留孤儿 | `start_new_session=True`，按**进程组**发信号 | 避免残留 adb 进程霸占模拟器 |
+| 熔断 | 连续失败 3 次 → 冷却 120s | 防重启风暴 |
+| 退出清理 | gateway `shutdown` 回调停所有子进程 | 防孤儿 |
+
+**边界明确**：只保证「进程能起、能停、状态真实」，不碰模拟器、不碰游戏。
+
+### 实测
+
+| 验证 | 结果 |
+|---|---|
+| 启动真正拉起进程 | ✅ `python3 script.py xiaoA`（pid 出现） |
+| tap 事件随子进程产出 | ✅ `task.started` + `task.step`（前往主界面） |
+| gateway 投影反映真实状态 | ✅ `xiaoA PREPARING / FakeTask / 前往 主界面` |
+| 停止耗时 | ✅ **121 ms**，进程优雅退出，零残留 |
+| gateway 退出清理子进程 | ✅ 子进程随之被清理，无孤儿 |
+| 安全约束单测 | ✅ `tests_proc.py` 7 passed |
+
+### 启用方式
+
+```bash
+# 只在显式给 OAS_ROOT 时才接管进程（默认不接管，避免误伤）
+OAS_ROOT=vendor/oas OAS_EVENT_ROOT=vendor/oas/log/events \
+  gateway/.venv/bin/python gateway/main.py
+```
+
+### 待补
+
+- `OAS_ROOT` 指向真实 OAS 时，`script.py` 需要能连上模拟器才会继续；
+  本机无模拟器，故用 `/tmp/fakeoas/script.py`（长睡眠 + 打日志）验证进程链路。
+- 处方动作仍未接执行面（只做状态流转）。
+- `schedule.changed` 未实现，时间轴仍显示 mock 排程。
