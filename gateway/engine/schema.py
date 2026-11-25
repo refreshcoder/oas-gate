@@ -164,7 +164,35 @@ def _group_order(names: list[str]) -> list[str]:
     return sorted(names, key=key)
 
 
-def build_form_schema(args_path: Path, options_path: Path | None = None) -> dict:
+# x-ui 覆盖表：补 OAS args.json 里缺的「给人看的语义」
+# （help/unit/depends_on/requires_restart/presets/impact）。
+# 方案 B：不改 OAS 源码，在 gateway 侧维护；上游合并 x-ui 后可删。
+_UI_FIELDS = ("help", "unit", "depends_on", "requires_restart", "presets", "impact")
+
+
+def load_ui_overrides(path: Path | None) -> dict:
+    if not path or not Path(path).exists():
+        return {}
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _apply_ui(item: dict, ui: dict) -> dict:
+    """把 x-ui 覆盖到 item 上。validate 是合并而不是替换。"""
+    for f in _UI_FIELDS:
+        if f in ui:
+            item[f] = ui[f]
+    if "validate" in ui:
+        merged = dict(item.get("validate") or {})
+        merged.update(ui["validate"])
+        item["validate"] = merged
+    return item
+
+
+def build_form_schema(args_path: Path, options_path: Path | None = None,
+                      ui_path: Path | None = None) -> dict:
     """把 args.json 投影成 FormSchema。返回 {"rev", "groups": [...]}。
 
     真实 args.json 是**三层**结构：
@@ -174,6 +202,8 @@ def build_form_schema(args_path: Path, options_path: Path | None = None) -> dict
     """
     args_path = Path(args_path)
     raw_args = json.loads(args_path.read_text(encoding="utf-8"))
+
+    ui_overrides = load_ui_overrides(ui_path)
 
     options_index: dict = {}
     if options_path and Path(options_path).exists():
@@ -204,6 +234,9 @@ def build_form_schema(args_path: Path, options_path: Path | None = None) -> dict
         for key, raw in buckets[gname].items():
             it = _item(gname, key, raw, options_index)
             if it:
+                ui = ui_overrides.get(it["key"])
+                if ui:
+                    _apply_ui(it, ui)
                 items.append(it)
         if not items:
             continue
@@ -219,7 +252,10 @@ def build_form_schema(args_path: Path, options_path: Path | None = None) -> dict
 
     st = args_path.stat()
     rev = f"{int(st.st_mtime)}-{st.st_size}"
-    return {"rev": rev, "groups": groups}
+    if ui_path and Path(ui_path).exists():
+        ust = Path(ui_path).stat()
+        rev += f"/ui{int(ust.st_mtime)}"
+    return {"rev": rev, "groups": groups, "ui_overrides": len(ui_overrides)}
 
 
 def flatten(schema: dict) -> dict[str, dict]:

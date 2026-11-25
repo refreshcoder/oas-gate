@@ -60,6 +60,51 @@ def test_rev_stable():
     assert a == b
 
 
+UI = Path(__file__).resolve().parents[0] / "ui-overrides.json"
+
+
+def _schema_with_ui():
+    return build_form_schema(ARGS, None, UI)
+
+
+def test_ui_overrides_all_resolve():
+    """覆盖表里每个 key 都必须存在于当前 args.json。
+
+    OAS 升级后字段改名会让覆盖**静默失效**（界面上看不出差别，
+    但「需重启」提示就没了），所以必须有测试兜住。
+    """
+    import json
+    ui = json.loads(UI.read_text(encoding="utf-8"))
+    keys = flatten(_schema_with_ui())
+    missing = [k for k in ui if k not in keys]
+    assert not missing, f"覆盖表中有不存在于 args.json 的 key：{missing}"
+
+
+def test_requires_restart_applied():
+    it = flatten(_schema_with_ui())
+    assert it["Alas.Optimization.CombatScreenshotInterval"].get("requires_restart") is True
+    assert it["Alas.Emulator.ScreenshotMethod"].get("requires_restart") is True
+
+
+def test_presets_applied():
+    it = flatten(_schema_with_ui())
+    p = it["Alas.Optimization.CombatScreenshotInterval"].get("presets")
+    assert p and "省电" in p and "极限" in p, p
+
+
+def test_validate_merged_not_replaced():
+    """覆盖表的 validate 应与已有 validate 合并。"""
+    it = flatten(_schema_with_ui())
+    v = it["Alas.Optimization.ScreenshotInterval"].get("validate")
+    assert v.get("min") == 0.1 and v.get("max") == 5, v
+
+
+def test_rev_changes_with_ui_mtime():
+    a = _schema_with_ui()["rev"]
+    b = build_form_schema(ARGS)["rev"]
+    assert a != b, "带/不带覆盖表时 rev 应不同（缓存要能失效）"
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

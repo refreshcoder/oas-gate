@@ -597,6 +597,89 @@ web/tests/form_test.mjs   26 断言全过
 
 ### 待补
 
-- `requires_restart` 目前 schema 里没有数据源（OAS 没有这个标注），批次条只显示数量不会触发重启
-- 预设也没有数据源，`presetNames` 返回空，工具条不显示预设按钮 —— 需要上游补 `x-ui` 命名空间或本地维护一份
+- ~~requires_restart / 预设无数据源~~ → 已用方案 B 解决，见 §15
 - 配置写入后未通知 OAS 热加载（契约 §6 应走 OAS 的 PUT 路由）
+- 批次条只显示"需重启"，**尚未提供"立即重启"按钮**（可复用 `POST /runs` 的 restart 路径）
+
+
+---
+
+## 15. x-ui 覆盖表（方案 B：不改 OAS 源码）
+
+### 为什么需要它
+
+`args.json` 只含机械信息（`type/value/option/display`），**不含给人看的语义**：
+`help / unit / depends_on / requires_restart / presets / impact`。
+
+原始设计（`event-contract.md §7`）是把这些写进 `argument.yaml` 的 `x-ui` 命名空间，
+但那需要改 OAS 源码。
+
+三个方案对比后选 **B（本地覆盖表）**：
+
+| 方案 | 改 OAS | 优点 | 缺点 |
+|---|---|---|---|
+| A. 上游提 PR | 是 | 全社区受益 | 要等合并，可能被拒 |
+| **B. 本地覆盖表** | **否** | 立刻可用，零侵入 | 与上游版本需人工同步 |
+| C. submodule patch | 是 | 立刻生效 | 每次升级要重新 rebase |
+
+选 B 的额外理由：**先验证出"哪些字段真的需要标注"**，将来带实证去提 PR 才有说服力。
+
+### 形态
+
+`gateway/ui-overrides.json`（放 gateway 侧，不进 OAS 仓库）：
+
+```json
+{
+  "Alas.Optimization.CombatScreenshotInterval": {
+    "help": "战斗中截图间隔。改小更灵敏但更吃 CPU",
+    "unit": "秒",
+    "requires_restart": true,
+    "impact": ["runtime"],
+    "presets": { "省电": 2.0, "极限": 0.6 },
+    "validate": { "min": 0.1, "max": 5, "message": "0.1–5 秒" }
+  }
+}
+```
+
+- 字段路径即 FormSchema 的 `key`
+- `validate` 与 args.json 已有的**合并**而非替换
+- 覆盖表 mtime 参与 `rev`，改了会自动让缓存失效
+- 只写**能确定**的语义，拿不准就不写
+
+首版覆盖 14 个字段：模拟器（截图/触控/ADB 地址/包名）、性能（截图间隔 2 个）、
+调度（总开关/下次运行）、任务平衡（开关/金币上限）、错误处理。
+
+### 关键测试：覆盖表不能静默失效
+
+OAS 升级后字段改名，覆盖会**静默消失**——界面上看不出差别，但「需重启」提示就没了。
+
+```python
+def test_ui_overrides_all_resolve():
+    missing = [k for k in ui if k not in keys]
+    assert not missing
+```
+
+这条测试写完立刻抓到两个我自己写错的 key：
+`TaskBalancer.Enable`（真实路径是 `EventGeneral.TaskBalancer.Enable`）和
+`Alas.Error.SchedulerError`（根本不存在）。
+
+### requires_restart 的语义
+
+**重启任务进程**（`script.py`）后生效，不是重启整个引擎。
+
+### 实测
+
+| 项 | 结果 |
+|---|---|
+| schema 加载 | `ui_overrides: 14` |
+| 需重启字段 | 7 个 |
+| 预设 | 省电 / 极限 各覆盖 2 个字段 |
+| 界面 help 文案 | ✅「总开关。关闭后所有任务都不再执行」显示在字段下方 |
+| 需重启徽章 | ✅ 7 个 |
+| 改值 → 批次条 | ✅「待保存 1 项 · 1 项需重启后生效」 |
+| 套预设 | ✅ 按钮出现，点击后 2 项进批次条 |
+
+### 维护
+
+OAS 升级后跑 `scripts/check-oas-version.sh` 提示版本变化，
+再跑 `gateway/tests_schema.py`——若覆盖表有失效 key 会直接失败。

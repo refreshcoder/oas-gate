@@ -59,6 +59,8 @@ PROC = ProcManager(oas_root=_Path(_OAS_ROOT)) if _OAS_ROOT else None
 # 配置 schema 来源：OAS 的构建产物 args.json
 ARGS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/args.json") if _OAS_ROOT else None
 OPTIONS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/options.json") if _OAS_ROOT else None
+# x-ui 覆盖表（方案 B）：随 gateway 走，不放 OAS 仓库
+UI_OVERRIDES = _Path(__file__).resolve().parents[0] / "ui-overrides.json"
 _SCHEMA_CACHE: dict = {"rev": None, "data": None}
 
 
@@ -69,7 +71,8 @@ def load_schema() -> dict | None:
     st = ARGS_JSON.stat()
     sig = f"{int(st.st_mtime)}-{st.st_size}"
     if _SCHEMA_CACHE["rev"] != sig:
-        _SCHEMA_CACHE["data"] = build_form_schema(ARGS_JSON, OPTIONS_JSON)
+        _SCHEMA_CACHE["data"] = build_form_schema(ARGS_JSON, OPTIONS_JSON, UI_OVERRIDES)
+        sig += f"/ui{int(UI_OVERRIDES.stat().st_mtime)}" if UI_OVERRIDES.exists() else ""
         _SCHEMA_CACHE["rev"] = sig
     return _SCHEMA_CACHE["data"]
 USE_MOCK = _os.environ.get("OAS_MOCK", "0") == "1"
