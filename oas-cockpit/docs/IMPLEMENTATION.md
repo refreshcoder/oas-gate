@@ -308,3 +308,64 @@ worker 启动 → script.py put({"schedule":...})
 - `e`（结束时间）目前是 `s + 30min` 的估算，OAS 不提供真实时长。
   要准确得靠 `task.started/finished` 的时间差反推，属后续优化。
 - 处方动作仍未接执行面。
+
+
+---
+
+## 11. 处方动作接执行面
+
+### 先分清：处方动作不是都能执行
+
+契约里的 `error.actions[]` 有十几个动作，但 **gateway 只在「重启/停止 OAS 进程」这件事上有能力**。
+强行都"执行"只会变成静默改状态骗人。所以做了显式分类：
+
+| 动作 | gateway 行为 |
+|---|---|
+| `reconnect` `retry` `resume` `restart_game` `restart_emulator` `open_emulator` | **重启进程**（OAS 起来后会自己重连设备/游戏） |
+| `skip` `stop_today` | **停止进程** |
+| `view_screenshot` `rescan` `later` | 不执行，返回"这是查看证据的动作" |
+| `switch_device` `switch_routine` `edit_routine` `disable_task` `use_recommended` | 不执行，需改配置（M2） |
+| `open_config` | 不执行，纯前端导航 |
+
+不能执行时返回 `executed: false` **并给出人话原因**，而不是假装成功：
+
+```json
+{"accepted":true,"executed":false,"message":"切换设备需要修改配置，暂不支持自动执行"}
+```
+
+前端据此区分三种提示：`已执行` / `无法由后台执行（原因）` / `10 秒内已提交过，已忽略`。
+
+### 顺带修的一个缺陷
+
+原来 `NEEDS_HUMAN` **只能靠 tap 恰好发出 `state.changed` 才生效**。
+但引擎报错时通常只打 `Request human takeover` → 产出 `error` 事件，不发 `state.changed`，
+结果账号不会进需处理态，**处方卡片根本不出现**——错误白报了。
+
+现在 gateway 收到 `error(code=NEEDS_HUMAN)` 时补一条 `state.changed`（by=engine），
+保证前端仍然只依赖 `state.changed` 更新状态（不破坏单一可信来源原则）。
+
+### 实测
+
+| 场景 | 结果 |
+|---|---|
+| `reconnect` 且进程在跑 | ✅ pid 350953 → 350964，进程真的重启 |
+| `skip` | ✅ 进程被停止，状态 → IDLE |
+| `view_screenshot` | ✅ `executed:false` + 原因，状态不变 |
+| `switch_device` | ✅ `executed:false` + 原因，状态不变 |
+| 前端点「重连模拟器」 | ✅ 状态 需处理 → 战斗中 |
+| 前端点「暂停/开始」 | ✅ toast 显示「停止中…/启动中…」，不做本地猜测 |
+
+### 测试
+
+```
+gateway/tests_actions.py   6 passed   （含"契约动作全覆盖"检查——曾抓出遗漏的 use_recommended）
+gateway/tests_proc.py      7 passed
+gateway/tests_m1.py        6 passed
+oas-tap/tests             15 cases passed
+```
+
+### 待补
+
+- `switch_device` / `edit_routine` 等需要配置写入（M2 FormSchema）。
+- 动作执行缺失的"结果反馈"：目前 202 后无后续确认事件，用户只能看状态变化。
+  理想是在进程真正就绪后补一条 `action.result` 事件。

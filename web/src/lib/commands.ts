@@ -22,6 +22,12 @@ export interface CommandResult {
   code?: string;
   message?: string;
   hint?: string;
+  /**
+   * 动作是否**真正被执行**（处方动作专用）。
+   * false 表示 gateway 受理了但没能力执行（如 switch_device 需要改配置），
+   * 此时 `message` 是给用户看的原因，UI 应如实展示而非报"成功"。
+   */
+  executed?: boolean;
 }
 
 function uuid(): string {

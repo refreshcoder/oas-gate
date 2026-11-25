@@ -66,7 +66,19 @@
     setPending(id, label + '…');
     const res = await commands.action(id, act);
     setPending(id, null);
-    showToast(res.ok ? `${name} 已受理：${label}` : `${name} ${label}失败：${res.message}`);
+    if (!res.ok) {
+      showToast(`${name} ${label}失败：${res.message}`);
+      return;
+    }
+    // 受理 ≠ 执行：gateway 对做不到的动作会返回 executed:false 并给原因
+    const executed = res.receipt?.executed;
+    if (executed === false) {
+      showToast(res.receipt?.message || `${label}：该动作无法由后台执行`);
+    } else if (res.receipt?.deduped) {
+      showToast(`${label}：10 秒内已提交过，已忽略`);
+    } else {
+      showToast(`${name} 已执行：${label}`);
+    }
   }
 
   function startAll() {

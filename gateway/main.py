@@ -9,6 +9,7 @@ from engine.store import init_db, append_event, DB
 from engine.tap import tail_loop
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
+from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -86,6 +87,20 @@ async def on_tap_event(acc: str, evt: dict):
     if t == "state.changed":
         ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
         ACCOUNTS[acc]["state"] = d.get("to", ACCOUNTS[acc]["state"])
+    elif t == "error":
+        # 引擎报错：契约里 NEEDS_HUMAN 类错误必须让账号进入需处理态，
+        # 否则前端看不到处方卡片（错误就白报了）
+        code = d.get("code")
+        ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
+        cur = ACCOUNTS[acc]["state"]
+        if code == "NEEDS_HUMAN" and cur != "NEEDS_HUMAN":
+            # 补一条 state.changed，保证前端只依赖 state.changed 更新状态
+            ev2 = _emit_synthetic(acc, "state.changed",
+                                  {"from": cur, "to": "NEEDS_HUMAN", "by": "engine",
+                                   "reason": d.get("hint") or "引擎请求人工处理"})
+            ACCOUNTS[acc]["state"] = "NEEDS_HUMAN"
+            await _publish(acc, ev2)
+        rt["last_error"] = {"code": code, "hint": d.get("hint"), "actions": d.get("actions", [])}
     elif t == "task.started":
         rt["current"] = {"task": d.get("task", "—"), "step": "开始", "progress": 0.0}
     elif t == "task.step":
@@ -161,9 +176,7 @@ async def list_accounts():
 
 IDEMPOTENCY = IdempotencyStore()
 ACTIONS_DEDUP = ActionDeduper()
-VALID_ACTIONS = {"reconnect", "open_emulator", "switch_device", "restart_game",
-                 "restart_emulator", "view_screenshot", "skip", "rescan",
-                 "stop_today", "switch_routine", "retry", "later", "resume"}
+VALID_ACTIONS = set(PROCESS_ACTIONS) | set(NON_EXECUTABLE)
 
 
 def _acc_or_404(aid: str) -> dict:
@@ -236,21 +249,58 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
                                                      "message": f"未知动作 {act}", "hint": ""})
     span = payload.get("span") or f"acc:{aid}"
     dup = ACTIONS_DEDUP.seen(str(span), act)
-    if not dup:
-        # 处方动作的领域语义：重连/重试 → 回到 RUNNING；跳过/停止 → IDLE
-        if act in ("reconnect", "retry", "resume", "restart_game", "restart_emulator", "open_emulator"):
-            target = "RUNNING"
-        elif act in ("skip", "stop_today"):
-            target = "IDLE"
-        else:
-            target = a["state"]
-        if target != a["state"]:
-            evt = _emit_synthetic(aid, "state.changed",
-                                  {"from": a["state"], "to": target, "by": "user",
-                                   "reason": f"处方动作：{act}"})
-            a["state"] = target
-            await _publish(aid, evt)
-    return {"accepted": True, "deduped": dup}
+    if dup:
+        return {"accepted": True, "deduped": True, "executed": False,
+                "message": "10 秒内已提交过相同动作，已忽略"}
+
+    how, why_not = plan_action(act)
+    if how is None:
+        # 不能执行的动作：如实告知，不假装成功，也不改状态
+        return {"accepted": True, "deduped": False, "executed": False,
+                "message": why_not}
+
+    executed = False
+    message = ""
+
+    if PROC is not None:
+        if how == "restart":
+            # 先停（若有），再起；停止失败不阻断启动尝试
+            if PROC.is_running(aid):
+                PROC.stop(aid)
+            ok, msg = PROC.start(aid)
+            executed = ok
+            message = msg
+            if not ok:
+                raise HTTPException(status_code=409, detail={"code": "ACTION_FAILED",
+                                                             "message": msg, "hint": ""})
+        elif how == "stop":
+            if PROC.is_running(aid):
+                ok, msg = PROC.stop(aid)
+                executed = ok
+                message = msg
+            else:
+                message = "进程本就没有在运行"
+                executed = True
+    else:
+        message = "未启用进程管理（OAS_ROOT 未设置），仅更新状态"
+
+    # 状态流转仍以事件驱动，且只在动作真正生效时改
+    if how == "restart":
+        target = "RUNNING"
+    elif how == "stop":
+        target = "IDLE"
+    else:
+        target = a["state"]
+
+    if target != a["state"]:
+        evt = _emit_synthetic(aid, "state.changed",
+                              {"from": a["state"], "to": target, "by": "user",
+                               "reason": f"处方动作：{act}"})
+        a["state"] = target
+        await _publish(aid, evt)
+
+    return {"accepted": True, "deduped": False, "executed": executed,
+            "managed": PROC is not None, "message": message}
 
 
 @app.get("/api/accounts/{aid}/events")
