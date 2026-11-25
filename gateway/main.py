@@ -96,11 +96,53 @@ async def on_tap_event(acc: str, evt: dict):
         rt["stats"]["done"] = rt["stats"].get("done", 0) + 1
         if d.get("result") == "ok": rt["stats"]["ok"] = rt["stats"].get("ok", 0) + 1
         elif d.get("result") == "fail": rt["stats"]["fail"] = rt["stats"].get("fail", 0) + 1
+    elif t == "schedule.changed":
+        rt["schedule_raw"] = d
+        rt["schedule"] = project_schedule(d)
     await broadcast({"type": "event", "event": evt})
 
 
 # tap 上报的运行时投影（无 tap 数据时为空，前端回落 mock）
 RUNTIME: dict[str, dict] = {}
+
+
+def project_schedule(d: dict, now=None) -> list[dict]:
+    """OAS 的 get_schedule_data() -> 前端时间轴需要的 [{task,s,e,st,day}]。
+
+    OAS 原结构（module/config/config.py:244）：
+        {running: {name,next_run}|{}, pending: [{name,next_run}], waiting: [...]}
+    """
+    from datetime import datetime as _dt
+    now = now or _dt.now()
+    out = []
+
+    def add(item, status):
+        if not item or not isinstance(item, dict):
+            return
+        name = item.get("name")
+        nr = item.get("next_run")
+        if not name:
+            return
+        try:
+            t = _dt.fromisoformat(str(nr))
+        except Exception:
+            return
+        start = t.hour * 60 + t.minute
+        # OAS 只给起始时间，没有时长；用历史均值兜底（暂定 30 分钟）
+        dur = 30
+        end = start + dur
+        day = "今天" if t.date() == now.date() else ("明日" if (t.date() - now.date()).days == 1 else t.strftime("%m-%d"))
+        out.append({"task": name, "s": f"{t.hour:02d}:{t.minute:02d}",
+                    "e": f"{(end // 60) % 24:02d}:{end % 60:02d}",
+                    "st": status, "day": day, "next_run": str(nr)})
+
+    add(d.get("running"), "running")
+    for p in d.get("pending") or []:
+        add(p, "planned")
+    for w in d.get("waiting") or []:
+        add(w, "waiting")
+    out.sort(key=lambda b: b["s"])
+    return out
 
 
 def _project(acc: str) -> dict:
@@ -227,7 +269,13 @@ async def stream(ws:WebSocket):
     CLIENTS.append(ws)
     # snapshot
     await ws.send_json({"type":"snapshot","v":1,"server_time":now_iso(),
-        "accounts":[{"id":k,"name":v["name"],"state":v["state"],"last_seq":SEQ[k]} for k,v in ACCOUNTS.items()],
+        "accounts":[{"id":k,"name":v["name"],"emu":v.get("emu",""),"state":v["state"],
+                     "last_seq":SEQ[k],
+                     # 契约 §4：snapshot 应带全量投影，否则刷新后时间轴/统计会丢
+                     "current":_project(k)["current"],
+                     "stats":_project(k)["stats"],
+                     "schedule":_project(k)["schedule"],
+                     "queue":_project(k)["queue"]} for k,v in ACCOUNTS.items()],
         "events":{}, "capabilities":["actions","config_write","screenshot"]})
     try:
         while True:

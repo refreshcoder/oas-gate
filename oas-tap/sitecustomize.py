@@ -11,6 +11,10 @@ import os
 if os.environ.get("OAS_TAP", "1") != "0":
     try:
         from oas_tap.hooks.logger_hook import install as _install_logger
+        from oas_tap.hooks.queue_hook import install as _install_queue
+
         _install_logger()
+        # 截获 OAS 推给 GUI 的结构化调度数据（script.py:332）
+        _install_queue()
     except Exception:
         pass

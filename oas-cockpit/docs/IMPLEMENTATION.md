@@ -229,3 +229,82 @@ OAS_ROOT=vendor/oas OAS_EVENT_ROOT=vendor/oas/log/events \
   本机无模拟器，故用 `/tmp/fakeoas/script.py`（长睡眠 + 打日志）验证进程链路。
 - 处方动作仍未接执行面（只做状态流转）。
 - `schedule.changed` 未实现，时间轴仍显示 mock 排程。
+
+
+---
+
+## 10. schedule.changed
+
+### 怎么在零改动前提下拿到结构化调度
+
+OAS 自己会把调度数据推给它的 GUI（`vendor/oas/script.py:332`）：
+
+```python
+if self.state_queue:
+    self.state_queue.put({"schedule": self.config.get_schedule_data()})
+```
+
+`get_schedule_data()`（`module/config/config.py:244`）返回：
+
+```python
+{"running": {"name","next_run"} | {},
+ "pending": [{"name","next_run"}, ...],
+ "waiting": [{"name","next_run"}, ...]}
+```
+
+**这正是契约 `schedule.changed` 的 data 结构**，不用自己解析日志。
+
+实现：`oas_tap/hooks/queue_hook.py` patch `multiprocessing.queues.Queue.put`，
+从 put 的参数里认出 `{"schedule": ...}` 直接 emit。
+比 patch `Script` 类更安全——只碰一个公开方法，且 `state_queue` 为 None 时
+OAS 根本不调用，天然零噪音。
+
+### 去重
+
+`get_next_task()` 每次循环都会 put，内容常常没变。加结构指纹去重
+（`running.name@next_run + pending... + waiting...`），同一指纹 1s 内不重复上报。
+
+### 踩到的坑
+
+**`sitecustomize` 阶段 `multiprocessing.queues` 子模块还没被导入**，
+`import multiprocessing` 后访问 `multiprocessing.queues` 会 `AttributeError`，
+而这个异常被 `sitecustomize` 的兜底 `except Exception: pass` 吞掉了——
+表现为"hook 静默失效"。
+
+修复：在 `queue_hook.py` 里**显式** `import multiprocessing.queues`。
+
+### 投影
+
+gateway `project_schedule()` 把 OAS 结构转成时间轴需要的 `[{task,s,e,st,day}]`：
+
+| OAS 字段 | 时间轴字段 |
+|---|---|
+| `running` | `st: running` |
+| `pending` | `st: planned` |
+| `waiting` | `st: waiting` |
+| `next_run` 的日期 | `day: 今天 / 明日 / MM-DD` |
+
+OAS 只给起始时间、没有时长，暂用 30 分钟兜底（`e = s + 30min`）。
+
+### 顺带修的一个缺陷
+
+**WS snapshot 原来不带 schedule/current/stats**，只带 state——意味着刷新页面后
+时间轴会退回 mock 数据。现在 snapshot 下发全量投影（契约 §4 本来就要求
+`accounts[].current/schedule/queue` 齐全），前端也改为消费 snapshot 里的 schedule。
+
+### 实测
+
+```
+worker 启动 → script.py put({"schedule":...})
+  → tap 截获 → schedule.changed (seq 2)
+  → gateway project_schedule → /api/accounts 的 schedule 3 条
+  → 前端时间轴渲染：Orochi(进行中) / KekkaiUtilize(计划) / 明日任务(明日)
+```
+
+去重生效：连推 3 次（其中 2 次完全相同）→ 只产出 2 条事件。
+
+### 待补
+
+- `e`（结束时间）目前是 `s + 30min` 的估算，OAS 不提供真实时长。
+  要准确得靠 `task.started/finished` 的时间差反推，属后续优化。
+- 处方动作仍未接执行面。

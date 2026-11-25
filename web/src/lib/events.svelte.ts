@@ -50,6 +50,35 @@ export function createStream() {
         }));
         break;
       }
+      case 'schedule.changed': {
+        // OAS 的 get_schedule_data() -> 时间轴用的 {task,s,e,st,day}
+        const raw = d as { running?: any; pending?: any[]; waiting?: any[] };
+        const next: any[] = [];
+        const push = (it: any, st: string) => {
+          if (!it?.name) return;
+          const t = new Date(String(it.next_run).replace(' ', 'T'));
+          if (isNaN(t.getTime())) return;
+          const now = new Date();
+          const sameDay = t.toDateString() === now.toDateString();
+          const tomorrow = new Date(now.getTime() + 86400000).toDateString() === t.toDateString();
+          const mins = t.getHours() * 60 + t.getMinutes();
+          const end = mins + 30;
+          const hh = (n: number) => String(Math.floor(n / 60) % 24).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+          next.push({
+            task: it.name,
+            s: hh(mins),
+            e: hh(end),
+            st,
+            day: sameDay ? '今天' : tomorrow ? '明日' : `${t.getMonth() + 1}-${t.getDate()}`,
+          });
+        };
+        push(raw.running, 'running');
+        (raw.pending || []).forEach((p) => push(p, 'planned'));
+        (raw.waiting || []).forEach((w) => push(w, 'waiting'));
+        next.sort((a, b) => a.s.localeCompare(b.s));
+        patchAcc(acc, a => ({ ...a, schedule: next }));
+        break;
+      }
       case 'log':
         logLines = [{ acc, t: clock, lv: d.level || 'info', text: d.text, task: '' }, ...logLines].slice(0, 500);
         break;
@@ -71,9 +100,16 @@ export function createStream() {
       if (msg.type === 'snapshot') {
         serverTime = msg.server_time;
         capabilities = msg.capabilities || capabilities;
-        (msg.accounts || []).forEach((s: SnapshotAcc) => {
+        (msg.accounts || []).forEach((s: any) => {
           seqs[s.id] = s.last_seq ?? 0;
-          patchAcc(s.id, a => ({ ...a, state: s.state || a.state }));
+          patchAcc(s.id, a => ({
+            ...a,
+            state: s.state || a.state,
+            // snapshot 带全量投影：刷新页面后时间轴/统计不能丢
+            current: s.current ? { ...a.current, ...s.current } : a.current,
+            stats: s.stats || a.stats,
+            schedule: Array.isArray(s.schedule) && s.schedule.length ? s.schedule : a.schedule,
+          }));
         });
         if (syncedCount === 0 && msg.events) {
           const n = Object.values(msg.events).reduce((k: number, arr: any) => k + (arr?.length || 0), 0);

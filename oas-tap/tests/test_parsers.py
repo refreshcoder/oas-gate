@@ -166,6 +166,40 @@ def test_step_from_raw_markup():
     assert st.feed_raw("not a step") is None
 
 
+# ---------------- schedule.changed ----------------
+def test_queue_hook_captures_schedule():
+    """hook 要能从 multiprocessing.Queue.put 截获 OAS 的 {"schedule": ...}。"""
+    import multiprocessing, tempfile, os, json, glob
+    os.environ["OAS_TAP"] = "1"
+    d = tempfile.mkdtemp()
+    os.chdir(d)
+    import importlib
+    import oas_tap.emitter as em
+    importlib.reload(em)
+    em._singleton = em.Emitter(account="schedtest", enabled=True)
+    import oas_tap.hooks.queue_hook as qh
+    importlib.reload(qh)
+    qh._last["fp"] = None
+    qh.install()
+    try:
+        from oas_tap.emitter import get_emitter
+        q = multiprocessing.Queue()
+        sched = {"running": {"name": "Orochi", "next_run": "2026-11-25 13:00:00"},
+                 "pending": [], "waiting": []}
+        q.put({"schedule": sched})
+        q.put({"schedule": sched})     # 完全重复，应被去重
+        import time as _t; _t.sleep(0.1)
+        files = glob.glob("log/events/schedtest/*.ndjson")
+        assert files, "没有产出事件文件"
+        evts = [json.loads(l) for f in files for l in open(f) if l.strip()]
+        sc = [e for e in evts if e["type"] == "schedule.changed"]
+        assert len(sc) == 1, f"应只上报 1 条（去重），实际 {len(sc)}"
+        assert sc[0]["data"]["running"]["name"] == "Orochi"
+    finally:
+        qh.uninstall()
+        os.environ.pop("OAS_TAP", None)
+
+
 if __name__ == "__main__":
     test_cases(); test_attr_not_mangled(); test_markup_stripped(); test_error_codes()
     test_fail3x_emits_state_change(); test_reader_merges_continuation()
@@ -174,4 +208,5 @@ if __name__ == "__main__":
     test_noise_not_error(); test_warning_not_error()
     test_step_dedup_and_throttle(); test_step_force_flush_at_task_end()
     test_step_humanize(); test_step_from_raw_markup()
+    test_queue_hook_captures_schedule()
     print(f"all {len(CASES)} cases + reader/noise assertions passed")
