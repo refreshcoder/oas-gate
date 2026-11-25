@@ -225,11 +225,16 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
     recent = [l.get("text", "") for l in (rt.get("recent_logs") or [])][-12:]
     ctx = build_context(acc, a.get("name", acc), evt_data, repeat,
                         a.get("state", "IDLE"), rt["current"].get("task"), recent)
-    # 截图：只带路径不进事件流（契约 §1）；这里按需读取、用完即弃
-    imgs = await asyncio.to_thread(
-        collect_images, evt_data.get("screen_dir"), _Path(_OAS_ROOT) if _OAS_ROOT else None)
-    ctx["image_count"] = len(imgs)
-    decision = await asyncio.to_thread(AI.decide, ctx, None, imgs)
+    # 截图惰性加载：默认**不读盘**，只有 AI 两轮判定认为"文本不够"时才拉图。
+    # 这样纯文本能解决的情况完全不产生图片成本。
+    oas_root = _Path(_OAS_ROOT) if _OAS_ROOT else None
+    screen_dir = evt_data.get("screen_dir")
+
+    def _images_provider():
+        return collect_images(screen_dir, oas_root)
+
+    decision = await asyncio.to_thread(AI.decide, ctx, None, _images_provider)
+    ctx["image_count"] = decision.meta.get("images", 0)
 
     # 无论成败都发一条 ai.decision 事件，让界面能看到"AI 想了什么"
     evt = _emit_synthetic(acc, "ai.decision", {
@@ -237,8 +242,10 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
         "mode": AI.mode,
         "code": code,
         "repeat": repeat,
-        "images": len(imgs),
-        "screen_dir": evt_data.get("screen_dir"),
+        "images": decision.meta.get("images", 0),
+        "stage": decision.meta.get("stage", "text"),
+        "vision_reason": decision.meta.get("vision_reason", ""),
+        "screen_dir": screen_dir,
     })
     await _publish(acc, evt)
 

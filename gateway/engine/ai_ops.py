@@ -80,6 +80,10 @@ class Decision:
     confidence: float = 0.0
     raw: str = ""
     error: str = ""
+    """模型主动表示：仅凭文本无法判断，需要看截图"""
+    need_image: bool = False
+    """附加信息：stage=text|vision、images 数量、vision_reason 等"""
+    meta: dict = field(default_factory=dict)
 
     def to_event_data(self) -> dict:
         return {
@@ -88,6 +92,8 @@ class Decision:
             "confidence": self.confidence,
             "ok": self.ok,
             "error": self.error,
+            "need_image": self.need_image,
+            **{k: v for k, v in self.meta.items() if k in ("stage", "images", "vision_reason")},
         }
 
 
@@ -101,7 +107,11 @@ SYSTEM_PROMPT = """你是游戏自动化脚本（OAS，阴阳师脚本）的运�
 3. 输出必须是**单个 JSON 对象**，不要任何额外文字、不要 markdown 代码块。
 
 输出格式：
-{"action": "<动作名或 null>", "reason": "<一句话中文说明，说明现象+判断依据>", "confidence": <0到1之间的小数>}
+{"action": "<动作名或 null>", "reason": "<一句话中文说明，说明现象+判断依据>", "confidence": <0到1之间的小数>, "need_image": <true 或 false>}
+
+关于 need_image：默认 false。**只有当仅凭上面的文本信息确实无法判断**
+（例如不知道当前卡在哪个界面）时，才置 true 并把 action 填 null，
+系统会再提供出错时刻的截图让你重新判断。不要轻易置 true。
 
 动作含义参考：
 - reconnect: 重连模拟器
@@ -170,9 +180,12 @@ def parse_decision(raw: str, allowed: list[str]) -> Decision:
         conf = 0.0
     conf = max(0.0, min(1.0, conf))
 
+    need_image = bool(obj.get("need_image"))
+
     if action is None:
         return Decision(ok=False, reason=reason or "模型认为无合适动作",
-                        confidence=conf, raw=raw, error="model_declined")
+                        confidence=conf, raw=raw, error="model_declined",
+                        need_image=need_image)
 
     if not isinstance(action, str):
         return Decision(ok=False, reason=reason, confidence=conf, raw=raw,
@@ -183,7 +196,8 @@ def parse_decision(raw: str, allowed: list[str]) -> Decision:
         return Decision(ok=False, reason=reason, confidence=conf, raw=raw,
                         error=f"动作不在允许列表：{action}")
 
-    return Decision(ok=True, action=action, reason=reason, confidence=conf, raw=raw)
+    return Decision(ok=True, action=action, reason=reason, confidence=conf, raw=raw,
+                    need_image=need_image)
 
 
 # ── 调用模型 ───────────────────────────────────────────────

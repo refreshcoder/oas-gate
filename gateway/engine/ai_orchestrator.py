@@ -18,6 +18,7 @@ import threading
 import time
 
 from engine import ai_ops
+from engine.ai_vision import text_is_insufficient
 from engine.ai_ops import (
     Decision, FailureRecord, Quota, build_prompt, call_model, parse_decision,
     ALLOWED_BY_CODE_DEFAULT, MODE_AUTO, MODE_REPORT,
@@ -89,31 +90,58 @@ class AiOps:
 
     # ---------- 决策 ----------
     def decide(self, ctx: dict, api_key: str | None = None,
-               images: list[tuple[str, str]] | None = None,
-               allow_images: bool = True) -> Decision:
-        """同步调用模型并解析。**不执行任何动作**。
+               images_provider=None) -> Decision:
+        """**两轮决策**：先纯文本，必要时才拉图片。
 
-        图片是可选增强：`allow_images=False` 或没有图时退回纯文本，
-        保证在只支持文本的模型/端点上仍然可用。
+        `images_provider`: 无参可调用，返回 [(mime, base64)]；只有确定需要看图时
+        才会被调用（惰性），从而避免无谓地读盘+编码+发大包。
+
+        返回的 Decision 带 `used_images`，便于前端与账单核对。
         """
         key = api_key or self.api_key
         if not key:
             return Decision(ok=False, error="缺少 API key")
 
-        use_images = images if (allow_images and images) else None
-        if images and not allow_images:
-            ctx = {**ctx, "image_count": 0}
-        elif use_images:
-            ctx = {**ctx, "image_count": len(use_images)}
+        # ── 第一轮：纯文本 ──
+        first = self._call(key, {**ctx, "image_count": 0}, None)
+        if first.error.startswith("调用失败"):
+            return first
 
+        need, why = text_is_insufficient(ctx, first.need_image)
+        if not need or not images_provider:
+            first.meta["stage"] = "text"
+            first.meta["vision_reason"] = why
+            return first
+
+        # ── 第二轮：带图 ──
         try:
-            raw = call_model(key, self.model, build_prompt(ctx),
-                             images=use_images,
+            imgs = images_provider() or []
+        except Exception:  # noqa: BLE001
+            imgs = []
+        if not imgs:
+            first.meta["stage"] = "text"
+            first.meta["vision_reason"] = f"{why}，但没有可用截图"
+            return first
+
+        second = self._call(key, {**ctx, "image_count": len(imgs)}, imgs)
+        second.meta["stage"] = "vision"
+        second.meta["vision_reason"] = why
+        second.meta["images"] = len(imgs)
+        # 第二轮若失败，退回第一轮的结论而不是直接判失败
+        if second.error.startswith("调用失败"):
+            first.meta["stage"] = "text"
+            first.meta["vision_reason"] = f"{why}，但看图调用失败"
+            return first
+        return second
+
+    def _call(self, key: str, ctx: dict, images: list[tuple[str, str]] | None) -> Decision:
+        """单次模型调用 + 解析。带图失败时降级为纯文本再试一次。"""
+        try:
+            raw = call_model(key, self.model, build_prompt(ctx), images=images,
                              base_url=self.base_url, timeout=self.timeout)
         except Exception as e:  # noqa: BLE001
             err = f"调用失败：{type(e).__name__}: {str(e)[:120]}"
-            # 带图失败（模型不支持视觉）时降级为纯文本重试一次
-            if use_images:
+            if images:
                 try:
                     raw = call_model(key, self.model, build_prompt({**ctx, "image_count": 0}),
                                      images=None, base_url=self.base_url, timeout=self.timeout)
@@ -121,7 +149,9 @@ class AiOps:
                     return Decision(ok=False, error=f"{err}（降级纯文本也失败：{e2}）")
             else:
                 return Decision(ok=False, error=err)
-        return parse_decision(raw, self.allowed_actions(ctx))
+        d = parse_decision(raw, self.allowed_actions(ctx))
+        d.meta = {"stage": "vision" if images else "text", "images": len(images or [])}
+        return d
 
     @staticmethod
     def allowed_actions(ctx: dict) -> list[str]:

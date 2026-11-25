@@ -92,7 +92,8 @@ _ACTIONS = {
     "ACTIVITY_ENDED": ["disable_task", "edit_routine"],
     "NETWORK": ["retry", "later"],
     "CONFIG_INVALID": ["open_config", "use_recommended"],
-    "NEEDS_HUMAN": ["view_screenshot", "resume"],
+    # 需人工处理时，"继续"和"放弃本次"都是合理处置
+    "NEEDS_HUMAN": ["view_screenshot", "resume", "skip"],
 }
 
 
