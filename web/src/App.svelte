@@ -28,6 +28,8 @@
 
   /** 正在等待服务端确认的账号（按钮 loading 用） */
   let pending = $state<Record<string, string>>({});
+  /** 已受理、等待 action.result 的动作 */
+  let actionWatch = $state<Record<string, { at: number; label: string }>>({});
 
   function setPending(id: string, label: string | null) {
     if (label === null) { const { [id]: _, ...rest } = pending; pending = rest; }
@@ -65,20 +67,25 @@
     if (!stream.writable) return;
     setPending(id, label + '…');
     const res = await commands.action(id, act);
-    setPending(id, null);
     if (!res.ok) {
+      setPending(id, null);
       showToast(`${name} ${label}失败：${res.message}`);
       return;
     }
     // 受理 ≠ 执行：gateway 对做不到的动作会返回 executed:false 并给原因
     const executed = res.receipt?.executed;
     if (executed === false) {
+      setPending(id, null);
       showToast(res.receipt?.message || `${label}：该动作无法由后台执行`);
-    } else if (res.receipt?.deduped) {
-      showToast(`${label}：10 秒内已提交过，已忽略`);
-    } else {
-      showToast(`${name} 已执行：${label}`);
+      return;
     }
+    if (res.receipt?.deduped) {
+      setPending(id, null);
+      showToast(`${label}：10 秒内已提交过，已忽略`);
+      return;
+    }
+    // 保持 loading，等 action.result 给出真实结论
+    actionWatch = { ...actionWatch, [id]: { at: Date.now(), label } };
   }
 
   function startAll() {
@@ -96,6 +103,21 @@
     targets.forEach(a => runStop(a.id, a.name));
     showToast(`已提交 ${targets.length} 个停止请求`);
   }
+
+  // 兜底：gateway 若是旧版本/异常不发 action.result，别让按钮一直转
+  $effect(() => {
+    const now = Date.now();
+    const stale = Object.entries(actionWatch).filter(([, v]) => now - v.at > 25000);
+    if (stale.length) {
+      for (const [id, v] of stale) {
+        setPending(id, null);
+        showToast(`${v.label}：等待结果超时，请查看账号状态`);
+      }
+      actionWatch = Object.fromEntries(
+        Object.entries(actionWatch).filter(([, v]) => now - v.at <= 25000),
+      );
+    }
+  });
 
   function toggleAccount() {
     if (!acc) return;
@@ -123,6 +145,23 @@
     if (st === 'queued' || st === 'waiting') return 'bg-[var(--amber)]';
     return 'bg-[var(--dim2)]';
   }
+
+  // action.result 到达后清 pending 并提示真实结论
+  $effect(() => {
+    const list = stream.actionResults;
+    if (!list.length) return;
+    const latest = list[0];
+    const w = actionWatch[latest.acc];
+    if (!w) return;
+    const { [latest.acc]: _, ...rest } = actionWatch;
+    actionWatch = rest;
+    setPending(latest.acc, null);
+    showToast(
+      latest.ok
+        ? `${w.label}成功：${latest.reason}`
+        : `${w.label}失败：${latest.reason}`,
+    );
+  });
 
   const liveLines = $derived(stream.logLines.filter(l => l.acc === (r.name === 'account' ? r.id : '')));
 

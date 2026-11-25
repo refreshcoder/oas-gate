@@ -367,5 +367,67 @@ oas-tap/tests             15 cases passed
 ### 待补
 
 - `switch_device` / `edit_routine` 等需要配置写入（M2 FormSchema）。
-- 动作执行缺失的"结果反馈"：目前 202 后无后续确认事件，用户只能看状态变化。
-  理想是在进程真正就绪后补一条 `action.result` 事件。
+- ~~动作执行缺失的结果反馈~~ → 已实现，见 §12。
+
+
+---
+
+## 12. action.result：动作的结果反馈
+
+### 问题
+
+`202 Accepted` 只表示"受理"，不表示"做成"。用户点完「重连模拟器」后，
+按钮从 `重连模拟器` 变成 `重连中…`，然后……就没有然后了。
+成功失败全靠盯着状态自己猜。
+
+### 解法：等引擎给证据再下结论
+
+`_watch_action_result()` 在动作受理后异步观察，**以 tap 报出的事件作为就绪判据**：
+
+```
+restart 类：
+  循环（最长 20s）：
+    进程退出？      -> ok=false, reason="进程启动后退出（code N）"
+    收到 tap 事件？  -> ok=true,  reason="引擎已就绪"（state.changed/task.started/task.step/schedule.changed）
+  超时            -> ok=false, reason="20 秒内未见引擎事件"
+
+stop 类：
+  进程不在了 -> ok=true, "进程已退出"
+  还在跑     -> ok=false, "进程仍在运行"
+```
+
+**关键：不能只检查进程存活。** OAS 可能在 0.5 秒内因"连不上模拟器"退出，
+进程存活检查会把这种失败误判成成功。必须等真实事件。
+
+### 踩到的坑
+
+1. **`is_running()` 清理记录会吃掉退出码** —— 它 `pop` 掉 `ProcInfo` 后，
+   `exit_code()` 就永远返回 None，导致「进程秒退」时 `action.result` 永远不发。
+   修复：清理前把退出码存到 `_last_exit`，新启动时再清掉。
+2. **`marked_ready` 用 `>=` 会误判** —— `started_at=0` 且 `_ready` 无记录时
+   不比也会"就绪"。改为严格 `>` 并先判 key 存在。
+   （这个 bug 是测试写出来才暴露的，不是运行时发现的。）
+
+### 实测
+
+| 场景 | 结果 |
+|---|---|
+| reconnect 正常 | ✅ `{ok:true, reason:"引擎已就绪", duration_ms:201}` |
+| skip | ✅ `{ok:true, reason:"进程已退出", duration_ms:0}` |
+| 进程秒退（exit 3） | ✅ `{ok:false, reason:"进程启动后退出（code 3）"}` |
+| 前端点重连 | ✅ toast「重连成功：引擎已就绪」，按钮 loading 随之解除 |
+
+### 前端
+
+- 收到 202 后**保持 loading**，等 `action.result` 落地才解除；
+- 按 `ok` 显示「{动作}成功：{原因}」/「{动作}失败：{原因}」；
+- 25s 兜底超时，避免旧版本 gateway 不发事件时按钮一直转。
+
+### 测试
+
+```
+gateway/tests_proc.py  10 passed  （新增 exit_code 保留 / 重启清空 / ready 标记）
+gateway/tests_actions.py 6 passed
+gateway/tests_m1.py      6 passed
+oas-tap/tests          15 cases passed
+```

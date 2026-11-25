@@ -14,6 +14,7 @@ export function createStream() {
   let syncedCount = $state(0);
   let logLines = $state<{ acc: string; t: string; lv: string; text: string; task: string }[]>([]);
   let capabilities = $state<string[]>(['actions', 'config_write', 'screenshot']);
+  let actionResults = $state<{ acc: string; action: string; ok: boolean; reason: string; at: number }[]>([]);
 
   let ws: WebSocket | null = null;
   let reconnectTimer: any = null;
@@ -78,6 +79,13 @@ export function createStream() {
         patchAcc(acc, a => ({ ...a, schedule: next }));
         break;
       }
+      case 'action.result':
+        // 动作真正生效/失败的结论（202 只是受理）
+        actionResults = [
+          { acc, action: d.action, ok: !!d.ok, reason: d.reason || '', at: Date.now() },
+          ...actionResults,
+        ].slice(0, 20);
+        break;
       case 'log':
         logLines = [{ acc, t: clock, lv: d.level || 'info', text: d.text, task: '' }, ...logLines].slice(0, 500);
         break;
@@ -158,6 +166,7 @@ export function createStream() {
     get serverTime() { return serverTime; },
     get syncedCount() { return syncedCount; },
     get logLines() { return logLines; },
+    get actionResults() { return actionResults; },
     get capabilities() { return capabilities; },
     get writable() { return capabilities.includes('config_write') && conn !== 'offline'; },
     setAccounts(next: Account[]) { accounts = next; },

@@ -114,6 +114,41 @@ def test_shutdown_kills_all():
             assert not _alive(p), f"pid {p} 仍然存活（孤儿）"
 
 
+def test_exit_code_preserved_after_cleanup():
+    """进程秒退时，退出码必须能在 is_running 清理后仍读到。
+
+    曾导致 action.result 永远不发（观察者拿不到失败原因）。
+    """
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        (tmp / "script.py").write_text("import sys; sys.exit(7)\n", encoding="utf-8")
+        m = ProcManager(oas_root=tmp, python=sys.executable)
+        ok, _ = m.start("acc1")
+        assert ok
+        time.sleep(0.8)
+        assert m.is_running("acc1") is False      # 已退出，记录被清理
+        assert m.exit_code("acc1") == 7, m.exit_code("acc1")
+
+
+def test_exit_code_cleared_on_restart():
+    with tempfile.TemporaryDirectory() as d:
+        m = make_manager(Path(d))
+        m._last_exit["acc1"] = 9
+        ok, _ = m.start("acc1")
+        assert ok
+        assert m.exit_code("acc1") is None, "重新启动后应清掉旧退出码"
+        m.stop("acc1", grace=5)
+        m.shutdown()
+
+
+def test_ready_marking():
+    with tempfile.TemporaryDirectory() as d:
+        m = make_manager(Path(d))
+        assert not m.marked_ready("a", 0.0)
+        m.mark_ready("a")
+        assert m.marked_ready("a", 0.0)
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)

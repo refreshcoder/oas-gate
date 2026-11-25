@@ -49,6 +49,8 @@ class ProcManager:
     _procs: dict[str, ProcInfo] = field(default_factory=dict)
     _fails: dict[str, int] = field(default_factory=dict)
     _cooldown_until: dict[str, float] = field(default_factory=dict)
+    _ready: dict[str, float] = field(default_factory=dict)
+    _last_exit: dict[str, int | None] = field(default_factory=dict)
     _tap_dir: Path | None = None
 
     def __post_init__(self):
@@ -74,7 +76,9 @@ class ProcManager:
             return False
         if info.proc is not None and info.proc.poll() is None:
             return True
-        # 进程已退出，清理记录
+        # 进程已退出：**记录退出码**再清理，否则观察者拿不到失败原因
+        # （曾导致「进程秒退」时 action.result 永远不发）
+        self._last_exit[account] = info.proc.poll() if info.proc is not None else None
         self._procs.pop(account, None)
         return False
 
@@ -123,6 +127,7 @@ class ProcManager:
             self._record_fail(account)
             return False, f"启动失败：{e}"
 
+        self._last_exit.pop(account, None)
         self._procs[account] = ProcInfo(account=account, pid=proc.pid,
                                         started_at=time.monotonic(), proc=proc)
         return True, f"已启动（pid {proc.pid}）"
@@ -181,6 +186,55 @@ class ProcManager:
             info = self._procs[acc]
             if info.proc is not None and info.proc.poll() is not None:
                 self._procs.pop(acc, None)
+
+    def exit_code(self, account: str) -> int | None:
+        """若进程在启动后自行退出，返回退出码；仍在运行或从未启动返回 None。
+
+        用于「启动后没等到任何事件就退出」这类失败——用户需要知道
+        「进程起来了但随即挂了」，而不是一直显示「启动中」。
+        """
+        info = self._procs.get(account)
+        if not info or info.proc is None:
+            # 已被 is_running 清理，但退出码留在这里
+            return self._last_exit.get(account)
+        code = info.proc.poll()
+        if code is None:
+            return None
+        self._last_exit[account] = code
+        self._procs.pop(account, None)
+        return code
+
+    async def wait_ready(self, account: str, timeout: float = 15.0,
+                         poll: float = 0.2, started_at: float | None = None) -> bool:
+        """等待「引擎真正就绪」——判定依据是 tap 报出了状态/任务事件。
+
+        只等进程存活是不够的：OAS 可能在 0.5 秒内因「连不上模拟器」退出，
+        进程存活检查会误判成成功。
+
+        返回 True 表示等到就绪；False 表示超时。
+        """
+        import asyncio
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.is_running(account):
+                return False          # 进程已退出，叫醒调用方
+            if started_at is not None and self.marked_ready(account, started_at):
+                return True
+            await asyncio.sleep(poll)
+        return False
+
+    def marked_ready(self, account: str, started_at: float) -> bool:
+        """就绪标记：由 on_tap_event 在收到关键事件时调用 mark_ready。
+
+        用严格 `>`：未就绪时 `_ready` 不存在，不能因为 started_at 恰好是 0
+        就误判成"已就绪"。
+        """
+        if account not in self._ready:
+            return False
+        return self._ready[account] > started_at
+
+    def mark_ready(self, account: str):
+        self._ready[account] = time.monotonic()
 
     def shutdown(self):
         """gateway 退出时停止所有子进程，避免孤儿霸占模拟器。"""

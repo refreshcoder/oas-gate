@@ -84,6 +84,9 @@ async def on_tap_event(acc: str, evt: dict):
     append_event(acc, evt)
     rt = _project(acc)
     t = evt.get("type"); d = evt.get("data") or {}
+    # 就绪信号：引擎真的开始干活了（不是「进程起来了」）
+    if PROC is not None and t in ("state.changed", "task.started", "task.step", "schedule.changed"):
+        PROC.mark_ready(acc)
     if t == "state.changed":
         ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
         ACCOUNTS[acc]["state"] = d.get("to", ACCOUNTS[acc]["state"])
@@ -299,8 +302,52 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
         a["state"] = target
         await _publish(aid, evt)
 
+    # 异步补发结果事件：202 只是"受理"，真正的成败要等引擎给证据
+    if PROC is not None and executed:
+        asyncio.create_task(_watch_action_result(aid, act, how))
+
     return {"accepted": True, "deduped": False, "executed": executed,
-            "managed": PROC is not None, "message": message}
+            "managed": PROC is not None, "message": message, "pending_result": executed}
+
+
+async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20.0):
+    """等待动作**真正生效**，然后发 action.result 事件。
+
+    这是对「202 之后没有下文」的补足：用户点完重连，界面应该从
+    「重连中…」变成「重连成功，已从中断点继续」或「重连失败：原因」，
+    而不是一直悬着。
+    """
+    started = time.monotonic()
+    # 给 mark_ready 一个基准：只认这次动作之后的事件
+    base = PROC._ready.get(aid, 0.0) if PROC else 0.0
+    ok = False
+    reason = ""
+    try:
+        if how == "restart":
+            deadline = started + timeout
+            while time.monotonic() < deadline:
+                code = PROC.exit_code(aid)
+                if code is not None:
+                    reason = f"进程启动后退出（code {code}）"
+                    ok = False
+                    break
+                if PROC._ready.get(aid, 0.0) > base:
+                    ok = True
+                    reason = "引擎已就绪"
+                    break
+                await asyncio.sleep(0.2)
+            else:
+                reason = f"{int(timeout)} 秒内未见引擎事件"
+        elif how == "stop":
+            ok = not PROC.is_running(aid)
+            reason = "进程已退出" if ok else "进程仍在运行"
+    except Exception as e:  # noqa: BLE001
+        reason = f"观察失败：{e}"
+
+    evt = _emit_synthetic(aid, "action.result",
+                          {"action": act, "ok": ok, "reason": reason,
+                           "duration_ms": int((time.monotonic() - started) * 1000)})
+    await _publish(aid, evt)
 
 
 @app.get("/api/accounts/{aid}/events")
