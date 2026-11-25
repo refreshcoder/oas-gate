@@ -13,6 +13,10 @@
     type SchemaItem, type SchemaGroup, type FormSchema, type PendingChange,
   } from '../lib/form';
   import { API_BASE } from '../lib/commands';
+  import {
+    promoteToAwaiting, mergeAwaiting, clearAwaiting, undoValues, restartSummary,
+    type AwaitingRestart,
+  } from '../lib/restart';
 
   let {
     aid,
@@ -33,6 +37,12 @@
   let appliedPreset = $state<Record<string, string>>({});
   let saving = $state(false);
   let showRaw = $state(false);
+  /** 已保存、但引擎仍在跑旧值的改动（批次条的核心） */
+  let awaiting = $state<AwaitingRestart[]>([]);
+  /** 重启进行中 */
+  let restarting = $state(false);
+  /** 已保存的值副本：撤销时用来回滚配置 */
+  let savedValues = $state<Record<string, unknown>>({});
 
   const items = $derived<Record<string, SchemaItem>>(schema ? flatten(schema.groups) : {});
 
@@ -140,14 +150,70 @@
         return;
       }
       const res = await r.json();
+      const promoted = promoteToAwaiting(pending);
+      const nRestart = promoted.length;
+      // 保存前记下"即将生效"的值，撤销时写回
+      if (nRestart) {
+        savedValues = { ...savedValues, ...Object.fromEntries(promoted.map((a) => [a.key, a.savedValue])) };
+        awaiting = mergeAwaiting(awaiting, promoted);
+      }
       baseline = { ...values };
       rev = res.rev;
-      const nRestart = pending.filter((c) => c.requiresRestart).length;
       onpublish(nRestart ? `已保存 ${res.applied.length} 项，其中 ${nRestart} 项需重启任务后生效` : `已保存 ${res.applied.length} 项`);
     } finally {
       saving = false;
     }
   }
+
+  /** 立即重启：走与处方动作相同的 action 通道，结果由 action.result 确认 */
+  async function restartNow() {
+    restarting = true;
+    try {
+      const r = await fetch(`${API_BASE}/api/accounts/${aid}/actions/reconnect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID?.() ?? `k-${Date.now()}` },
+        body: JSON.stringify({}),
+      });
+      if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        onpublish(`重启失败：${d?.detail?.message ?? r.status}`);
+        return;
+      }
+      // 202 只是受理，真正的成败等 action.result；这里先乐观清空并提示
+      awaiting = clearAwaiting();
+      onpublish('已提交重启，等待引擎确认…');
+    } finally {
+      restarting = false;
+    }
+  }
+
+  /** 撤销：把配置写回"生效中"的旧值 */
+  async function undoSaved() {
+    const back = undoValues(awaiting, savedValues);
+    if (!Object.keys(back).length) { awaiting = clearAwaiting(); return; }
+    saving = true;
+    try {
+      const r = await fetch(`${API_BASE}/api/accounts/${aid}/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: back, base_rev: rev }),
+      });
+      if (!r.ok) {
+        onpublish(`撤销失败：${(await r.json().catch(() => ({})))?.detail?.message ?? r.status}`);
+        return;
+      }
+      rev = (await r.json()).rev;
+      values = { ...values, ...back };
+      baseline = { ...baseline, ...back };
+      awaiting = clearAwaiting();
+      onpublish(`已撤销 ${Object.keys(back).length} 项待生效改动`);
+    } finally {
+      saving = false;
+    }
+  }
+
+  /** 「稍后」：只是收起，不清空——切账号回来还在 */
+  let barCollapsed = $state(false);
 
   function discard() {
     values = { ...baseline };
@@ -227,22 +293,57 @@
       {/each}
     </div>
 
-    <!-- sticky 批次条 -->
-    {#if pending.length}
-      {@const nRestart = pending.filter((c) => c.requiresRestart).length}
-      <div class="sticky bottom-0 mt-3 -mx-4 -mb-4 px-4 py-2.5 bg-[var(--panel2)] border-t border-[var(--line2)] flex flex-wrap items-center gap-2">
-        <span class="text-[12px]">
-          待保存 <b class="font-mono">{pending.length}</b> 项
-          {#if nRestart}<span class="text-[var(--amber)]">· {nRestart} 项需重启后生效</span>{/if}
-          {#if Object.keys(errors).length}<span class="text-[var(--red)]">· {Object.keys(errors).length} 项有误</span>{/if}
-        </span>
-        <div class="flex-1"></div>
-        <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={discard}>放弃</button>
-        <button
-          class="text-[12px] px-3 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
-          disabled={saving || Object.keys(errors).length > 0}
-          onclick={save}
-        >{saving ? '保存中…' : '保存'}</button>
+    <!-- sticky 批次条：编辑中 / 已保存待重启 两种形态 -->
+    {@const editMode = pending.length > 0}
+    {#if editMode || awaiting.length}
+      <div class="sticky bottom-0 mt-3 -mx-4 -mb-4 px-4 py-2.5 bg-[var(--panel2)] border-t border-[var(--line2)]">
+        {#if editMode}
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[12px]">
+              待保存 <b class="font-mono">{pending.length}</b> 项
+              {#if pending.filter((c) => c.requiresRestart).length}
+                <span class="text-[var(--amber)]">· {pending.filter((c) => c.requiresRestart).length} 项需重启后生效</span>
+              {/if}
+              {#if Object.keys(errors).length}
+                <span class="text-[var(--red)]">· {Object.keys(errors).length} 项有误</span>
+              {/if}
+            </span>
+            <div class="flex-1"></div>
+            <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={discard}>放弃</button>
+            <button
+              class="text-[12px] px-3 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
+              disabled={saving || Object.keys(errors).length > 0}
+              onclick={save}
+            >{saving ? '保存中…' : '保存'}</button>
+          </div>
+        {:else if !barCollapsed}
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[12px]">
+              <span class="text-[var(--amber)]">✓ 已保存 <b class="font-mono">{awaiting.length}</b> 项，需重启任务后生效</span>
+              <span class="text-[var(--dim2)]">（{restartSummary(awaiting)}）</span>
+            </span>
+            <div class="flex-1"></div>
+            <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] disabled:opacity-50"
+              disabled={saving} onclick={undoSaved}>撤销</button>
+            <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]"
+              onclick={() => (barCollapsed = true)}>稍后</button>
+            <button
+              class="text-[12px] px-3 py-1 rounded-md bg-[var(--amber)] text-[#2a1c00] font-medium disabled:opacity-50"
+              disabled={restarting} onclick={restartNow}
+            >{restarting ? '提交中…' : '立即重启'}</button>
+          </div>
+        {:else}
+          <div class="flex items-center gap-2">
+            <button class="text-[12px] text-[var(--amber)]" onclick={() => (barCollapsed = false)}>
+              {awaiting.length} 项改动等待重启后生效（点击展开）
+            </button>
+            <div class="flex-1"></div>
+            <button
+              class="text-[12px] px-3 py-1 rounded-md bg-[var(--amber)] text-[#2a1c00] font-medium disabled:opacity-50"
+              disabled={restarting} onclick={restartNow}
+            >{restarting ? '提交中…' : '立即重启'}</button>
+          </div>
+        {/if}
       </div>
     {/if}
   {/if}

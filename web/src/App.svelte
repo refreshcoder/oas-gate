@@ -390,7 +390,8 @@
     <ShortcutSheet onclose={() => (shortcutsOpen = false)} />
   {/if}
   {#if toast}
-    <div class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-[var(--panel2)] border border-[var(--line2)] text-[13px] shadow-lg">{toast}</div>
+    <!-- toast 抬高到批次条之上（sticky 条约 44px 高），避免遮挡配置页底栏 -->
+    <div class="fixed bottom-[60px] left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-4 py-2 rounded-lg bg-[var(--panel2)] border border-[var(--line2)] text-[13px] shadow-lg">{toast}</div>
   {/if}
   <!-- top bar -->
   <header class="flex items-center gap-3 px-4 h-[52px] min-w-0 overflow-hidden border-b border-[var(--line)] bg-[rgba(14,17,22,.85)] backdrop-blur">
