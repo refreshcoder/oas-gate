@@ -71,11 +71,13 @@ const PRESET: Record<string, { title: string; actions: NotifAction[] }> = {
       { id: 'later', label: '稍后' },
     ],
   },
-  NEEDS_HUMAN: {
+  // 错误码（不是状态值）：引擎主动要求人工介入
+  HUMAN_TAKEOVER: {
     title: '需要人工处理',
     actions: [
       { id: 'view_screenshot', label: '看截图', primary: true },
       { id: 'resume', label: '继续' },
+      { id: 'skip', label: '跳过' },
     ],
   },
   CONFIG_INVALID: {

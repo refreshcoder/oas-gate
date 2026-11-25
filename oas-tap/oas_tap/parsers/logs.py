@@ -78,6 +78,12 @@ _EXC_RULES = [
     ("CampaignNameError", "CONFIG_INVALID"),
 ]
 _TEXT_RULES = [
+    # 设备/模拟器类（真实日志核实：script.py 的 DEVICE 段会打
+    # "No available device found, auto device detection cannot work"）
+    (re.compile(r"no available device|device not found|未检测到设备|没有可用设备", re.I),
+     "EMULATOR_UNREACHABLE"),
+    (re.compile(r"list_package\(\) failed|connect failed|adb.*fail", re.I),
+     "EMULATOR_UNREACHABLE"),
     (re.compile(r"not logged in|窗口不存在|Client window gone", re.I), "GAME_CRASHED"),
     (re.compile(r"网络|network|连接超时|timeout", re.I), "NETWORK"),
     (re.compile(r"体力|门票|资源.*(不足|耗尽)|overflow", re.I), "RESOURCE_EMPTY"),
@@ -92,8 +98,10 @@ _ACTIONS = {
     "ACTIVITY_ENDED": ["disable_task", "edit_routine"],
     "NETWORK": ["retry", "later"],
     "CONFIG_INVALID": ["open_config", "use_recommended"],
-    # 需人工处理时，"继续"和"放弃本次"都是合理处置
-    "NEEDS_HUMAN": ["view_screenshot", "resume", "skip"],
+    # 错误码 HUMAN_TAKEOVER：引擎主动要求人工介入。
+    # 注意它**不是**状态值 NEEDS_HUMAN —— 后者是 state.changed 的 to 值。
+    # 之前把状态名当错误码用属于语义重载，会让"改状态机"和"改错误码"互相牵连。
+    "HUMAN_TAKEOVER": ["view_screenshot", "resume", "skip"],
 }
 
 
@@ -136,17 +144,17 @@ def classify(level_name: str, msg: str) -> list[tuple[str, dict]]:
     if m:
         task = m.group(1)
         out.append(("error", {
-            "code": "NEEDS_HUMAN",
+            "code": "HUMAN_TAKEOVER",
             "hint": f"任务 {task} 连续失败 {m.group(2)} 次，需要人工处理",
-            "actions": _ACTIONS["NEEDS_HUMAN"], "retryable": False,
+            "actions": _ACTIONS["HUMAN_TAKEOVER"], "retryable": False,
             "raw": text[:2000],
         }))
         out.append(("state.changed", {"from": "RUNNING", "to": "NEEDS_HUMAN",
                                       "by": "engine", "reason": f"{task} 连续失败"}))
     elif _TAKEOVER.search(text):
         out.append(("error", {
-            "code": "NEEDS_HUMAN", "hint": text[:300],
-            "actions": _ACTIONS["NEEDS_HUMAN"], "retryable": False, "raw": text[:2000],
+            "code": "HUMAN_TAKEOVER", "hint": text[:300],
+            "actions": _ACTIONS["HUMAN_TAKEOVER"], "retryable": False, "raw": text[:2000],
         }))
 
     # 3) 异常类名 / 错误关键词

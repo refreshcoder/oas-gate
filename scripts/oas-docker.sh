@@ -35,10 +35,15 @@ case "$cmd" in
   run)
     : "${2:?用法: $0 run <账号名>}"
     ACC="$2"
-    echo "==> 启动 OAS 账号 $ACC（tap 已挂载）"
+    # 容器以 root 运行，会在宿主 vendor/oas 留下 root 拥有的 log/ 与 __pycache__，
+    # 导致本地 git / 开发报权限错。用宿主 UID/GID 运行可避免。
+    UID_GID="$(id -u):$(id -g)"
+    echo "==> 启动 OAS 账号 $ACC（tap 已挂载，以 $UID_GID 运行）"
     docker run --rm -it \
       --name "oas-$ACC" \
+      --user "$UID_GID" \
       --network host \
+      -e HOME=/tmp \
       -v "$OAS_DIR:/app/OnmyojiAutoScript:rw" \
       -v "$TAP_DIR:/opt/oas-tap:ro" \
       -e PYTHONPATH=/opt/oas-tap \
@@ -52,6 +57,8 @@ case "$cmd" in
 
   shell)
     docker run --rm -it \
+      --user "$(id -u):$(id -g)" \
+      -e HOME=/tmp \
       --network host \
       -v "$OAS_DIR:/app/OnmyojiAutoScript:rw" \
       -v "$TAP_DIR:/opt/oas-tap:ro" \

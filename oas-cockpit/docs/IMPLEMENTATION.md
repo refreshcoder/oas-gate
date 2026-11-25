@@ -1184,3 +1184,77 @@ gateway/tests_proc.py    11 passed（新增账号名传递断言）
 之前 `tests_proc.py` 用的是**假 `script.py`**，它当然会正常跑——
 测试通过只证明"subprocess 起得来"，**没有覆盖账号名传递这条关键路径**。
 换成能在真实路径上记录账号名的假 OAS 树之后，才具备验证能力。
+
+
+---
+
+## 23. 真实 OAS 容器端到端验证（重要）
+
+用 Docker 里真实的 OAS（Python 3.10 + 全部依赖）跑通全链路，
+**发现并修复了 3 个只有真跑才暴露的问题**。
+
+### 环境
+
+```bash
+./scripts/oas-docker.sh build       # 基于 vendor/oas/deploy/docker/Dockerfile
+docker run --user $(id -u):$(id -g) -e HOME=/tmp ...   # 关键：以宿主 UID 运行
+```
+
+### 问题 1：设备类错误被归到 UNKNOWN_SCREEN
+
+真实日志：
+
+```
+CRITICAL No available device found, auto device detection cannot work,
+         please set an exact serial in Alas.Emulator.Serial instead of using "auto"
+```
+
+这条被兜底规则判成 `UNKNOWN_SCREEN`（"卡在不认识的界面"）——完全错误。
+它是**设备没连上**。
+
+修复：`_TEXT_RULES` 增加设备类规则
+
+| 匹配 | 归码 |
+|---|---|
+| `no available device` / `未检测到设备` | `EMULATOR_UNREACHABLE` |
+| `list_package() failed` / `connect failed` / `adb fail` | `EMULATOR_UNREACHABLE` |
+
+### 问题 2：错误码复用了状态名 NEEDS_HUMAN
+
+`NEEDS_HUMAN` 在契约里是**状态值**（`state.changed` 的 `to`），不是错误码。
+tap 把它当 error code 用，`main.py` 还靠 `code == "NEEDS_HUMAN"` 触发状态变更——
+**语义重载**，改一边会牵连另一边。
+
+修复：新增错误码 `HUMAN_TAKEOVER`，与状态 `NEEDS_HUMAN` 解耦。
+
+### 问题 3：Docker 留下 root 拥有的文件
+
+容器默认以 root 运行，会在 `vendor/oas` 下留下 root 所有的
+`log/`、`__pycache__`、`config/*.lock`，导致宿主机后续 `git`/`rm` 报
+`Permission denied`。
+
+修复：`scripts/oas-docker.sh` 的 `run`/`shell` 都加 `--user $(id -u):$(id -g)`
+与 `-e HOME=/tmp`。实测 root 文件数 4 → 0。
+
+### 端到端结果
+
+```
+$ docker run ... oas_runner.py template
+  → <<< DETECT DEVICE >>> → No available devices → Request human takeover
+
+gateway 收到 25 条事件（acc=template）：
+   6  schedule.changed  {"running": {"name": "Restart", ...}, ...}
+  20  error             {"code": "EMULATOR_UNREACHABLE", "hint": "No available device found..."}
+  22  error             {"code": "HUMAN_TAKEOVER", "actions": ["view_screenshot","resume","skip"]}
+```
+
+三件事同时验证了：
+1. **runner 传对了账号名**（事件挂在 `template` 下，不是 `oas1`）
+2. **schedule.changed 是真实调度数据**（Restart 任务、next_run 时间）
+3. **错误映射修正生效**
+
+### 教训
+
+前 22 节的所有验证都建立在「假 OAS + 真实日志回放」上。
+**真跑一次就发现 3 个问题**——其中「错误码归错类」会让 AI 拿着错误的
+`EMULATOR_UNREACHABLE` 之外的码去选动作，直接影响处置质量。

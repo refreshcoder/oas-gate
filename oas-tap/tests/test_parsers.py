@@ -61,7 +61,7 @@ def test_fail3x_emits_state_change():
     got = dict(classify("CRITICAL", "Task `X` failed 3 or more times."))
     assert "state.changed" in got
     assert got["state.changed"]["to"] == "NEEDS_HUMAN"
-    assert got["error"]["code"] == "NEEDS_HUMAN"
+    assert got["error"]["code"] == "HUMAN_TAKEOVER"
 
 
 # ---------------- reader（续行 / 横幅）----------------
@@ -200,6 +200,29 @@ def test_queue_hook_captures_schedule():
         os.environ.pop("OAS_TAP", None)
 
 
+def test_device_errors_map_to_emulator_unreachable():
+    """真实容器运行发现：设备类错误曾被错误归到 UNKNOWN_SCREEN。
+
+    来自真实 OAS 的日志：
+      CRITICAL No available device found, auto device detection cannot work, ...
+    """
+    from oas_tap.parsers.logs import classify
+    for msg in [
+        "No available device found, auto device detection cannot work, please set an exact serial",
+        "Retry list_package() failed",
+        "adb connect failed",
+    ]:
+        got = [d for t, d in classify("CRITICAL", msg) if t == "error"]
+        assert got and got[0]["code"] == "EMULATOR_UNREACHABLE", (msg, got)
+
+
+def test_takeover_is_human_takeover_not_state_name():
+    """错误码不能复用状态名 NEEDS_HUMAN（语义重载）。"""
+    from oas_tap.parsers.logs import classify
+    got = [d for t, d in classify("CRITICAL", "Request human takeover") if t == "error"]
+    assert got and got[0]["code"] == "HUMAN_TAKEOVER", got
+
+
 if __name__ == "__main__":
     test_cases(); test_attr_not_mangled(); test_markup_stripped(); test_error_codes()
     test_fail3x_emits_state_change(); test_reader_merges_continuation()
@@ -209,4 +232,6 @@ if __name__ == "__main__":
     test_step_dedup_and_throttle(); test_step_force_flush_at_task_end()
     test_step_humanize(); test_step_from_raw_markup()
     test_queue_hook_captures_schedule()
+    test_device_errors_map_to_emulator_unreachable()
+    test_takeover_is_human_takeover_not_state_name()
     print(f"all {len(CASES)} cases + reader/noise assertions passed")

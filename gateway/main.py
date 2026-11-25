@@ -132,7 +132,9 @@ async def on_tap_event(acc: str, evt: dict):
         code = d.get("code")
         ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
         cur = ACCOUNTS[acc]["state"]
-        if code == "NEEDS_HUMAN" and cur != "NEEDS_HUMAN":
+        # HUMAN_TAKEOVER 是错误码；NEEDS_HUMAN 是状态。两者解耦，
+        # 避免"状态机"和"错误码"互相牵连。
+        if code == "HUMAN_TAKEOVER" and cur != "NEEDS_HUMAN":
             # 补一条 state.changed，保证前端只依赖 state.changed 更新状态
             ev2 = _emit_synthetic(acc, "state.changed",
                                   {"from": cur, "to": "NEEDS_HUMAN", "by": "engine",

@@ -248,5 +248,5 @@ ALLOWED_BY_CODE_DEFAULT = {
     "UNKNOWN_SCREEN": ["skip"],
     "RESOURCE_EMPTY": ["stop_today"],
     "NETWORK": ["retry"],
-    "NEEDS_HUMAN": ["resume", "skip"],
+    "HUMAN_TAKEOVER": ["view_screenshot", "resume", "skip"],
 }
