@@ -593,6 +593,33 @@
                   </div>
                 {/each}
               </div>
+              {#if stream.aiDecisions.filter((d) => d.acc === acc.id).length}
+                {@const myAi = stream.aiDecisions.filter((d) => d.acc === acc.id).slice(0, 3)}
+                <div class="rounded-[var(--r)] border border-[var(--violet)]/40 bg-[var(--violet)]/5 p-4">
+                  <div class="flex items-center gap-1.5 mb-2">
+                    <span class="text-[12px] text-[var(--violet)]">AI 托管</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--violet)]/20 text-[var(--violet)]">
+                      {myAi[0].mode === 'auto' ? '自动执行' : '仅建议'}
+                    </span>
+                  </div>
+                  {#each myAi as d}
+                    <div class="text-[11.5px] py-1.5 border-b border-[var(--line)] last:border-0">
+                      <div class="flex items-center gap-1.5">
+                        {#if d.ok}
+                          <span class="text-[var(--green)]">建议：{d.action}</span>
+                          <span class="font-mono text-[10px] text-[var(--dim2)]">{Math.round(d.confidence * 100)}%</span>
+                        {:else}
+                          <span class="text-[var(--amber)]">未能判定</span>
+                        {/if}
+                        <span class="font-mono text-[10px] text-[var(--dim2)]">{d.code}</span>
+                      </div>
+                      <div class="text-[10.5px] text-[var(--dim2)] mt-0.5 break-words">
+                        {d.reason || d.error}
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
               <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
                 <div class="text-[12px] text-[var(--dim2)] mb-2">状态迁移（最近 5 次）</div>
                 {#each acc.transitions as tr}

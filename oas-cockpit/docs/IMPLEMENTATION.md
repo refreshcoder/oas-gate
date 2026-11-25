@@ -846,3 +846,100 @@ Restart 最容易失败 —— 这符合对 OAS 的认知，说明配对与判�
 ### 实测
 
 浏览器确认：「共 35 次运行」、任务排行与 API 一致、流水可按失败过滤、导出按钮存在、无 JS 异常。
+
+
+---
+
+## 19. AI 托管
+
+> 开启后：「出现 OAS 无法自恢复的错误时，由 AI 判定情况并做调整」
+
+### 用户确认的四条约束
+
+| 决策 | 选择 | 实现 |
+|---|---|---|
+| AI 能做什么 | **只能从现成动作里选** | 输出必须是该 error 的 `actions[]` ∩ 可执行动作，否则丢弃 |
+| 触发条件 | **OAS 自恢复失败后** | 同账号同码 10 分钟内 ≥2 次才算 |
+| 失败兜底 | **退回需人工处理** | 超时/超额度/给不出合法动作 → `state.changed by=ai → NEEDS_HUMAN` |
+| 额度 | **限额 + 默认只报告** | 每账号每日 20 次、单次 30s、`AI_MODE=report` 为默认 |
+
+### 配置
+
+```bash
+export AI_API_KEY=sk-...            # 必需，否则功能整体关闭
+export AI_MODE=report               # report(默认，只建议) | auto(自动执行)
+export AI_MODEL=deepseek-chat
+export AI_BASE_URL=https://api.deepseek.com
+export AI_DAILY_LIMIT=20
+```
+
+### 安全设计（最关键的部分）
+
+**1. 动作白名单来自数据，不来自模型**
+
+```
+允许动作 = error事件里的 actions[] ∩ PROCESS_ACTIONS
+```
+
+模型说 `nuke_everything` → 拒绝；说 `reconnect` 但该错误只有 `[resume, skip]` → 也拒绝。
+实测三种异常输出全部正确拒绝：
+
+```
+invent  -> error: 动作不在允许列表：nuke_everything
+decline -> error: model_declined
+prose   -> error: 输出不是 JSON：我建议你手动看一下
+```
+
+**2. AI 有决策权，无执行权**
+
+`ai_ops` 只返回 `Decision`，不持有任何执行能力。执行由 `main.py` 在通过额度与权限
+检查后发起，且**复用人工点击的同一条路径** `run_action()`，行为完全一致。
+
+**3. 默认只报告**
+
+`mode=report` 只发 `ai.decision` 事件，不改任何状态。实测：建议 `resume`，
+但账号仍是 `NEEDS_HUMAN`。
+
+### 事件
+
+```json
+{"type": "ai.decision", "data": {"action":"resume","reason":"...","confidence":0.85,
+                                 "ok":true,"error":"","mode":"report","code":"NEEDS_HUMAN","repeat":2}}
+{"type": "ai.executed", "data": {"action":"resume","result":{...}}}
+```
+
+前端概览页显示紫色「AI 托管」卡片：模式标签、建议动作、置信度、理由。
+
+### 踩到的两个坑
+
+1. **`ACTIONS_DEDUP` 把 AI 动作当重复挡掉** —— 初版 span 固定为 `"ai"`，
+   10 秒内第二次就被去重（`deduped: true`）。改成 `ai:{acc}:{code}:{ts}`，
+   AI 的每次决策是一次独立尝试。
+2. **`Needs_HUMAN` 的允许动作不含 `reconnect`** —— 第一次测试用了错误的错误码，
+   被安全检查正确拒绝。这说明白名单是按错误码收紧的，不是全局放开。
+
+### 实测链路（auto 模式）
+
+```
+error(NEEDS_HUMAN) -> repeat 达 2 -> 触发 AI
+  -> ai.decision  {action: resume, confidence: 0.85}
+  -> ai.executed  {executed: true, pid 439396}
+  -> state.changed NEEDS_HUMAN -> RUNNING
+  -> action.result {ok:false, reason:"进程启动后退出（code 1）"}   ← 测试桩导致
+  -> state.changed -> NEEDS_HUMAN  （失败不卡在错误状态）
+```
+
+### 测试
+
+```
+gateway/tests_ai.py   21 passed
+  - 10 项解析安全性（非法动作/散文/markdown/置信度夹取）
+  - 6 项触发条件（阈值/冷却/额度/无 key）
+  - 3 项允许动作集合
+```
+
+### 待补
+
+- AI 的判定依据里没有截图（受限于「截图不进事件流」的设计）
+- 没有「AI 历史处理方式」的复用（UI-SPEC §10 提的第 4 个动作）
+- 额度按进程内记忆，gateway 重启会清零（更保守，可接受）

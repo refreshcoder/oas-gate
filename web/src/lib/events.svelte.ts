@@ -15,6 +15,9 @@ export function createStream() {
   let logLines = $state<{ acc: string; t: string; lv: string; text: string; task: string }[]>([]);
   let capabilities = $state<string[]>(['actions', 'config_write', 'screenshot']);
   let actionResults = $state<{ acc: string; action: string; ok: boolean; reason: string; at: number }[]>([]);
+  /** AI 托管的决策记录（最近若干条） */
+  let aiDecisions = $state<{ acc: string; code: string; action: string | null; reason: string;
+    confidence: number; ok: boolean; error: string; mode: string; at: number }[]>([]);
   /** 最近 error 事件（通知中心的源） */
   let errorEvents = $state<{ acc: string; code: string; hint: string; seq: number; actions: string[] }[]>([]);
 
@@ -86,6 +89,13 @@ export function createStream() {
           { acc, code: d.code || 'UNKNOWN', hint: d.hint || '', seq: evt.seq ?? 0, actions: d.actions || [] },
           ...errorEvents,
         ].slice(0, 50);
+        break;
+      case 'ai.decision':
+        aiDecisions = [{
+          acc, code: d.code ?? '', action: d.action ?? null, reason: d.reason ?? '',
+          confidence: d.confidence ?? 0, ok: !!d.ok, error: d.error ?? '',
+          mode: d.mode ?? 'report', at: Date.now(),
+        }, ...aiDecisions].slice(0, 30);
         break;
       case 'action.result':
         // 动作真正生效/失败的结论（202 只是受理）
@@ -176,6 +186,7 @@ export function createStream() {
     get logLines() { return logLines; },
     get actionResults() { return actionResults; },
     get errorEvents() { return errorEvents; },
+    get aiDecisions() { return aiDecisions; },
     get capabilities() { return capabilities; },
     get writable() { return capabilities.includes('config_write') && conn !== 'offline'; },
     setAccounts(next: Account[]) { accounts = next; },

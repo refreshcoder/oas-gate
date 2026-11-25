@@ -13,6 +13,7 @@ from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from engine.schema import build_form_schema, flatten as flatten_schema
 from engine.hotload import push_to_oas, infer_types
 from engine.history import list_runs, daily_stats
+from engine.ai_orchestrator import AiOps, build_context
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -65,6 +66,15 @@ OPTIONS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/options.json") if _OA
 UI_OVERRIDES = _Path(__file__).resolve().parents[0] / "ui-overrides.json"
 # OAS 自己的 FastAPI（热加载走它）。未配置则降级为直接写文件。
 OAS_SERVER = _os.environ.get("OAS_SERVER_URL", "")
+
+# AI 托管：默认 report（只给建议不执行）。需 AI_API_KEY + AI_MODE=auto 才自动执行。
+AI = AiOps(
+    api_key=_os.environ.get("AI_API_KEY", ""),
+    model=_os.environ.get("AI_MODEL", "deepseek-chat"),
+    mode=_os.environ.get("AI_MODE", "report"),
+    daily_limit=int(_os.environ.get("AI_DAILY_LIMIT", "20") or 20),
+    base_url=_os.environ.get("AI_BASE_URL", "https://api.deepseek.com"),
+)
 _SCHEMA_CACHE: dict = {"rev": None, "data": None}
 
 
@@ -129,6 +139,16 @@ async def on_tap_event(acc: str, evt: dict):
             ACCOUNTS[acc]["state"] = "NEEDS_HUMAN"
             await _publish(acc, ev2)
         rt["last_error"] = {"code": code, "hint": d.get("hint"), "actions": d.get("actions", [])}
+        # AI 托管：先记账，再判断是否值得惊动模型（自恢复失败才触发）
+        repeat = AI.record_failure(acc, code)
+        should, why = AI.should_trigger(acc, code)
+        if should:
+            AI.mark_triggered(acc, code)
+            asyncio.create_task(_ai_takeover(acc, code, d, repeat))
+    elif t == "log":
+        logs = rt.setdefault("recent_logs", [])
+        logs.append({"level": d.get("level"), "text": d.get("text", "")})
+        del logs[:-40]
     elif t == "task.started":
         rt["current"] = {"task": d.get("task", "—"), "step": "开始", "progress": 0.0}
     elif t == "task.step":
@@ -190,6 +210,60 @@ def _project(acc: str) -> dict:
     return RUNTIME.setdefault(acc, {"current": {"task": "—", "step": "等待事件", "progress": 0.0},
                                     "stats": {"done": 0, "ok": 0, "fail": 0, "avg": "—"},
                                     "schedule": [], "queue": []})
+
+
+async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
+    """AI 托管：判定 -> 报告或执行 -> 失败退回人工。
+
+    额度在这里扣（不是在 should_trigger 里），保证"判定了才算用掉"。
+    """
+    if not AI.consume_quota(acc):
+        return
+    a = ACCOUNTS.get(acc) or {"name": acc, "state": "IDLE"}
+    rt = _project(acc)
+    recent = [l.get("text", "") for l in (rt.get("recent_logs") or [])][-12:]
+    ctx = build_context(acc, a.get("name", acc), evt_data, repeat,
+                        a.get("state", "IDLE"), rt["current"].get("task"), recent)
+    decision = await asyncio.to_thread(AI.decide, ctx)
+
+    # 无论成败都发一条 ai.decision 事件，让界面能看到"AI 想了什么"
+    evt = _emit_synthetic(acc, "ai.decision", {
+        **decision.to_event_data(),
+        "mode": AI.mode,
+        "code": code,
+        "repeat": repeat,
+    })
+    await _publish(acc, evt)
+
+    if not decision.ok:
+        # 三条失败路径（超时/超额度/给不出合法动作）统一退回人工
+        await _ensure_needs_human(acc, f"AI 无法处理：{decision.error or decision.reason}")
+        return
+
+    if AI.mode == "auto" and decision.action:
+        # 复用人工点击的同一条执行路径，行为完全一致
+        try:
+            # span 必须唯一：用固定 "ai" 会被 ACTIONS_DEDUP 当成 10 秒内重复
+            # 而拒掉——AI 的每次决策都是一次独立尝试。
+            res = await run_action(acc, decision.action,
+                                   {"span": f"ai:{acc}:{code}:{int(time.time())}"})
+            ev = _emit_synthetic(acc, "ai.executed",
+                                 {"action": decision.action,
+                                  "result": res if isinstance(res, dict) else None})
+            await _publish(acc, ev)
+        except Exception as e:  # noqa: BLE001
+            await _ensure_needs_human(acc, f"AI 动作执行失败：{e}")
+
+
+async def _ensure_needs_human(acc: str, reason: str):
+    ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
+    cur = ACCOUNTS[acc]["state"]
+    if cur == "NEEDS_HUMAN":
+        return
+    ev = _emit_synthetic(acc, "state.changed",
+                         {"from": cur, "to": "NEEDS_HUMAN", "by": "ai", "reason": reason})
+    ACCOUNTS[acc]["state"] = "NEEDS_HUMAN"
+    await _publish(acc, ev)
 
 
 @app.get("/api/accounts")
