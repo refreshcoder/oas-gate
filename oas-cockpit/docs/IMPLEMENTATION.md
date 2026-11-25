@@ -598,7 +598,7 @@ web/tests/form_test.mjs   26 断言全过
 ### 待补
 
 - ~~requires_restart / 预设无数据源~~ → 已用方案 B 解决，见 §15
-- 配置写入后未通知 OAS 热加载（契约 §6 应走 OAS 的 PUT 路由）
+- ~~配置写入后未通知 OAS 热加载~~ → 已实现，见 §17
 - ~~批次条无"立即重启"按钮~~ → 已补，见 §16
 
 
@@ -745,3 +745,104 @@ toast 原本停在 `bottom-6`，正好**盖住 sticky 批次条**。
 web/tests/restart_test.mjs   14 断言（promote / merge / undo / summary）
 全部回归：web 6 组 + gateway schema 13 / actions 6 / proc 10 / m1 6
 ```
+
+
+---
+
+## 17. 配置热加载
+
+### 为什么不能自己写 json
+
+OAS 的 `ConfigModel.script_set_arg()`（`config_model.py:361`）在设参后调用 `self.save()`，
+由 OAS 自己的文件监听触发重载。绕过它直接改 `config/*.json` 有三个后果：
+
+1. 运行中的引擎**感知不到**（持有自己的内存副本）
+2. OAS 的 pydantic 校验被跳过
+3. 引擎下次自己 save 时会把改动**覆盖掉**
+
+### 正确路径：先走 OAS 接口，失败再降级
+
+```
+PUT /api/script/{script}/{task}/{group}/{argument}/value?types=&value=
+```
+
+**key 映射是这里的关键，一开始做错了**：
+
+| FormSchema key | OAS 路径 | 依据 |
+|---|---|---|
+| `Alas.Optimization.CombatScreenshotInterval` | `script/optimization/combat_screenshot_interval` | `screenshot.py:159` `config.script.optimization.x` |
+| `Alas.Emulator.Serial` | `script/emulator/serial` | 同上，`Alas` = script 段 |
+| `Main.Campaign.Event` | `main/campaign/event` | 三段直通 |
+| `Scheduler.NextRun` | `scheduler/scheduler/next_run` | 两段：group 与 task 同名 |
+
+初版把 key 的前两段当 `task/group`，得出
+`datengu/Optimization/Alas/...`（**顺序反了**）。
+查源码 `module/device/screenshot.py:159` 才确认 `Alas` 是 `script` 段。
+
+`_convert_underscore()` 与 OAS 的 `convert_to_underscore()` 逐字符同规则
+（测试覆盖 `Fleet1 -> fleet_1`）。
+
+### 降级
+
+OAS 不可达时自动降级为**直接写文件**，返回里明确标注：
+
+```json
+{"hotloaded": false, "hotload": {"Alas.Optimization.X": "fallback: 连不上 OAS：..."}}
+```
+
+前端 toast 相应区分三种情况：
+
+- 有需重启项 → 「已保存 N 项，其中 M 项需重启任务后生效」
+- 热加载成功 → 「已保存 N 项，已通知引擎热加载」
+- 降级 → 「已保存 N 项（引擎未连接，需重启后生效）」
+
+### 实测
+
+| 场景 | 结果 |
+|---|---|
+| 假 OAS server 在线 | ✅ 路径 `/api/script/datengu/script/optimization/combat_screenshot_interval/value?types=number&value=1.5` |
+| OAS 不可达 | ✅ `hotloaded:false` + 原因，文件正常写入 |
+
+```
+gateway/tests_hotload.py   8 passed
+```
+
+---
+
+## 18. 历史页接真实数据
+
+### 数据来源
+
+从 `events` 表把 `task.started` / `task.finished` **配对**成运行记录，
+不是 mock：
+
+```
+GET /api/accounts/{id}/runs?days=&result=
+GET /api/accounts/{id}/stats?days=
+```
+
+`stats` 返回按任务聚合的 `{ok, fail, skip, abort, total, success_rate, avg_duration_s}`。
+
+### 验证用的是真实日志
+
+本机没有真实跑量，用回放把 `2026-11-22_MAVEL.txt` 的 35 次运行写进 DB，
+得到的分布与 OAS 实际表现一致：
+
+```
+Restart        ok 1  fail 9  成功率 10%   平均 11m13s
+KekkaiUtilize  ok 5  fail 3  成功率 63%
+RealmRaid      ok 3  fail 0  成功率 100%  平均 4m06s
+```
+
+Restart 最容易失败 —— 这符合对 OAS 的认知，说明配对与判定逻辑没跑偏。
+
+### 前端
+
+- 近 7/14/30 天切换
+- 三色成功率条（绿成功/红失败/琥珀跳过）+ 成功率 + 平均耗时 + 次数
+- 运行记录流水，可按 全部/成功/失败 过滤
+- 导出周报 CSV（带 BOM，Excel 直接打开不乱码）
+
+### 实测
+
+浏览器确认：「共 35 次运行」、任务排行与 API 一致、流水可按失败过滤、导出按钮存在、无 JS 异常。

@@ -11,6 +11,8 @@ from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from engine.schema import build_form_schema, flatten as flatten_schema
+from engine.hotload import push_to_oas, infer_types
+from engine.history import list_runs, daily_stats
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -61,6 +63,8 @@ ARGS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/args.json") if _OAS_ROOT
 OPTIONS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/options.json") if _OAS_ROOT else None
 # x-ui 覆盖表（方案 B）：随 gateway 走，不放 OAS 仓库
 UI_OVERRIDES = _Path(__file__).resolve().parents[0] / "ui-overrides.json"
+# OAS 自己的 FastAPI（热加载走它）。未配置则降级为直接写文件。
+OAS_SERVER = _os.environ.get("OAS_SERVER_URL", "")
 _SCHEMA_CACHE: dict = {"rev": None, "data": None}
 
 
@@ -456,6 +460,7 @@ async def put_account_config(aid: str, payload: dict = Body(...)):
         cur[k[-1]] = values[keypath]
 
     merged = json.loads(json.dumps(cur_values)) if cur_values else {}
+    hotload: dict[str, str] = {}
     for k, v in values.items():
         if known and k not in known:
             rejected[k] = "未知配置项"
@@ -472,12 +477,33 @@ async def put_account_config(aid: str, payload: dict = Body(...)):
 
     # 全部被拒绝时不落盘：否则会白白改 rev，让别的写入者误判冲突
     if not applied:
-        return {"applied": [], "requires_restart": [], "rev": cur_rev, "rejected": rejected}
+        return {"applied": [], "requires_restart": [], "rev": cur_rev,
+                "rejected": rejected, "hotload": {}}
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-    st = path.stat()
-    new_rev = f"{int(st.st_mtime)}-{st.st_size}"
+    # ① 先尝试让 OAS 自己改（它会 save() 并触发重载）——契约 §6 决策 3
+    if OAS_SERVER:
+        for k in list(applied):
+            it = known.get(k) if known else None
+            ok, msg = push_to_oas(OAS_SERVER, aid, k, values.get(k),
+                                  types=infer_types(it.get("type") if it else None))
+            hotload[k] = "oas" if ok else f"fallback: {msg}"
+            if not ok:
+                break            # OAS 不可用就不再逐条重试，整体降级
+
+    got_oas = any(v == "oas" for v in hotload.values())
+    if not got_oas:
+        # ② 降级：直接写文件（离线可用，但引擎需重启才感知）
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+        st = path.stat()
+        new_rev = f"{int(st.st_mtime)}-{st.st_size}"
+    else:
+        # OAS 已落盘，重新读一次拿到真实 rev
+        if path.exists():
+            st = path.stat()
+            new_rev = f"{int(st.st_mtime)}-{st.st_size}"
+        else:
+            new_rev = cur_rev
 
     evt = _emit_synthetic(aid, "config.changed",
                           {"paths": applied, "by": "user", "requires_restart": [],
@@ -486,7 +512,24 @@ async def put_account_config(aid: str, payload: dict = Body(...)):
     _SCHEMA_CACHE["rev"] = None
 
     return {"applied": applied, "requires_restart": [], "rev": new_rev,
-            "rejected": rejected}
+            "rejected": rejected, "hotload": hotload,
+            "hotloaded": got_oas}
+
+
+@app.get("/api/accounts/{aid}/runs")
+async def get_runs(aid: str, result: str | None = None, days: int = 30, limit: int = 200):
+    """历史运行记录（契约 §5）。数据来自真实 task.started/finished 配对。"""
+    _acc_or_404(aid)
+    from datetime import datetime as _dt, timedelta as _td
+    since = (_dt.now().astimezone() - _td(days=days)) if days else None
+    return list_runs(aid, since=since, result=result, limit=limit)
+
+
+@app.get("/api/accounts/{aid}/stats")
+async def get_stats(aid: str, days: int = 7):
+    """近 N 天按任务的成功率与平均耗时。"""
+    _acc_or_404(aid)
+    return daily_stats(aid, days=days)
 
 
 @app.get("/api/accounts/{aid}/events")

@@ -11,6 +11,7 @@
   import NotifDrawer from './components/NotifDrawer.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import ConfigPanel from './components/ConfigPanel.svelte';
+  import HistoryPanel from './components/HistoryPanel.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
   import {
     upsertNotification, markAllRead, dismiss, whenText,
@@ -778,20 +779,7 @@
         {:else if r.tab === 'config'}
           <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast} />
         {:else if r.tab === 'history'}
-          <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="text-[13px] font-medium mb-3">运行记录</div>
-            <div class="space-y-1">
-              {#each acc.history as h}
-                <div class="flex items-center gap-3 text-[12.5px] py-1.5 border-b border-[var(--line)] last:border-0">
-                  <span class="text-[var(--dim2)] w-12">{h.d}</span>
-                  <span class="flex-1">{h.task}</span>
-                  <span class="font-mono text-[var(--dim2)]">{h.dur}</span>
-                  <span class="text-[11px] px-1.5 py-0.5 rounded {h.r==='ok'?'bg-[var(--green)]/20 text-[var(--green)]':h.r==='bad'?'bg-[var(--red)]/20 text-[var(--red)]':'bg-[var(--panel2)] text-[var(--dim2)]'}">{h.r}</span>
-                  {#if h.why}<span class="text-[11px] text-[var(--dim2)]">· {h.why}</span>{/if}
-                </div>
-              {/each}
-            </div>
-          </div>
+          <HistoryPanel aid={acc.id} onpublish={showToast} />
         {/if}
       {:else if r.name === 'wizard'}
         <div class="max-w-[900px] mx-auto mt-8 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-8">

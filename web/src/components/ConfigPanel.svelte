@@ -159,7 +159,13 @@
       }
       baseline = { ...values };
       rev = res.rev;
-      onpublish(nRestart ? `已保存 ${res.applied.length} 项，其中 ${nRestart} 项需重启任务后生效` : `已保存 ${res.applied.length} 项`);
+      const hot = res.hotloaded;
+      const suffix = nRestart
+        ? `，其中 ${nRestart} 项需重启任务后生效`
+        : hot
+          ? '，已通知引擎热加载'
+          : '（引擎未连接，需重启后生效）';
+      onpublish(`已保存 ${res.applied.length} 项${suffix}`);
     } finally {
       saving = false;
     }
