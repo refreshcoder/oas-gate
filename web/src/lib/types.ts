@@ -1,0 +1,20 @@
+// Design tokens are in app.css
+export type State = 'IDLE'|'QUEUED'|'PREPARING'|'RUNNING'|'WAITING'|'COOLDOWN'|'NEEDS_HUMAN';
+export const STATE_TEXT: Record<State,string> = {IDLE:'空闲',QUEUED:'排队中',PREPARING:'正在准备',RUNNING:'战斗中',WAITING:'等待调度',COOLDOWN:'冷却中',NEEDS_HUMAN:'需处理'};
+export const STATE_DOT: Record<State,string> = {IDLE:'c-idle',QUEUED:'c-queue',PREPARING:'c-queue',RUNNING:'c-run',WAITING:'c-wait',COOLDOWN:'c-wait',NEEDS_HUMAN:'c-need'};
+
+export interface LogLine { t:string; lv:string; task:string; text:string; rep?:number; }
+export interface Account {
+  id:string; name:string; emu:string; state:State;
+  current:{task:string;step:string;progress:number;startedAt:number};
+  queue:{task:string;eta:string}[];
+  next:{task:string;at:string};
+  health:[string,string,string][];
+  transitions:{t:string;from:string;to:string;by:string;why:string}[];
+  logs:LogLine[];
+  schedule:{task:string;s:string;e:string;st:string}[];
+  stats:{done:number;ok:number;fail:number;avg:string};
+  history:{d:string;task:string;r:string;dur:string;why?:string}[];
+  issue?:{code:string;title:string;desc:string};
+  queuePos?:number; queueEta?:string;
+}

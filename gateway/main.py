@@ -1,0 +1,240 @@
+import asyncio, json, time, uuid
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
+from pathlib import Path
+
+from engine.store import init_db, append_event, DB
+from engine.tap import tail_loop
+from engine.commands import IdempotencyStore, ActionDeduper, CommandError
+from fastapi import Header, Body, HTTPException
+from pathlib import Path as _Path
+import os as _os
+import sqlite3
+
+app = FastAPI(title="OAS Cockpit Gateway", version="0.1.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+# in-memory seq counters
+SEQ = {"datengu":0, "xiaoA":0, "xiaoB":0}
+TICK = {"n":37}
+ACCOUNTS = {
+  "datengu": {"id":"datengu","name":"大天狗","emu":"MuMu 12","state":"RUNNING"},
+  "xiaoA": {"id":"xiaoA","name":"小号A","emu":"MuMu 12","state":"QUEUED"},
+  "xiaoB": {"id":"xiaoB","name":"小号B","emu":"LDPlayer 9","state":"NEEDS_HUMAN"},
+}
+CLIENTS: list[WebSocket] = []
+
+def next_seq(acc):
+    SEQ[acc]+=1
+    return SEQ[acc]
+
+def now_iso():
+    return time.strftime("%Y-%m-%dT%H:%M:%S+08:00", time.localtime())
+
+async def broadcast(msg):
+    dead=[]
+    for ws in CLIENTS:
+        try: await ws.send_json(msg)
+        except Exception: dead.append(ws)
+    for d in dead:
+        if d in CLIENTS: CLIENTS.remove(d)
+
+def restore_seq():
+    con = sqlite3.connect(DB); cur = con.cursor()
+    for aid in SEQ:
+        cur.execute("SELECT COALESCE(MAX(seq),0) FROM events WHERE acc=?", (aid,))
+        SEQ[aid] = cur.fetchone()[0]
+    con.close()
+
+EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OAS_EVENT_ROOT") else None
+USE_MOCK = _os.environ.get("OAS_MOCK", "0") == "1"
+
+
+@app.on_event("startup")
+async def startup():
+    init_db()
+    restore_seq()
+    if USE_MOCK:
+        asyncio.create_task(mock_event_loop())
+    elif EVENT_ROOT is not None:
+        print(f"[tap] tailing {EVENT_ROOT}")
+        asyncio.create_task(tail_loop(EVENT_ROOT, on_tap_event))
+    else:
+        print("[tap] no OAS_EVENT_ROOT set and OAS_MOCK!=1 -> no events (idle)")
+
+
+async def on_tap_event(acc: str, evt: dict):
+    """tap 产出的事件：入 DB + 广播。"""
+    seq = evt.get("seq")
+    if isinstance(seq, int):
+        SEQ[acc] = max(SEQ.get(acc, 0), seq)
+    append_event(acc, evt)
+    rt = _project(acc)
+    t = evt.get("type"); d = evt.get("data") or {}
+    if t == "state.changed":
+        ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
+        ACCOUNTS[acc]["state"] = d.get("to", ACCOUNTS[acc]["state"])
+    elif t == "task.started":
+        rt["current"] = {"task": d.get("task", "—"), "step": "开始", "progress": 0.0}
+    elif t == "task.step":
+        # tap 的 step 可能不带 progress，保留上一次的进度
+        rt["current"] = {"task": rt["current"].get("task"), "step": d.get("step", ""),
+                         "progress": d.get("progress", rt["current"].get("progress", 0.0))}
+    elif t == "task.finished":
+        rt["stats"]["done"] = rt["stats"].get("done", 0) + 1
+        if d.get("result") == "ok": rt["stats"]["ok"] = rt["stats"].get("ok", 0) + 1
+        elif d.get("result") == "fail": rt["stats"]["fail"] = rt["stats"].get("fail", 0) + 1
+    await broadcast({"type": "event", "event": evt})
+
+
+# tap 上报的运行时投影（无 tap 数据时为空，前端回落 mock）
+RUNTIME: dict[str, dict] = {}
+
+
+def _project(acc: str) -> dict:
+    return RUNTIME.setdefault(acc, {"current": {"task": "—", "step": "等待事件", "progress": 0.0},
+                                    "stats": {"done": 0, "ok": 0, "fail": 0, "avg": "—"},
+                                    "schedule": [], "queue": []})
+
+
+@app.get("/api/accounts")
+async def list_accounts():
+    out=[]
+    for aid,a in ACCOUNTS.items():
+        rt = _project(aid)
+        out.append({**a, "state": a["state"], "last_seq": SEQ.get(aid, 0),
+                    "current": rt["current"], "stats": rt["stats"],
+                    "schedule": rt["schedule"], "queue": rt["queue"]})
+    return out
+
+IDEMPOTENCY = IdempotencyStore()
+ACTIONS_DEDUP = ActionDeduper()
+VALID_ACTIONS = {"reconnect", "open_emulator", "switch_device", "restart_game",
+                 "restart_emulator", "view_screenshot", "skip", "rescan",
+                 "stop_today", "switch_routine", "retry", "later", "resume"}
+
+
+def _acc_or_404(aid: str) -> dict:
+    a = ACCOUNTS.get(aid)
+    if not a:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": f"账号 {aid} 不存在", "hint": ""})
+    return a
+
+
+def _emit_synthetic(acc: str, type_: str, data: dict) -> dict:
+    """gateway 自己产生的事件（用户发起的启停等），并入同一 seq 空间。"""
+    SEQ[acc] = SEQ.get(acc, 0) + 1
+    evt = {"v": 1, "seq": SEQ[acc], "ts": now_iso(), "acc": acc,
+           "run": data.pop("_run", None), "type": type_, "span": None, "parent": None, "data": data}
+    append_event(acc, evt)
+    return evt
+
+
+async def _publish(acc: str, evt: dict):
+    await broadcast({"type": "event", "event": evt})
+
+
+@app.post("/api/accounts/{aid}/runs", status_code=202)
+async def start_run(aid: str, payload: dict = Body(default={}),
+                    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    a = _acc_or_404(aid)
+    # 幂等优先：同一 key 的重复请求必须返回同一回执，哪怕状态已变
+    run_id, created = IDEMPOTENCY.get_or_create(idempotency_key)
+    if not created:
+        return {"accepted": True, "run_id": run_id, "replayed": True}
+    if a["state"] in ("RUNNING", "PREPARING"):
+        raise HTTPException(status_code=409, detail={"code": "ALREADY_RUNNING",
+                                                     "message": "该账号已在运行", "hint": ""})
+    if created:
+        evt = _emit_synthetic(aid, "state.changed",
+                              {"from": a["state"], "to": "PREPARING", "by": "user",
+                               "reason": "用户点击开始", "_run": run_id})
+        a["state"] = "PREPARING"
+        await _publish(aid, evt)
+    return {"accepted": True, "run_id": run_id}
+
+
+@app.delete("/api/accounts/{aid}/runs/current", status_code=202)
+async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    a = _acc_or_404(aid)
+    if a["state"] in ("IDLE", "NEEDS_HUMAN"):
+        raise HTTPException(status_code=409, detail={"code": "NOT_RUNNING",
+                                                     "message": "该账号当前没有在运行", "hint": ""})
+    _, created = IDEMPOTENCY.get_or_create(idempotency_key)
+    if created:
+        evt = _emit_synthetic(aid, "state.changed",
+                              {"from": a["state"], "to": "IDLE", "by": "user", "reason": "用户停止"})
+        a["state"] = "IDLE"
+        await _publish(aid, evt)
+    return {"accepted": True}
+
+
+@app.post("/api/accounts/{aid}/actions/{act}", status_code=202)
+async def run_action(aid: str, act: str, payload: dict = Body(default={})):
+    a = _acc_or_404(aid)
+    if act not in VALID_ACTIONS:
+        raise HTTPException(status_code=400, detail={"code": "INVALID_ACTION",
+                                                     "message": f"未知动作 {act}", "hint": ""})
+    span = payload.get("span") or f"acc:{aid}"
+    dup = ACTIONS_DEDUP.seen(str(span), act)
+    if not dup:
+        # 处方动作的领域语义：重连/重试 → 回到 RUNNING；跳过/停止 → IDLE
+        if act in ("reconnect", "retry", "resume", "restart_game", "restart_emulator", "open_emulator"):
+            target = "RUNNING"
+        elif act in ("skip", "stop_today"):
+            target = "IDLE"
+        else:
+            target = a["state"]
+        if target != a["state"]:
+            evt = _emit_synthetic(aid, "state.changed",
+                                  {"from": a["state"], "to": target, "by": "user",
+                                   "reason": f"处方动作：{act}"})
+            a["state"] = target
+            await _publish(aid, evt)
+    return {"accepted": True, "deduped": dup}
+
+
+@app.get("/api/accounts/{aid}/events")
+async def get_events(aid:str, since:int=0, limit:int=500):
+    con=sqlite3.connect(DB); cur=con.cursor()
+    cur.execute("SELECT payload FROM events WHERE acc=? AND seq>? ORDER BY seq LIMIT ?", (aid, since, limit))
+    rows=[json.loads(r[0]) for r in cur.fetchall()]
+    con.close()
+    return rows
+
+@app.websocket("/api/stream")
+async def stream(ws:WebSocket):
+    await ws.accept()
+    CLIENTS.append(ws)
+    # snapshot
+    await ws.send_json({"type":"snapshot","v":1,"server_time":now_iso(),
+        "accounts":[{"id":k,"name":v["name"],"state":v["state"],"last_seq":SEQ[k]} for k,v in ACCOUNTS.items()],
+        "events":{}, "capabilities":["actions","config_write","screenshot"]})
+    try:
+        while True:
+            msg = await ws.receive_json()
+            if msg.get("type")=="resync":
+                await ws.send_json({"type":"pong"})
+            elif msg.get("type")=="hello":
+                pass
+    except WebSocketDisconnect:
+        pass
+    finally:
+        if ws in CLIENTS: CLIENTS.remove(ws)
+
+# serve built frontend if present
+FRONT = Path(__file__).parent.parent.parent / "oas-cockpit-web" / "dist"
+if FRONT.exists():
+    app.mount("/app", StaticFiles(directory=str(FRONT), html=True), name="app")
+
+@app.get("/")
+async def root():
+    idx = FRONT / "index.html"
+    if idx.exists(): return FileResponse(str(idx))
+    return {"status":"gateway ok","docs":"/docs"}
+
+if __name__=="__main__":
+    import uvicorn
+    uvicorn.run("main:app", host="0.0.0.0", port=8765, reload=True)

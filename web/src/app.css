@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+:root{
+  --bg:#0e1116; --panel:#161c25; --panel2:#1b2431;
+  --line:#232c39; --line2:#2e3a4b;
+  --text:#e6edf3; --dim:#94a3b6; --dim2:#66788e;
+  --green:#3ddc84; --amber:#f5b445; --red:#f87171; --blue:#5ea9ff; --violet:#a78bfa;
+  --r:12px;
+}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1200px 600px at 80% -10%, #16202c 0%, var(--bg) 60%) fixed;color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
+.mono{font-family:ui-monospace,monospace}
