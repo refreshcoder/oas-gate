@@ -8,6 +8,7 @@ from pathlib import Path
 from engine.store import init_db, append_event, DB
 from engine.tap import tail_loop
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
+from engine.proc import ProcManager
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -49,7 +50,16 @@ def restore_seq():
     con.close()
 
 EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OAS_EVENT_ROOT") else None
+# 执行面：仅当显式指定 OAS_ROOT 且存在 script.py 时才接管进程
+_OAS_ROOT = _os.environ.get("OAS_ROOT")
+PROC = ProcManager(oas_root=_Path(_OAS_ROOT)) if _OAS_ROOT else None
 USE_MOCK = _os.environ.get("OAS_MOCK", "0") == "1"
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    if PROC is not None:
+        PROC.shutdown()
 
 
 @app.on_event("startup")
@@ -148,12 +158,17 @@ async def start_run(aid: str, payload: dict = Body(default={}),
         raise HTTPException(status_code=409, detail={"code": "ALREADY_RUNNING",
                                                      "message": "该账号已在运行", "hint": ""})
     if created:
+        if PROC is not None:
+            ok, msg = PROC.start(aid)
+            if not ok:
+                raise HTTPException(status_code=409, detail={"code": "START_FAILED",
+                                                             "message": msg, "hint": ""})
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": "PREPARING", "by": "user",
                                "reason": "用户点击开始", "_run": run_id})
         a["state"] = "PREPARING"
         await _publish(aid, evt)
-    return {"accepted": True, "run_id": run_id}
+    return {"accepted": True, "run_id": run_id, "managed": PROC is not None}
 
 
 @app.delete("/api/accounts/{aid}/runs/current", status_code=202)
@@ -164,11 +179,13 @@ async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, 
                                                      "message": "该账号当前没有在运行", "hint": ""})
     _, created = IDEMPOTENCY.get_or_create(idempotency_key)
     if created:
+        if PROC is not None:
+            PROC.stop(aid)
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": "IDLE", "by": "user", "reason": "用户停止"})
         a["state"] = "IDLE"
         await _publish(aid, evt)
-    return {"accepted": True}
+    return {"accepted": True, "managed": PROC is not None}
 
 
 @app.post("/api/accounts/{aid}/actions/{act}", status_code=202)

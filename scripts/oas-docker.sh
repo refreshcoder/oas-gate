@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# 在 Docker 里运行 OAS（Python 3.10），并开启 oas-tap 零侵入埋点。
+#
+# 用法：
+#   ./scripts/oas-docker.sh build              # 构建镜像（首次）
+#   ./scripts/oas-docker.sh run datengu        # 启动账号 datengu
+#   ./scripts/oas-docker.sh shell              # 进容器排查
+#
+# 关键点：
+#   - 容器与宿主机共享 vendor/oas 目录（rw），日志自然落到宿主机
+#   - oas-tap 通过 PYTHONPATH 挂进容器，不改 OAS 一行
+#   - gateway 在宿主机，通过 OAS_EVENT_ROOT 读容器的 log/events
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OAS_DIR="$ROOT/vendor/oas"
+TAP_DIR="$ROOT/oas-tap"
+IMAGE="oas-cockpit/oas:3.10"
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "✗ 未安装 docker。OAS 需要 Python 3.10，无法直接用宿主 Python 跑。" >&2
+  echo "  mac: https://docs.docker.com/desktop/   linux: apt install docker.io" >&2
+  exit 1
+fi
+
+cmd="${1:-help}"
+
+case "$cmd" in
+  build)
+    echo "==> 构建 $IMAGE（基于 vendor/oas/deploy/docker/Dockerfile）"
+    docker build -t "$IMAGE" \
+      -f "$OAS_DIR/deploy/docker/Dockerfile" "$OAS_DIR/deploy/docker/"
+    ;;
+
+  run)
+    : "${2:?用法: $0 run <账号名>}"
+    ACC="$2"
+    echo "==> 启动 OAS 账号 $ACC（tap 已挂载）"
+    docker run --rm -it \
+      --name "oas-$ACC" \
+      --network host \
+      -v "$OAS_DIR:/app/OnmyojiAutoScript:rw" \
+      -v "$TAP_DIR:/opt/oas-tap:ro" \
+      -e PYTHONPATH=/opt/oas-tap \
+      -e OAS_ACCOUNT="$ACC" \
+      -e OAS_TAP=1 \
+      -e TZ=Asia/Shanghai \
+      -w /app/OnmyojiAutoScript \
+      "$IMAGE" \
+      python script.py "$ACC"
+    ;;
+
+  shell)
+    docker run --rm -it \
+      --network host \
+      -v "$OAS_DIR:/app/OnmyojiAutoScript:rw" \
+      -v "$TAP_DIR:/opt/oas-tap:ro" \
+      -e PYTHONPATH=/opt/oas-tap \
+      -e TZ=Asia/Shanghai \
+      -w /app/OnmyojiAutoScript \
+      "$IMAGE" /bin/bash
+    ;;
+
+  *)
+    sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    ;;
+esac
