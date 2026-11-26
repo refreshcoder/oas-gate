@@ -1258,3 +1258,84 @@ gateway 收到 25 条事件（acc=template）：
 前 22 节的所有验证都建立在「假 OAS + 真实日志回放」上。
 **真跑一次就发现 3 个问题**——其中「错误码归错类」会让 AI 拿着错误的
 `EMULATOR_UNREACHABLE` 之外的码去选动作，直接影响处置质量。
+
+
+---
+
+## 24. submodule 忽略策略
+
+### 问题
+
+`vendor/oas` 是 submodule。OAS 运行时必然改写 `config/template.json`
+（`config_name` 从 `"oas"` 改成账号名，并补全 270+ 行默认值）。
+
+结果每次跑完：
+
+```
+$ git status
+ m vendor/oas        ← 看不出是真改了代码还是只是运行时产物
+```
+
+### 为什么不能改上游 .gitignore
+
+OAS 的 `.gitignore` 里有：
+
+```
+config/*.json
+!config/template*.json      ← template.json 是例外，必须被跟踪
+```
+
+`template.json` 正是**唯一被跟踪且会被运行时改写**的文件。改上游规则会
+影响所有使用者，且违背「不改 OAS」的原则。
+
+### 做法：`skip-worktree`
+
+只动本仓库 submodule 的**索引标志**：
+
+```bash
+git -C vendor/oas update-index --skip-worktree config/template.json
+```
+
+标记后 `git status` 为 `S`，本地改动不再显示。
+
+### 必须知道的副作用
+
+1. **`skip-worktree` 的文件无法被 `git checkout` 恢复**——
+   实测 `git checkout -- file` 会静默失败，文件保持被改状态。
+   必须先 `--no-skip-worktree` 再 checkout。
+2. **它是本地索引状态**，新克隆的仓库不会自带。
+   所以 `scripts/bootstrap.sh` 里加了一步自动 apply。
+3. `git submodule update` 可能重置它，重跑脚本即可。
+
+### 脚本
+
+`scripts/oas-submodule-ignore.sh`
+
+| 子命令 | 作用 |
+|---|---|
+| `apply` | 标记（默认） |
+| `status` | 查看哪些被标记、当前改动 |
+| `restore` | 先 `--no-skip-worktree` 再 checkout，还原干净内容 |
+
+### 实测
+
+| 项 | 结果 |
+|---|---|
+| apply 后标志 | `S config/template.json` |
+| 真实 OAS 跑完后的 submodule status | **空**（`template.json` 确实被改成 `config_name: template`） |
+| 主仓库 `git status` | 不再出现 `m vendor/oas` |
+| restore 还原内容 | ✅ 恢复为 `config_name: "oas"` |
+| restore 后标志清除 | ✅ |
+
+```
+scripts/tests-submodule-ignore.sh   5 断言全过
+```
+
+### 没有加进忽略列表的东西
+
+只列了 `config/template.json` 一个文件。刻意**不**把 `config/`、`log/`、
+`__pycache__/` 加进来——后三者已被 OAS 自己的 `.gitignore` 覆盖，
+而滥用 `skip-worktree` 会让人看不出真正的代码改动。
+
+原则：**只忽略「运行时必然被改写」且「被 git 跟踪」的文件**，
+两个条件必须同时成立。

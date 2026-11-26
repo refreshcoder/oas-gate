@@ -13,6 +13,10 @@ cd "$ROOT"
 echo "==> 1/4 同步 OAS submodule（锁定 commit）"
 git submodule update --init --recursive
 
+# 让 submodule 忽略「运行时必然被改写」的文件（config/template.json）。
+# skip-worktree 是**本地索引标志**，新克隆不会自带，所以必须在这里执行一次。
+"$ROOT/scripts/oas-submodule-ignore.sh" apply
+
 echo "==> 2/4 安装 gateway 依赖（宿主 Python）"
 if [ ! -d gateway/.venv ]; then
   python3 -m venv gateway/.venv
