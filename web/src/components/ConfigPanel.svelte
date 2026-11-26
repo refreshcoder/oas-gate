@@ -22,7 +22,20 @@
     aid,
     accName,
     onpublish,
-  }: { aid: string; accName: string; onpublish: (msg: string) => void } = $props();
+    canWrite = true,
+    canHotload = false,
+    writeReason = '',
+  }: {
+    aid: string;
+    accName: string;
+    onpublish: (msg: string) => void;
+    /** 允许写配置（config 目录可写且在线） */
+    canWrite?: boolean;
+    /** 改完能热加载（OAS_SERVER_URL 通） */
+    canHotload?: boolean;
+    /** 不可写时给用户看的原因 */
+    writeReason?: string;
+  } = $props();
 
   let schema = $state<FormSchema | null>(null);
   let loading = $state(true);
@@ -316,16 +329,23 @@
             </span>
             <div class="flex-1"></div>
             <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={discard}>放弃</button>
-            <button
-              class="text-[12px] px-3 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
-              disabled={saving || Object.keys(errors).length > 0}
-              onclick={save}
-            >{saving ? '保存中…' : '保存'}</button>
+            {#if canWrite}
+              <button
+                class="text-[12px] px-3 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
+                disabled={saving || Object.keys(errors).length > 0}
+                onclick={save}
+              >{saving ? '保存中…' : '保存'}</button>
+            {:else}
+              <span class="text-[11.5px] text-[var(--dim2)]" title={writeReason}>只读（{writeReason || '当前环境不支持写入'}）</span>
+            {/if}
           </div>
         {:else if !barCollapsed}
           <div class="flex flex-wrap items-center gap-2">
             <span class="text-[12px]">
               <span class="text-[var(--amber)]">✓ 已保存 <b class="font-mono">{awaiting.length}</b> 项，需重启任务后生效</span>
+              {#if !canHotload}
+                <span class="text-[11px] text-[var(--dim2)]">· 未接热加载，需手动重启引擎</span>
+              {/if}
               <span class="text-[var(--dim2)]">（{restartSummary(awaiting)}）</span>
             </span>
             <div class="flex-1"></div>

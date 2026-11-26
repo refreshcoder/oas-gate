@@ -14,6 +14,7 @@ from engine.schema import build_form_schema, flatten as flatten_schema
 from engine.hotload import push_to_oas, infer_types
 from engine.history import list_runs, daily_stats
 from engine import notifications as NOTIF
+from engine import env_probe
 from engine.ai_orchestrator import AiOps, build_context
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
@@ -129,8 +130,13 @@ async def shutdown():
 
 @app.on_event("startup")
 async def startup():
+    global ENV
     init_db()
     discover_accounts()
+    # 探测本机能力：界面据此隐藏不可用按钮
+    ENV = env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
+                          OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"))
+    print(f"[env] capabilities = {ENV.get('capabilities')}")
     restore_seq()
     if USE_MOCK:
         asyncio.create_task(mock_event_loop())
@@ -315,6 +321,14 @@ async def _ensure_needs_human(acc: str, reason: str):
     await _publish(acc, ev)
 
 
+@app.get("/api/env")
+async def get_env(refresh: bool = False):
+    """本机能力探测：前端据此**隐藏**不可用的按钮，而不是让人点了才失败。"""
+    return env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
+                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"),
+                           refresh=refresh)
+
+
 @app.get("/api/notifications")
 async def get_notifications(include_dismissed: bool = False):
     """需决策项（契约 §5）。从 error 事件聚合，已读/忽略状态持久化在 SQLite。"""
@@ -363,6 +377,9 @@ async def list_accounts():
     return out
 
 START_READY_TIMEOUT = 30.0
+
+# 环境能力探测结果（启动时填，/api/env?refresh=1 可重探）
+ENV: dict = {"capabilities": [], "checks": {}}
 
 _ISSUE_TITLE = {
     "EMULATOR_UNREACHABLE": "模拟器未响应",
@@ -929,7 +946,9 @@ async def stream(ws:WebSocket):
                      "stats":_project(k)["stats"],
                      "schedule":_project(k)["schedule"],
                      "queue":_project(k)["queue"]} for k,v in ACCOUNTS.items()],
-        "events":{}, "capabilities":["actions","config_write","screenshot"]})
+        "events":{},
+        # 真实环境探测，不再硬编码（见 engine/env_probe.py）
+        **ENV})
     try:
         while True:
             msg = await ws.receive_json()

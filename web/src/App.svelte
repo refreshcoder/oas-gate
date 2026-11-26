@@ -537,8 +537,10 @@
         <div class="mb-4 flex items-center justify-between">
           <h1 class="text-[19px] font-semibold">全部账号 ({filtered.length})</h1>
           <div class="flex gap-2">
-            <button class="text-[12.5px] px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)]" disabled={!stream.writable} onclick={startAll}>{Object.values(pending).some(p => p.includes('启动')) ? '启动中…' : '全部开始'}</button>
-            <button class="text-[12.5px] px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)]" disabled={!stream.writable} onclick={pauseAll}>{Object.values(pending).some(p => p.includes('停止')) ? '停止中…' : '全部暂停'}</button>
+            {#if stream.canControl}
+              <button class="text-[12.5px] px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)]" disabled={!stream.writable} onclick={startAll}>{Object.values(pending).some(p => p.includes('启动')) ? '启动中…' : '全部开始'}</button>
+              <button class="text-[12.5px] px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)]" disabled={!stream.writable} onclick={pauseAll}>{Object.values(pending).some(p => p.includes('停止')) ? '停止中…' : '全部暂停'}</button>
+            {/if}
             <div class="flex gap-1 ml-2">
               {#each (['all','run','need'] as const) as f}
                 <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] {filter===f?'bg-[var(--panel2)] text-[var(--text)]':'text-[var(--dim)]'}" onclick={() => filter=f}>
@@ -595,10 +597,14 @@
                   <div class="font-medium text-[var(--red)]">{a.issue.title}</div>
                   <div class="text-[var(--dim)]">{a.issue.desc}</div>
                   <div class="mt-1.5 flex gap-1.5">
-                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
-                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]">跳过该实例</button>
-                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]"
-                      onclick={() => openScreenshot(acc.id)}>看截图</button>
+                    {#if stream.canControl}
+                      <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
+                      <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]">跳过该实例</button>
+                    {/if}
+                    {#if stream.canScreenshot}
+                      <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]"
+                        onclick={() => openScreenshot(acc.id)}>看截图</button>
+                    {/if}
                   </div>
                 </div>
               {/if}
@@ -614,10 +620,12 @@
               {STATE_TEXT[acc.state]}
             </span>
             <div class="flex-1 min-w-4"></div>
-            <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
-              disabled={!stream.writable || !!isPending(acc.id)} onclick={toggleAccount}>
-              {isPending(acc.id) ?? (acc?.state === 'RUNNING' || acc?.state === 'PREPARING' || acc?.state === 'QUEUED' ? '暂停' : '开始')}
-            </button>
+            {#if stream.canControl}
+              <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
+                disabled={!stream.writable || !!isPending(acc.id)} onclick={toggleAccount}>
+                {isPending(acc.id) ?? (acc?.state === 'RUNNING' || acc?.state === 'PREPARING' || acc?.state === 'QUEUED' ? '暂停' : '开始')}
+              </button>
+            {/if}
           </div>
           <div class="text-[12px] text-[var(--dim2)]">{acc.emu} · 已运行 2h14m · 今日完成 {acc.stats.done} 项</div>
         </div>
@@ -647,10 +655,14 @@
                   <div class="font-semibold text-[var(--red)] mb-1">! {acc.issue.title}</div>
                   <div class="text-[13px] text-[var(--dim)] mb-3">{acc.issue.desc}</div>
                   <div class="flex gap-2">
-                    <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
-                    <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={skipAccount}>{isPending(acc?.id ?? '') === '跳过…' ? '跳过中…' : '跳过该实例'}</button>
-                    <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]"
-                      onclick={() => openScreenshot(acc.id)}>看截图</button>
+                    {#if stream.canControl}
+                      <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
+                      <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={skipAccount}>{isPending(acc?.id ?? '') === '跳过…' ? '跳过中…' : '跳过该实例'}</button>
+                    {/if}
+                    {#if stream.canScreenshot}
+                      <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]"
+                        onclick={() => openScreenshot(acc.id)}>看截图</button>
+                    {/if}
                   </div>
                 </div>
               {/if}
@@ -888,12 +900,16 @@
             </div>
           </div>
         {:else if r.tab === 'config'}
-          <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast} />
+          <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast}
+            canWrite={stream.canWriteConfig} canHotload={stream.canHotload}
+            writeReason={stream.envChecks?.config_write?.reason ?? ''} />
         {:else if r.tab === 'history'}
           <HistoryPanel aid={acc.id} onpublish={showToast} />
         {/if}
       {:else if r.name === 'wizard'}
         <Wizard
+          canCreate={stream.canCreateAccount}
+          createReason={stream.envChecks?.accounts_create?.reason ?? ''}
           ondone={(id) => { void stream.resyncNow?.(); go(`#/a/${id}/overview`); }}
           onskip={() => go('#/wall')}
         />

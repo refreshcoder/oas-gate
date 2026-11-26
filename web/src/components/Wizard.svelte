@@ -9,7 +9,18 @@
    */
   import { API_BASE } from '../lib/commands';
 
-  let { ondone, onskip }: { ondone: (acc: string) => void; onskip: () => void } = $props();
+  let {
+    ondone,
+    onskip,
+    canCreate = true,
+    createReason = '',
+  }: {
+    ondone: (acc: string) => void;
+    onskip: () => void;
+    /** 当前环境能否真的创建账号（config 目录可写） */
+    canCreate?: boolean;
+    createReason?: string;
+  } = $props();
 
   const EMUS = [
     { id: 'mumu', name: 'MuMu 12', port: 16384, dd: '网易官方，推荐' },
@@ -90,6 +101,12 @@
       onclick={onskip}>跳过</button>
 
     <h1 class="text-[19px] font-semibold mb-1">首次运行向导</h1>
+    {#if !canCreate}
+      <div class="mb-4 rounded-lg border border-[var(--amber)]/40 bg-[var(--amber)]/10 px-3 py-2 text-[12px] text-[var(--amber)]">
+        当前环境不能创建账号：{createReason || '配置目录不可写'}
+        <div class="text-[11px] text-[var(--dim2)] mt-1">可以先用 OAS 自己建好配置，再回到这里查看。</div>
+      </div>
+    {/if}
     <p class="text-[12.5px] text-[var(--dim2)] mb-6">
       {#if done}完成{:else}① 选模拟器 ── ② 起个名 ── ③ 选方案{/if}
     </p>
@@ -185,8 +202,13 @@
       </div>
       <div class="mt-5 flex justify-between">
         <button class="text-[13px] px-4 py-2 rounded-lg border border-[var(--line)] text-[var(--dim)]" onclick={back}>上一步</button>
-        <button class="text-[13px] px-4 py-2 rounded-lg bg-[var(--green)] text-[#0b2a1a] font-medium"
-          disabled={creating} onclick={create}>{creating ? '创建中…' : '开始'}</button>
+        {#if canCreate}
+          <button class="text-[13px] px-4 py-2 rounded-lg bg-[var(--green)] text-[#0b2a1a] font-medium"
+            disabled={creating} onclick={create}>{creating ? '创建中…' : '开始'}</button>
+        {:else}
+          <button class="text-[13px] px-4 py-2 rounded-lg border border-[var(--line)] text-[var(--dim2)]"
+            onclick={onskip}>去账号墙</button>
+        {/if}
       </div>
     {/if}
 

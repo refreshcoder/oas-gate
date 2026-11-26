@@ -244,3 +244,64 @@ curl -s -X PUT -H 'Content-Type: application/json' \
 | 改配置要重启才生效 | 没设 `OAS_SERVER_URL` | 见第四节 ② |
 | 宿主的 `vendor/oas` 报权限错 | 容器以 root 跑过 | `scripts/oas-docker.sh` 已加 `--user`；历史的用 `docker run --rm -v ... alpine chown` 修 |
 | 界面「开始」不真起进程 | 见第四节 ③ | 当前限制 |
+
+
+---
+
+## 八、能力探测与按钮隐藏
+
+Cockpit 不再「全部按钮都渲染、点了才失败」。gateway 启动时**真实探测**本机能力，
+前端按能力隐藏按钮。
+
+### 探测项
+
+| 能力 | 判定方式 | 不可用时隐藏 |
+|---|---|---|
+| `process` | 用 `OAS_PYTHON` 起子进程试 import `rich`/`cv2`/`pydantic` | 开始/暂停/全部开始/重连/跳过 |
+| `config_write` | `OAS_ROOT/config` 目录可写 | 配置页保存按钮（改为「只读」） |
+| `config_hotload` | `OAS_SERVER_URL` 连通 | 不隐藏，但提示「未接热加载，需手动重启引擎」 |
+| `screenshot` | 有 `OAS_ROOT`（能映射路径） | 看截图 |
+| `accounts_create` | config 目录可写 | 向导的「开始」 |
+
+`process` 的判定**不只看版本号**——即使 `python3 --version` 是 3.10，没装依赖
+一样跑不起来。所以直接起一个子进程试 import。
+
+### 查看探测结果
+
+```bash
+curl -s localhost:8765/api/env | python3 -m json.tool
+```
+
+```json
+{
+  "capabilities": ["config_write", "screenshot", "accounts_create"],
+  "checks": {
+    "process": {"ok": false, "reason": "python3 缺少 OAS 依赖：rich,cv2,pydantic（pip install -r requirements.txt）"},
+    "config_hotload": {"ok": false, "reason": "未设置 OAS_SERVER_URL（改配置需重启生效）"}
+  }
+}
+```
+
+没看到 `process` 就说明：这台机器上**界面不会有启停按钮**——这是对的，
+因为确实点不动。要恢复，配好 `OAS_PYTHON`：
+
+```bash
+export OAS_PYTHON=/opt/conda/envs/oas/bin/python
+$OAS_PYTHON -c "import rich, cv2"     # 不报错才行
+```
+
+重启 gateway 后 `capabilities` 里应出现 `process`。
+
+### 两种环境的实测对比
+
+同一个探测函数：
+
+| 目标解释器 | 结果 |
+|---|---|
+| 宿主 `python3`（3.13，无 OAS 依赖） | ✗ `缺少 OAS 依赖：rich,cv2,pydantic` |
+| `docker run ... python3`（OAS 镜像） | ✓ `OK` |
+
+### 刷新
+
+探测结果缓存到进程结束。改了环境变量后需重启 gateway，
+或 `curl -X POST localhost:8765/api/env?refresh=1`。

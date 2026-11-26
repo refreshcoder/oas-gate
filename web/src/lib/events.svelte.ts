@@ -27,7 +27,13 @@ export function createStream() {
   let serverTime = $state<string>('');
   let syncedCount = $state(0);
   let logLines = $state<{ acc: string; t: string; lv: string; text: string; task: string }[]>([]);
-  let capabilities = $state<string[]>(['actions', 'config_write', 'screenshot']);
+  /**
+   * 本机真实可用的能力（gateway 探测后给）。
+   * 初始为空：在探测回来之前**不显示写操作按钮**，避免闪一下又消失。
+   */
+  let capabilities = $state<string[]>([]);
+  /** 各项能力的详细原因，用于 tooltip / 说明 */
+  let envChecks = $state<Record<string, { ok: boolean; reason: string }>>({});
   let actionResults = $state<{ acc: string; action: string; ok: boolean; reason: string; at: number }[]>([]);
   /** AI 托管的决策记录（最近若干条） */
   let aiDecisions = $state<{ acc: string; code: string; action: string | null; reason: string;
@@ -161,7 +167,8 @@ export function createStream() {
       try { msg = JSON.parse(e.data); } catch { return; }
       if (msg.type === 'snapshot') {
         serverTime = msg.server_time;
-        capabilities = msg.capabilities || capabilities;
+        capabilities = msg.capabilities || [];
+        envChecks = msg.checks || {};
         (msg.accounts || []).forEach((s: any) => {
           seqs[s.id] = s.last_seq ?? 0;
           patchAcc(s.id, a => ({
@@ -197,6 +204,15 @@ export function createStream() {
 
   async function hydrate() {
     try {
+      // 能力探测：WS 快照里也有，这里先拿一次，避免首屏按钮闪现
+      try {
+        const e = await fetch(`${API}/api/env`);
+        if (e.ok) {
+          const d = await e.json();
+          capabilities = d.capabilities || [];
+          envChecks = d.checks || {};
+        }
+      } catch { /* 忽略，WS 会给 */ }
       const r = await fetch(`${API}/api/accounts`);
       if (!r.ok) throw new Error('bad status');
       const list = await r.json();
@@ -231,7 +247,19 @@ export function createStream() {
     get errorEvents() { return errorEvents; },
     get aiDecisions() { return aiDecisions; },
     get capabilities() { return capabilities; },
-    get writable() { return capabilities.includes('config_write') && conn !== 'offline'; },
+    get envChecks() { return envChecks; },
+    /** 能从事件流写东西（连接正常） */
+    get writable() { return conn !== 'offline'; },
+    /** 能起停引擎进程（需要宿主能跑 OAS） */
+    get canControl() { return conn !== 'offline' && capabilities.includes('process'); },
+    /** 能改配置 */
+    get canWriteConfig() { return conn !== 'offline' && capabilities.includes('config_write'); },
+    /** 能看截图 */
+    get canScreenshot() { return capabilities.includes('screenshot'); },
+    /** 能新建账号 */
+    get canCreateAccount() { return conn !== 'offline' && capabilities.includes('accounts_create'); },
+    /** 热加载是否可用（影响"需重启"提示） */
+    get canHotload() { return capabilities.includes('config_hotload'); },
     setAccounts(next: Account[]) { accounts = next; },
     patchAcc, start, stop, connect,
   };
