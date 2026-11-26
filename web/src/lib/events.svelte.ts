@@ -1,7 +1,10 @@
 import { ACCOUNTS } from "./mock";
 import type { Account, State } from './types';
 
-const API = import.meta.env.VITE_API || (typeof location !== 'undefined' ? `${location.protocol}//${location.hostname}:8765` : 'http://localhost:8765');
+// 同源相对路径（由 Vite /api 代理转发），见 commands.ts 的说明
+const API = import.meta.env.VITE_API || '';
+/** 浏览器里用当前页面协议；SSR/测试环境退回 http */
+const HTTP_BASE = API || (typeof location !== 'undefined' ? location.origin : 'http://localhost:8765');
 
 export type Conn = 'connecting' | 'online' | 'offline';
 
@@ -147,7 +150,7 @@ export function createStream() {
   function connect() {
     if (typeof WebSocket === 'undefined') { conn = 'offline'; return; }
     try {
-      ws = new WebSocket(API.replace(/^http/, 'ws') + '/api/stream');
+      ws = new WebSocket(HTTP_BASE.replace(/^http/, 'ws') + '/api/stream');
     } catch { scheduleReconnect(); return; }
     ws.onopen = () => {
       conn = 'online'; retryMs = 2000;

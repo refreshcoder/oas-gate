@@ -10,9 +10,16 @@
  * 不负责改本地账号状态——那由 WS 事件驱动。
  */
 
-export const API_BASE: string =
-  (import.meta as any).env?.VITE_API ||
-  (typeof location !== 'undefined' ? `${location.protocol}//${location.hostname}:8765` : 'http://localhost:8765');
+/**
+ * 默认**同源**（空字符串），由 Vite 的 `/api` 代理转发到 gateway。
+ *
+ * 之前硬拼 `${location.hostname}:8765`：从远程域名访问时，浏览器的
+ * hostname 是不可达的域名，而 8765 端口并未对外暴露 —— 页面一打开就
+ * 弹「与引擎断开」。改用同源相对路径后，本地/远程访问都正常。
+ *
+ * 需要直连别的后端点时，用 VITE_API 覆盖。
+ */
+export const API_BASE: string = (import.meta as any).env?.VITE_API ?? '';
 
 export interface CommandResult {
   ok: boolean;

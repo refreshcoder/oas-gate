@@ -123,10 +123,9 @@ async def shutdown():
 
 
 @app.on_event("startup")
-async def _startup_discover():
-    discover_accounts()
 async def startup():
     init_db()
+    discover_accounts()
     restore_seq()
     if USE_MOCK:
         asyncio.create_task(mock_event_loop())
@@ -886,7 +885,8 @@ async def stream(ws:WebSocket):
         if ws in CLIENTS: CLIENTS.remove(ws)
 
 # serve built frontend if present
-FRONT = Path(__file__).parent.parent.parent / "oas-cockpit-web" / "dist"
+# gateway/main.py -> 仓库根 = parents[1]
+FRONT = Path(__file__).resolve().parents[1] / "web" / "dist"
 if FRONT.exists():
     app.mount("/app", StaticFiles(directory=str(FRONT), html=True), name="app")
 

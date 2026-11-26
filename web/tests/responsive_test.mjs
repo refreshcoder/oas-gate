@@ -4,15 +4,16 @@ const eq=(a,b,l)=>{const A=JSON.stringify(a),B=JSON.stringify(b);console.log(A==
 let ok=true;
 
 // 桌面 1200px：150/1200 = 12.5%
-ok &= eq(Math.round(gapPctFor(1200)), 13, '1200px -> 13%');
-// 窄屏 360px：150/360 = 41.7%
-ok &= eq(Math.round(gapPctFor(360)), 42, '360px -> 42%');
-// 下限 12%
-ok &= eq(gapPctFor(5000), 12, '超宽仍保底 12%');
+// 桌面 1200px：200/1200 = 16.7%
+ok &= eq(Math.round(gapPctFor(1200)), 20, '1200px -> 20%（受下限约束）');
+// 窄屏 360px：200/360 = 55.6%
+ok &= eq(Math.round(gapPctFor(360)), 56, '360px -> 56%');
+// 下限 20%（长任务名需要更多空间）
+ok &= eq(gapPctFor(5000), 20, '超宽仍保底 20%');
 // 上限 80%
 ok &= eq(gapPctFor(100), 80, '极窄封顶 80%');
 // 0 宽度兜底
-ok &= eq(gapPctFor(0), 12, '0 宽兜底 12');
+ok &= eq(gapPctFor(0), 20, '0 宽兜底 20');
 
 // 紧凑模式
 ok &= eq(compactFor(360), true, '360 紧凑');

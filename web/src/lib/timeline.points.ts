@@ -29,22 +29,29 @@ export function layoutTicks(
     .filter((b) => Number.isFinite(toMin(b.s)))
     .sort((a, b) => toMin(a.s) - toMin(b.s));
 
-  const laneLastX: number[] = [];
+  // 每个 lane 已占用到哪（标签右边界）。标签宽度按 minGapPct 估算：
+  // 非 flip 向右伸展、flip 向左伸展。按「区间是否重叠」判断能否同行，
+  // 只看起点间隔是不够的 —— flip 标签向左伸展会压住前一个。
+  const laneRight: number[] = [];
   const ticks: Tick[] = [];
 
   for (const b of sorted) {
     const x = pct(toMin(b.s), win);
-    let lane = laneLastX.findIndex((last) => x - last >= minGapPct);
+    const flip = x > flipThreshold;
+    const left = flip ? x - minGapPct : x;
+    const right = flip ? x : x + minGapPct;
+
+    let lane = laneRight.findIndex((prevRight) => left >= prevRight);
     if (lane === -1) {
-      lane = laneLastX.length;
-      laneLastX.push(x);
+      lane = laneRight.length;
+      laneRight.push(right);
     } else {
-      laneLastX[lane] = x;
+      laneRight[lane] = right;
     }
-    ticks.push({ block: b, x, lane, flip: x > flipThreshold });
+    ticks.push({ block: b, x, lane, flip });
   }
 
-  return { ticks, lanes: Math.max(1, laneLastX.length) };
+  return { ticks, lanes: Math.max(1, laneRight.length) };
 }
 
 /** 每隔 stepMin 分钟一个刻度，用于画时间网格和时刻标签。 */
@@ -64,9 +71,11 @@ export function axisTicks(win: [number, number], stepMin: number): { min: number
  * 固定 12% 在窄屏（~360px）只相当于 43px，两个「08:05 日常·小杂签到」
  * 必然重叠。所以间隔要跟随容器宽度走。
  */
-export function gapPctFor(containerPx: number, labelPx = 150): number {
-  if (!containerPx || containerPx <= 0) return 12;
-  return Math.min(80, Math.max(12, (labelPx / containerPx) * 100));
+export function gapPctFor(containerPx: number, labelPx = 200): number {
+  // 200px ≈ "19:00 GoldYoukai" 这类长标签的实际宽度（含间距）。
+  // 之前用 150 偏小，长任务名会互相压住。
+  if (!containerPx || containerPx <= 0) return 20;
+  return Math.min(80, Math.max(20, (labelPx / containerPx) * 100));
 }
 
 /** 窄屏只保留起始时刻（不显示任务名），避免挤成一团 */
