@@ -81,7 +81,12 @@ def restore_seq():
 EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OAS_EVENT_ROOT") else None
 # 执行面：仅当显式指定 OAS_ROOT 且存在 script.py 时才接管进程
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
-PROC = ProcManager(oas_root=_Path(_OAS_ROOT)) if _OAS_ROOT else None
+# OAS_PYTHON：用哪个解释器起 OAS。宿主有 conda/pyenv 环境时必设，
+# 否则 python3 可能不是 3.10，OAS 依赖装不上。
+PROC = ProcManager(
+    oas_root=_Path(_OAS_ROOT),
+    python=_os.environ.get("OAS_PYTHON") or "python3",
+) if _OAS_ROOT else None
 
 # 配置 schema 来源：OAS 的构建产物 args.json
 ARGS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/args.json") if _OAS_ROOT else None
@@ -357,6 +362,8 @@ async def list_accounts():
                     "issue": issue})
     return out
 
+START_READY_TIMEOUT = 30.0
+
 _ISSUE_TITLE = {
     "EMULATOR_UNREACHABLE": "模拟器未响应",
     "GAME_CRASHED": "游戏闪退",
@@ -455,6 +462,14 @@ async def start_run(aid: str, payload: dict = Body(default={}),
                                "reason": "用户点击开始", "_run": run_id})
         a["state"] = "PREPARING"
         await _publish(aid, evt)
+        # 必须有下文：否则界面永远停在「PREPARING」，
+        # 正是 UI-SPEC §6.1 禁止的"点了没反应"。
+        if PROC is not None:
+            asyncio.create_task(_watch_action_result(aid, "start", "start",
+                                                     timeout=START_READY_TIMEOUT))
+        else:
+            # 没有进程管理能力时如实告知，而不是假装在启动
+            asyncio.create_task(_fail_run(aid, "未启用进程管理（OAS_ROOT/OAS_PYTHON 未配好）"))
     return {"accepted": True, "run_id": run_id, "managed": PROC is not None}
 
 
@@ -541,6 +556,14 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
             "managed": PROC is not None, "message": message, "pending_result": executed}
 
 
+async def _fail_run(aid: str, reason: str):
+    """启动失败：发 action.result + 回到需处理，避免卡在 PREPARING。"""
+    ev = _emit_synthetic(aid, "action.result",
+                         {"action": "start", "ok": False, "reason": reason, "duration_ms": 0})
+    await _publish(aid, ev)
+    await _ensure_needs_human(aid, reason)
+
+
 async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20.0):
     """等待动作**真正生效**，然后发 action.result 事件。
 
@@ -554,7 +577,28 @@ async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20
     ok = False
     reason = ""
     try:
-        if how == "restart":
+        if how == "start":
+            # 等「引擎真的吐出第一条事件」或「进程挂了」，谁先来算谁
+            deadline = started + timeout
+            while time.monotonic() < deadline:
+                code = PROC.exit_code(aid)
+                if code is not None:
+                    ok = False
+                    reason = f"进程启动后退出（code {code}）"
+                    break
+                if PROC.marked_ready(aid, base):
+                    ok = True
+                    reason = "引擎已就绪"
+                    break
+                await asyncio.sleep(0.4)
+            else:
+                # 超时：进程还活着就认为起来了（有些账号首次启动慢）
+                if PROC.is_running(aid):
+                    ok = True
+                    reason = "已启动（尚未收到事件，可能正在初始化）"
+                else:
+                    reason = "启动超时且进程已不在"
+        elif how == "restart":
             deadline = started + timeout
             while time.monotonic() < deadline:
                 code = PROC.exit_code(aid)
@@ -579,6 +623,20 @@ async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20
                           {"action": act, "ok": ok, "reason": reason,
                            "duration_ms": int((time.monotonic() - started) * 1000)})
     await _publish(aid, evt)
+    # 状态必须跟着走：成功 -> RUNNING，失败 -> NEEDS_HUMAN。
+    # 少了这一步，界面会永远停在「准备中」。
+    if act == "start":
+        if ok:
+            cur = (ACCOUNTS.get(aid) or {}).get("state")
+            if cur != "RUNNING":
+                ACCOUNTS.setdefault(aid, {"id": aid, "name": aid, "emu": "", "state": "IDLE"})
+                ev2 = _emit_synthetic(aid, "state.changed",
+                                      {"from": cur, "to": "RUNNING", "by": "engine",
+                                       "reason": reason})
+                ACCOUNTS[aid]["state"] = "RUNNING"
+                await _publish(aid, ev2)
+        else:
+            await _ensure_needs_human(aid, reason)
 
 
 @app.get("/api/schema/tasks")

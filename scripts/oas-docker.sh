@@ -10,6 +10,8 @@
 #   - 容器与宿主机共享 vendor/oas 目录（rw），日志自然落到宿主机
 #   - oas-tap 通过 PYTHONPATH 挂进容器，不改 OAS 一行
 #   - gateway 在宿主机，通过 OAS_EVENT_ROOT 读容器的 log/events
+#   - 启动入口是 /opt/oas_runner.py 而非 script.py：
+#     script.py 的 __main__ 写死 Script("oas1")，命令行账号名会被忽略。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,13 +48,14 @@ case "$cmd" in
       -e HOME=/tmp \
       -v "$OAS_DIR:/app/OnmyojiAutoScript:rw" \
       -v "$TAP_DIR:/opt/oas-tap:ro" \
+      -v "$ROOT/gateway/engine/oas_runner.py:/opt/oas_runner.py:ro" \
       -e PYTHONPATH=/opt/oas-tap \
       -e OAS_ACCOUNT="$ACC" \
       -e OAS_TAP=1 \
       -e TZ=Asia/Shanghai \
       -w /app/OnmyojiAutoScript \
       "$IMAGE" \
-      python script.py "$ACC"
+      python3 /opt/oas_runner.py "$ACC"
     ;;
 
   shell)

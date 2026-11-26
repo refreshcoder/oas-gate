@@ -47,6 +47,25 @@ def test_action_dedup_expires():
     assert d.seen("sp", "retry") is False
 
 
+def test_start_run_has_followup():
+    """「开始」不能没有下文。
+
+    回归防护：start_run 曾经只发 state.changed -> PREPARING，
+    既没有 action.result 也没有后续状态迁移，界面永远停在「准备中」，
+    正是 UI-SPEC §6.1 禁止的「点了没反应」。
+    """
+    import inspect, main
+    src = inspect.getsource(main.start_run)
+    # 两个分支（有/无进程管理）都必须有下文
+    assert 'if PROC is not None:' in src, "start_run 需要按有无 PROC 分支"
+    assert '_watch_action_result' in src, "有 PROC 时必须观察结果"
+    assert '_fail_run' in src, "无 PROC 时必须如实告知失败"
+    # watcher 里必须有 start 分支与状态迁移
+    w = inspect.getsource(main._watch_action_result)
+    assert 'how == "start"' in w, "watcher 需要处理 start"
+    assert 'if act == "start"' in w, "watcher 需要为 start 迁移状态"
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for f in fns:
