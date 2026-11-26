@@ -420,7 +420,7 @@
   const tabs = ['overview','timeline','logs','config','history'] as const;
 </script>
 
-<div class="h-full flex flex-col" style="height:100vh">
+<div class="h-full flex flex-col app-shell">
   {#if stream.conn === 'offline'}
     <div class="px-4 py-1.5 text-[12.5px] bg-[#2a2210] border-b border-[#4a3a1c] text-[var(--amber)] flex items-center gap-2">
       与引擎断开 · 每 {2}s 重试 · 当前显示本地快照
