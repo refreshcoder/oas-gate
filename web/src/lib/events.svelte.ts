@@ -37,6 +37,29 @@ export function createStream() {
   let retryMs = 2000;
   const seqs: Record<string, number> = {};
 
+  /** 把服务端账号对象转成本地 Account（补齐前端需要的默认字段） */
+  function mergeAccount(s: any): Account {
+    const prev = accounts.find((a) => a.id === s.id);
+    return {
+      id: s.id,
+      name: s.name ?? s.id,
+      emu: s.emu ?? '—',
+      state: s.state ?? prev?.state ?? 'IDLE',
+      current: s.current
+        ? { ...(prev?.current ?? { task: '—', step: '等待事件', progress: 0, startedAt: 0 }), ...s.current }
+        : prev?.current ?? { task: '—', step: '等待事件', progress: 0, startedAt: 0 },
+      queue: s.queue ?? prev?.queue ?? [],
+      next: prev?.next ?? { task: '—', at: '—' },
+      health: prev?.health ?? [],
+      transitions: prev?.transitions ?? [],
+      logs: prev?.logs ?? [],
+      schedule: s.schedule ?? prev?.schedule ?? [],
+      stats: s.stats ?? prev?.stats ?? { done: 0, ok: 0, fail: 0, avg: '—' },
+      history: prev?.history ?? [],
+      issue: s.issue !== undefined ? s.issue : prev?.issue,
+    };
+  }
+
   function patchAcc(id: string, fn: (a: Account) => Account) {
     accounts = accounts.map(a => (a.id === id ? fn({ ...a }) : a));
   }
@@ -180,15 +203,10 @@ export function createStream() {
         accounts = [];
         return;
       }
-      for (const s of list) {
-        seqs[s.id] = s.last_seq ?? seqs[s.id] ?? 0;
-        patchAcc(s.id, a => ({
-          ...a,
-          state: s.state || a.state,
-          current: s.current ? { ...a.current, ...s.current } : a.current,
-          stats: s.stats || a.stats,
-        }));
-      }
+      // 用服务端返回的列表**重建** accounts。
+      // 之前用 patchAcc 逐条打补丁，但它只改已有项、不会新增——
+      // 移除 mock 预填后列表为空，补丁全部落空，界面显示 0 个账号。
+      accounts = list.map((s: any) => mergeAccount(s));
     } catch {
       // 连不上服务端：保持空列表（或仅在显式开启时用演示数据），
       // 绝不把 mock 账号伪装成真实账号。

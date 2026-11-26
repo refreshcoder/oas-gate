@@ -15,6 +15,6 @@ export interface Account {
   schedule:{task:string;s:string;e:string;st:string}[];
   stats:{done:number;ok:number;fail:number;avg:string};
   history:{d:string;task:string;r:string;dur:string;why?:string}[];
-  issue?:{code:string;title:string;desc:string};
+  issue?:{code:string;title:string;desc:string;actions?:string[];has_screenshot?:boolean;at?:string};
   queuePos?:number; queueEta?:string;
 }

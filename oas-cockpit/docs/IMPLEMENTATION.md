@@ -1339,3 +1339,96 @@ scripts/tests-submodule-ignore.sh   5 断言全过
 
 原则：**只忽略「运行时必然被改写」且「被 git 跟踪」的文件**，
 两个条件必须同时成立。
+
+
+---
+
+## 25. M3：截图查看 / 通知持久化 / 向导
+
+上一节盘点出「按钮存在但功能不存在」的问题，这里全部补齐。
+
+### 25.1 截图查看（`GET /screenshot`）
+
+**问题**：处方卡片和通知里都有「看截图」，点了只返回
+`这是查看证据的动作，不需要执行；请打开日志与截图` —— 但**没有任何地方能看到截图**。
+AI 都能看截图了，用户反而不能。
+
+三个根因，全修了：
+
+| 根因 | 修法 |
+|---|---|
+| `screen_dir` 没进运行时投影 | `rt["last_error"]` 保留 `screen_dir` |
+| 截图端点不存在 | 新增 `GET /screenshot?index=` 与 `GET /screenshots` |
+| 前端把 view_screenshot 当"执行动作"发 POST /actions | 改为直接打开查看器 |
+
+**端点**：
+
+```
+GET /api/accounts/{id}/screenshots[?span=]   → {count, items:[{index,name}], resolved}
+GET /api/accounts/{id}/screenshot?index=-1    → PNG（Cache-Control: no-store）
+```
+
+`index=-1` 表示最后一张（出错那一刻）。四种错误码有明确 detail：
+`NO_SCREENSHOT` / `SCREENSHOT_NOT_FOUND`（路径映射失败）/ `SCREENSHOT_EMPTY` / `INDEX_OUT_OF_RANGE`。
+
+前端 `ScreenshotViewer.svelte`：全屏、←→ 翻页、Esc 关闭、显示 `4 / 4`。
+
+### 25.2 通知持久化
+
+**问题**：通知只在前端内存，**刷新页面未读数和聚合全丢**，「标记已读」等于白做。
+
+设计上通知**不是独立对象**，而是从 `error` 事件派生的视图：
+- 同一（账号, 错误码）24h 内聚合，`count` 累加 —— 与前端原规则一致
+- 只有**用户意图**（已读/忽略）落库，聚合视图每次重算
+
+这样事件流仍是唯一真相源，不会出现两份数据打架。
+
+```
+GET  /api/notifications[?include_dismissed=]  → {items, unread}
+POST /api/notifications/read    {ids}  → ids 省略表示全部
+POST /api/notifications/dismiss {ids}
+```
+
+实测：标已读 → **重启 gateway 后仍是已读**。
+
+### 25.3 向导
+
+按 UI-SPEC §5 实现，三条硬要求都满足：
+
+| 要求 | 实现 |
+|---|---|
+| 右上角**始终**有「跳过」 | ✅ 任意步骤可见 |
+| 探测失败**不进死路** | ✅ 有「手动填 ADB 地址」，可手输 `host:port` |
+| 第 3 步显示预计耗时 | ✅ 右侧面板实时显示 + 任务清单 |
+
+配套 `GET /schema/routines`（3 个方案）与 `POST /accounts`（写 OAS 配置文件）。
+
+`estimate_source` 区分 `history`（来自历史统计）/ `estimate`（兜底估算），
+不让用户误以为是实测值。
+
+### 25.4 顺带修的三个回归
+
+1. **账号列表为空**（移除 mock 后引入）
+   `hydrate()` 用 `patchAcc()` 打补丁，但它只改已有项、不新增——
+   mock 移除后列表为空，补丁全部落空，界面显示 0 个账号。
+   改成用服务端列表**重建**，新增 `mergeAccount()`。
+
+2. **`issue` 字段从未透传**
+   gateway 存了 `last_error` 但没返回，前端 `acc.issue` 永远 undefined，
+   处方卡片连带「看截图」按钮都不渲染。现在返回 `{code,title,desc,actions,has_screenshot}`。
+
+3. **账号不会自动发现**
+   `ACCOUNTS` 原本是硬编码 3 个。现在启动时扫 `OAS_ROOT/config/*.json`，
+   所以向导创建的账号重启后仍然在。
+
+### 测试
+
+```
+gateway/tests_m3.py   6 passed
+  - 通知聚合 / 跨账号不合并 / 已读持久化 / 忽略 / has_screenshot
+  - routines 结构
+全部回归：m3 6 / m1 6 / runner 3 / proc 11 / actions 6 / ai 21 /
+          vision 11 / screens 13 / hotload 8 / schema 13 / web 6 组 / parser 15
+```
+
+浏览器实测：截图查看器（4/4、320×180 加载成功）、向导全流程（4 步 → 创建成功）。

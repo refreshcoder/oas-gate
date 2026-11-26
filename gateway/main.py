@@ -13,8 +13,9 @@ from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from engine.schema import build_form_schema, flatten as flatten_schema
 from engine.hotload import push_to_oas, infer_types
 from engine.history import list_runs, daily_stats
+from engine import notifications as NOTIF
 from engine.ai_orchestrator import AiOps, build_context
-from engine.screens import collect_images
+from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
@@ -32,6 +33,28 @@ ACCOUNTS = {
   "xiaoB": {"id":"xiaoB","name":"小号B","emu":"LDPlayer 9","state":"NEEDS_HUMAN"},
 }
 CLIENTS: list[WebSocket] = []
+
+
+def discover_accounts():
+    """从 OAS 的 config/*.json 发现账号，补进 ACCOUNTS。
+
+    OAS 用「配置文件名 = 账号名」。硬编码的 3 个演示账号保留，但真实账号
+    也应该出现——否则向导创建的账号重启后就消失了。
+    template 是模板，不算账号。
+    """
+    if not _OAS_ROOT:
+        return
+    cfg = _Path(_OAS_ROOT) / "config"
+    if not cfg.is_dir():
+        return
+    for fp in cfg.glob("*.json"):
+        name = fp.stem
+        if name in ("template",) or name.startswith("deploy"):
+            continue
+        ACCOUNTS.setdefault(name, {
+            "id": name, "name": name, "emu": getattr(ACCOUNTS.get(name, {}), "emu", "") or "—",
+            "state": "IDLE",
+        })
 
 def next_seq(acc):
     SEQ[acc]+=1
@@ -100,6 +123,8 @@ async def shutdown():
 
 
 @app.on_event("startup")
+async def _startup_discover():
+    discover_accounts()
 async def startup():
     init_db()
     restore_seq()
@@ -141,7 +166,11 @@ async def on_tap_event(acc: str, evt: dict):
                                    "reason": d.get("hint") or "引擎请求人工处理"})
             ACCOUNTS[acc]["state"] = "NEEDS_HUMAN"
             await _publish(acc, ev2)
-        rt["last_error"] = {"code": code, "hint": d.get("hint"), "actions": d.get("actions", [])}
+        # screen_dir 必须留下：前端要靠它渲染「看截图」，用户也可能事后回看
+        rt["last_error"] = {"code": code, "hint": d.get("hint"),
+                            "actions": d.get("actions", []),
+                            "screen_dir": d.get("screen_dir"),
+                            "at": evt.get("ts")}
         # AI 托管：先记账，再判断是否值得惊动模型（自恢复失败才触发）
         repeat = AI.record_failure(acc, code)
         should, why = AI.should_trigger(acc, code)
@@ -282,15 +311,63 @@ async def _ensure_needs_human(acc: str, reason: str):
     await _publish(acc, ev)
 
 
+@app.get("/api/notifications")
+async def get_notifications(include_dismissed: bool = False):
+    """需决策项（契约 §5）。从 error 事件聚合，已读/忽略状态持久化在 SQLite。"""
+    items = NOTIF.list_notifications(include_dismissed=include_dismissed)
+    return {"items": items, "unread": sum(1 for i in items if not i["read"])}
+
+
+@app.post("/api/notifications/read")
+async def post_notifications_read(payload: dict = Body(default={})):
+    """标记已读。`{ids: ["acc:code", ...]}`，ids 省略表示全部已读。"""
+    ids = payload.get("ids")
+    n = NOTIF.mark_read(ids if isinstance(ids, list) else None)
+    return {"marked": n}
+
+
+@app.post("/api/notifications/dismiss")
+async def post_notifications_dismiss(payload: dict = Body(default={})):
+    ids = payload.get("ids") or []
+    n = NOTIF.dismiss(ids if isinstance(ids, list) else [])
+    return {"dismissed": n}
+
+
 @app.get("/api/accounts")
 async def list_accounts():
     out=[]
     for aid,a in ACCOUNTS.items():
         rt = _project(aid)
+        # last_error 必须透传：前端靠它渲染处方卡片（错误码 + 候选动作 + 截图）
+        le = rt.get("last_error")
+        issue = None
+        if le:
+            # 字段名对齐前端 types.ts 的 issue?:{code,title,desc}
+            code = le.get("code") or "UNKNOWN"
+            issue = {
+                "code": code,
+                "title": _ISSUE_TITLE.get(code, "需要处理"),
+                "desc": le.get("hint") or "",
+                "actions": le.get("actions") or [],
+                "has_screenshot": bool(le.get("screen_dir")),
+                "at": le.get("at"),
+            }
         out.append({**a, "state": a["state"], "last_seq": SEQ.get(aid, 0),
                     "current": rt["current"], "stats": rt["stats"],
-                    "schedule": rt["schedule"], "queue": rt["queue"]})
+                    "schedule": rt["schedule"], "queue": rt["queue"],
+                    "issue": issue})
     return out
+
+_ISSUE_TITLE = {
+    "EMULATOR_UNREACHABLE": "模拟器未响应",
+    "GAME_CRASHED": "游戏闪退",
+    "UNKNOWN_SCREEN": "卡在不认识的界面",
+    "RESOURCE_EMPTY": "体力/门票用完",
+    "ACTIVITY_ENDED": "活动已结束",
+    "NETWORK": "网络异常",
+    "CONFIG_INVALID": "配置不合法",
+    "HUMAN_TAKEOVER": "需要人工处理",
+}
 
 IDEMPOTENCY = IdempotencyStore()
 ACTIONS_DEDUP = ActionDeduper()
@@ -315,6 +392,46 @@ def _emit_synthetic(acc: str, type_: str, data: dict) -> dict:
 
 async def _publish(acc: str, evt: dict):
     await broadcast({"type": "event", "event": evt})
+
+
+@app.post("/api/accounts")
+async def create_account(payload: dict = Body(default={})):
+    """新建账号（向导用）。写一份 OAS 配置，并向 ACCOUNTS 登记。"""
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail={
+            "code": "BAD_NAME", "message": "账号名不能为空", "hint": ""})
+    aid = "".join(c for c in name if c.isalnum() or c in "_-")
+    if not aid:
+        raise HTTPException(status_code=400, detail={
+            "code": "BAD_NAME", "message": "账号名至少要含一个字母或数字", "hint": ""})
+    if aid in ACCOUNTS or aid == "template":
+        raise HTTPException(status_code=409, detail={
+            "code": "EXISTS", "message": f"账号 {aid} 已存在", "hint": "换个名字"})
+
+    emu = payload.get("emulator") or {}
+    serial = emu.get("serial") or "127.0.0.1:16384"
+
+    created_file = None
+    if _OAS_ROOT:
+        tpl = _Path(_OAS_ROOT) / "config" / "template.json"
+        dst = _Path(_OAS_ROOT) / "config" / f"{aid}.json"
+        try:
+            if tpl.exists() and not dst.exists():
+                data = json.loads(tpl.read_text(encoding="utf-8"))
+                data["config_name"] = aid
+                data.setdefault("script", {}).setdefault("emulator", {})["serial"] = serial
+                dst.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                created_file = str(dst)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail={
+                "code": "WRITE_FAILED", "message": f"写配置文件失败：{e}", "hint": ""})
+
+    ACCOUNTS[aid] = {"id": aid, "name": name, "emu": emu.get("kind") or "—", "state": "IDLE"}
+    evt = _emit_synthetic(aid, "state.changed",
+                          {"from": None, "to": "IDLE", "by": "user", "reason": "通过向导创建"})
+    await _publish(aid, evt)
+    return {"id": aid, "name": name, "config_file": created_file}
 
 
 @app.post("/api/accounts/{aid}/runs", status_code=202)
@@ -604,6 +721,118 @@ async def put_account_config(aid: str, payload: dict = Body(...)):
     return {"applied": applied, "requires_restart": [], "rev": new_rev,
             "rejected": rejected, "hotload": hotload,
             "hotloaded": got_oas}
+
+
+@app.get("/api/accounts/{aid}/screenshot")
+async def get_screenshot(aid: str, span: str | None = None, index: int = -1):
+    """按需取一张错误截图（契约 §5）。**不缓存**，读完即走。
+
+    - `span`：可选。不传则用该账号最近一次错误的截图目录
+    - `index`：第几张，-1 表示最后一张（默认，即"出错那一刻"）
+    """
+    _acc_or_404(aid)
+    rt = _project(aid)
+    last = rt.get("last_error") or {}
+    screen_dir = span or last.get("screen_dir")
+    if not screen_dir:
+        raise HTTPException(status_code=404, detail={
+            "code": "NO_SCREENSHOT", "message": "没有可用的错误截图",
+            "hint": "OAS 只在报错时保存截图（config/script/error/save_error）"})
+
+    oas_root = _Path(_OAS_ROOT) if _OAS_ROOT else None
+    d = resolve_path(screen_dir, oas_root)
+    if d is None:
+        raise HTTPException(status_code=404, detail={
+            "code": "SCREENSHOT_NOT_FOUND", "message": f"截图目录不存在：{screen_dir}",
+            "hint": "可能是容器路径未能映射；设置 OAS_CONTAINER_ROOT 或检查 OAS_ROOT"})
+
+    files = pick_images(d, limit=999)     # 这里要全部，不是给 AI 的 3 张
+    if not files:
+        raise HTTPException(status_code=404, detail={
+            "code": "SCREENSHOT_EMPTY", "message": f"目录里没有图片：{d}", "hint": ""})
+    if index < 0:
+        index = len(files) + index
+    if index >= len(files) or index < 0:
+        raise HTTPException(status_code=404, detail={
+            "code": "INDEX_OUT_OF_RANGE", "message": f"索引越界，共 {len(files)} 张", "hint": ""})
+    return FileResponse(str(files[index]), media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/accounts/{aid}/screenshots")
+async def list_screenshots(aid: str, span: str | None = None):
+    """列出该账号错误截图目录里的所有截图（供前端做翻页/缩略图）。"""
+    _acc_or_404(aid)
+    rt = _project(aid)
+    last = rt.get("last_error") or {}
+    screen_dir = span or last.get("screen_dir")
+    if not screen_dir:
+        return {"screen_dir": None, "count": 0, "items": []}
+    oas_root = _Path(_OAS_ROOT) if _OAS_ROOT else None
+    d = resolve_path(screen_dir, oas_root)
+    if d is None:
+        return {"screen_dir": screen_dir, "resolved": False, "count": 0, "items": []}
+    files = pick_images(d, limit=999)
+    return {
+        "screen_dir": screen_dir,
+        "resolved": True,
+        "count": len(files),
+        "items": [{"index": i, "name": f.name} for i, f in enumerate(files)],
+    }
+
+
+# 内置方案（契约 §5 `GET /schema/routines`）。
+# 预计耗时来自历史 run 统计；没有历史时用下面的兜底值（标注为估算）。
+ROUTINES = [
+    {
+        "id": "daily-basic",
+        "name": "日常一键",
+        "desc": "签到、寮务、委托、封印悬赏等日常，适合大多数情况",
+        "tasks": ["DailyTrifles", "WantedQuests", "KekkaiUtilize", "Delegation",
+                  "TalismanPass", "ExperienceYoukai"],
+        "estimate_min": 35,
+    },
+    {
+        "id": "signin-only",
+        "name": "只签到",
+        "desc": "最小执行集：只做签到类任务，几分钟结束",
+        "tasks": ["DailyTrifles", "WantedQuests"],
+        "estimate_min": 8,
+    },
+    {
+        "id": "full",
+        "name": "全部拉满",
+        "desc": "含御魂、觉醒、探索等刷取任务，耗时最长",
+        "tasks": ["DailyTrifles", "WantedQuests", "KekkaiUtilize", "Delegation",
+                  "TalismanPass", "ExperienceYoukai", "GoldYoukai", "RealmRaid",
+                  "Orochi", "AreaBoss", "AbyssShadows"],
+        "estimate_min": 180,
+    },
+]
+
+
+@app.get("/api/schema/routines")
+async def get_routines(aid: str | None = None):
+    """内置方案。若给 aid，用该账号历史统计校正预计耗时。"""
+    hist = {}
+    if aid and aid in ACCOUNTS:
+        try:
+            st = daily_stats(aid, days=7)
+            hist = {t["task"]: t.get("avg_duration_s") for t in st["tasks"] if t.get("avg_duration_s")}
+        except Exception:
+            hist = {}
+
+    out = []
+    for r in ROUTINES:
+        known = [hist[t] for t in r["tasks"] if t in hist]
+        if known:
+            est = int(sum(known) / len(known) * len(r["tasks"]) / 60)
+            source = "history"
+        else:
+            est = r["estimate_min"]
+            source = "estimate"
+        out.append({**r, "estimate_min": max(1, est), "estimate_source": source})
+    return out
 
 
 @app.get("/api/accounts/{aid}/runs")

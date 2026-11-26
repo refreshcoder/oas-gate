@@ -178,3 +178,20 @@ export function unreadCount(list: Notification[]): number {
 export function dismiss(list: Notification[], id: string): Notification[] {
   return list.filter((n) => n.id !== id);
 }
+
+
+/** 服务端通知视图 -> 前端 Notification（id 用 `acc:code` 与后端一致） */
+export function fromServer(items: any[]): Notification[] {
+  return (items ?? []).map((i) => ({
+    id: i.id,
+    acc: i.acc,
+    accName: i.accName ?? i.acc,
+    title: PRESETS[i.code]?.title ?? '需要处理',
+    body: i.hint || '',
+    when: whenText(i.last_at ? Date.parse(i.last_at) || Date.now() : Date.now()),
+    read: !!i.read,
+    count: i.count ?? 1,
+    actions: PRESETS[i.code]?.actions ?? [{ id: 'view_screenshot', label: '看截图' }],
+    code: i.code,
+  }));
+}

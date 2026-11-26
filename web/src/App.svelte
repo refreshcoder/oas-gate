@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { EMUS } from './lib/mock';
   import { STATE_TEXT } from './lib/types';
   import type { Account } from './lib/types';
   import { createStream } from './lib/events.svelte';
@@ -12,6 +11,8 @@
   import ShortcutSheet from './components/ShortcutSheet.svelte';
   import ConfigPanel from './components/ConfigPanel.svelte';
   import HistoryPanel from './components/HistoryPanel.svelte';
+  import ScreenshotViewer from './components/ScreenshotViewer.svelte';
+  import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
   import {
     upsertNotification, markAllRead, dismiss, whenText,
@@ -151,6 +152,12 @@
   let paletteOpen = $state(false);
   let notifOpen = $state(false);
   let shortcutsOpen = $state(false);
+  /** 截图查看器：{aid, span} 或 null */
+  let shotView = $state<{ aid: string; span: string | null } | null>(null);
+
+  function openScreenshot(aid: string, span: string | null = null) {
+    shotView = { aid, span };
+  }
   /** 关闭浮层后把焦点还给原来的元素（不做"焦点丢失"） */
   let restoreFocusTo: HTMLElement | null = null;
 
@@ -167,6 +174,33 @@
     shortcutsOpen = false;
     notifOpen = true;
     notifications = markAllRead(notifications);
+    // 已读状态回写服务端，否则刷新后又变回未读
+    void markServerRead(notifications.map((n) => n.id));
+  }
+
+  async function markServerRead(ids: string[]) {
+    if (!ids.length) return;
+    try {
+      await fetch(`${API_BASE}/api/notifications/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+    } catch { /* 离线时忽略，下次打开再试 */ }
+  }
+
+  /** 从服务端拉通知（已读/聚合状态持久化在那里） */
+  async function loadNotifications() {
+    try {
+      const r = await fetch(`${API_BASE}/api/notifications`);
+      if (!r.ok) return;
+      const d = await r.json();
+      const names = new Map(accounts.map((a) => [a.id, a.name]));
+      notifications = fromServer(d.items ?? []).map((n) => ({
+        ...n,
+        accName: names.get(n.acc) ?? n.accName,
+      }));
+    } catch { /* 离线保持现状 */ }
   }
   function closePalette() {
     paletteOpen = false;
@@ -179,6 +213,15 @@
   let handledErrKeys = $state<Set<string>>(new Set());
 
   const unread = $derived(notifications.reduce((n, x) => n + (x.read ? 0 : 1), 0));
+
+  // 启动后拉一次持久化通知（刷新页面也能恢复已读/聚合状态）
+  let notifLoaded = $state(false);
+  $effect(() => {
+    if (stream.loaded && !notifLoaded) {
+      notifLoaded = true;
+      void loadNotifications();
+    }
+  });
 
   $effect(() => {
     // stream 里的错误事件流（liveLines 只收 log；这里用 actionResults 之外的通道）
@@ -200,8 +243,19 @@
   }
 
   async function notifAct(n: Notification, actionId: string) {
+    if (actionId === 'view_screenshot') {
+      // 查看证据 ≠ 执行动作：直接开查看器，不发 POST /actions
+      notifOpen = false;
+      openScreenshot(n.acc);
+      return;
+    }
     await runAction(n.acc, n.accName, actionId, n.title);
     notifications = dismiss(notifications, n.id);
+    void fetch(`${API_BASE}/api/notifications/dismiss`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [n.id] }),
+    }).catch(() => {});
   }
 
   // ── 命令面板命令集：动词开头的完整句 ──
@@ -390,6 +444,9 @@
   {#if shortcutsOpen}
     <ShortcutSheet onclose={() => (shortcutsOpen = false)} />
   {/if}
+  {#if shotView}
+    <ScreenshotViewer aid={shotView.aid} span={shotView.span} onclose={() => (shotView = null)} />
+  {/if}
   {#if toast}
     <!-- toast 抬高到批次条之上（sticky 条约 44px 高），避免遮挡配置页底栏 -->
     <div class="fixed bottom-[60px] left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-4 py-2 rounded-lg bg-[var(--panel2)] border border-[var(--line2)] text-[13px] shadow-lg">{toast}</div>
@@ -540,7 +597,8 @@
                   <div class="mt-1.5 flex gap-1.5">
                     <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
                     <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]">跳过该实例</button>
-                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]">看日志与截图</button>
+                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]"
+                      onclick={() => openScreenshot(acc.id)}>看截图</button>
                   </div>
                 </div>
               {/if}
@@ -591,7 +649,8 @@
                   <div class="flex gap-2">
                     <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
                     <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={skipAccount}>{isPending(acc?.id ?? '') === '跳过…' ? '跳过中…' : '跳过该实例'}</button>
-                    <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]" onclick={() => go('#/a/'+acc.id+'/logs')}>看日志与截图</button>
+                    <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]"
+                      onclick={() => openScreenshot(acc.id)}>看截图</button>
                   </div>
                 </div>
               {/if}
@@ -834,20 +893,10 @@
           <HistoryPanel aid={acc.id} onpublish={showToast} />
         {/if}
       {:else if r.name === 'wizard'}
-        <div class="max-w-[900px] mx-auto mt-8 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-8">
-          <h1 class="text-[19px] font-semibold mb-2">首次运行向导</h1>
-          <p class="text-[13px] text-[var(--dim)] mb-6">① 选模拟器 ── ② 起个名 ── ③ 选方案 ──▶ 开始</p>
-          <div class="grid gap-3" style="grid-template-columns: repeat(3, 1fr)">
-            {#each EMUS as e}
-            <div class='rounded-lg border border-[var(--line)] bg-[var(--panel2)] p-4 text-center'>
-              <div class='font-medium'>{e.name}</div>
-              <div class='text-[11px] text-[var(--dim2)] mt-1'>{e.dd}</div>
-            </div>
-          {/each}
-          </div>
-          <p class="text-[12px] text-[var(--dim2)] mt-6">向导完整流程见 prototype 深链 #/wizard。M0 仅占位。</p>
-          <button class="mt-4 text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)]" onclick={() => go('#/wall')}>跳过，去账号墙</button>
-        </div>
+        <Wizard
+          ondone={(id) => { void stream.resyncNow?.(); go(`#/a/${id}/overview`); }}
+          onskip={() => go('#/wall')}
+        />
       {/if}
     </main>
   </div>
