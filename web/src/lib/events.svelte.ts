@@ -1,4 +1,3 @@
-import { ACCOUNTS } from "./mock";
 import type { Account, State } from './types';
 
 // 同源相对路径（由 Vite /api 代理转发），见 commands.ts 的说明
@@ -21,8 +20,6 @@ export function createStream() {
   let accounts = $state<Account[]>([]);
   /** 是否曾成功连上过（区分"还没加载"和"连不上"） */
   let loaded = $state(false);
-  /** 演示数据只在显式开启时使用（VITE_USE_MOCK=1） */
-  const useMock = (import.meta as any).env?.VITE_USE_MOCK === '1';
   let conn = $state<Conn>('connecting');
   let serverTime = $state<string>('');
   let syncedCount = $state(0);
@@ -227,9 +224,9 @@ export function createStream() {
       // 移除 mock 预填后列表为空，补丁全部落空，界面显示 0 个账号。
       accounts = list.map((s: any) => mergeAccount(s));
     } catch {
-      // 连不上服务端：保持空列表（或仅在显式开启时用演示数据），
-      // 绝不把 mock 账号伪装成真实账号。
-      if (useMock && accounts.length === 0) accounts = [...ACCOUNTS];
+      // 连不上服务端：保持空列表。
+      // 不再有"演示数据"兜底 —— 假账号会让人以为引擎真的在跑，
+      // 空列表 + 明确的离线横幅才是诚实的。
     }
   }
 

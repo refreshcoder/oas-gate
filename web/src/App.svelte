@@ -565,6 +565,10 @@
               <div class="text-[12px] text-[var(--dim2)] mt-1">
                 引擎连上了，但还没有任何账号配置。
               </div>
+              {#if stream.canCreateAccount}
+                <button class="mt-3 text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--green)] text-[#0b2a1a] font-medium"
+                  onclick={() => go('#/wizard')}>用向导创建</button>
+              {/if}
             {:else}
               <div class="text-[14px] text-[var(--dim)]">当前筛选下没有账号</div>
               <button class="mt-2 text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]"

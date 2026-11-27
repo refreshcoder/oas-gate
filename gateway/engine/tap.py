@@ -1,6 +1,6 @@
 """gateway/engine/tap.py — tail NDJSON，入 SQLite 并广播。
 
-替代 main.py 里的 mock_event_loop。契约 §1：gateway 只校验 seq 不重排。
+契约 §1：gateway 只校验 seq 不重排。
 """
 from __future__ import annotations
 
