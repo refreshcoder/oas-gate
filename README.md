@@ -57,6 +57,9 @@ cd oas-cockpit
 git submodule update --init --recursive
 ```
 
+> 首次启动时账号列表是**空的**——账号从你自己的 OAS `config/*.json` 自动发现。
+> 如果 OAS 里还没有配置，用界面的 `#/wizard` 向导创建，或先用 OAS 自己建一个。
+
 ### 2. 构建 OAS 镜像（首次）
 
 ```bash
@@ -101,6 +104,7 @@ cd web && npm run dev
 | `AI_API_KEY` | 启用 AI 托管 | 不设则关闭 |
 | `AI_MODE` | `report`（只建议）/ `auto`（自动执行） | `report` |
 | `AI_MODEL` | 模型名 | `deepseek-chat` |
+| `OAS_MOCK` | `1` 时灌演示账号与事件（仅前端联调） | 关闭 |
 
 完整说明见 [`docs/DEPLOY.md`](oas-cockpit/docs/DEPLOY.md)。
 

@@ -26,9 +26,13 @@ app = FastAPI(title="OAS Cockpit Gateway", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # in-memory seq counters
-SEQ = {"datengu":0, "xiaoA":0, "xiaoB":0}
+SEQ: dict[str, int] = {}
 TICK = {"n":37}
-ACCOUNTS = {
+# 账号从 OAS 的 config/*.json 自动发现（见 discover_accounts），
+# 不再预置演示账号：假账号会让新用户以为「大天狗」真的是自己的。
+# OAS_MOCK=1 时才灌演示数据（仅用于前端联调）。
+ACCOUNTS: dict[str, dict] = {}
+_MOCK_ACCOUNTS = {
   "datengu": {"id":"datengu","name":"大天狗","emu":"MuMu 12","state":"RUNNING"},
   "xiaoA": {"id":"xiaoA","name":"小号A","emu":"MuMu 12","state":"QUEUED"},
   "xiaoB": {"id":"xiaoB","name":"小号B","emu":"LDPlayer 9","state":"NEEDS_HUMAN"},
@@ -132,6 +136,8 @@ async def shutdown():
 async def startup():
     global ENV
     init_db()
+    if USE_MOCK:
+        ACCOUNTS.update(json.loads(json.dumps(_MOCK_ACCOUNTS)))
     discover_accounts()
     # 探测本机能力：界面据此隐藏不可用按钮
     ENV = env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
@@ -139,8 +145,14 @@ async def startup():
     print(f"[env] capabilities = {ENV.get('capabilities')}")
     restore_seq()
     if USE_MOCK:
-        asyncio.create_task(mock_event_loop())
-    elif EVENT_ROOT is not None:
+        # OAS_MOCK=1：灌演示事件供前端联调。
+        # （此处曾调用未定义的 mock_event_loop()，导致该模式一直是坏的。）
+        try:
+            from engine.mock_seed import seed as _seed
+            _seed()
+        except Exception as e:  # noqa: BLE001
+            print(f"[mock] 种子失败：{e}")
+    if EVENT_ROOT is not None:
         print(f"[tap] tailing {EVENT_ROOT}")
         asyncio.create_task(tail_loop(EVENT_ROOT, on_tap_event))
     else:

@@ -11,9 +11,8 @@ def init_db():
     CREATE TABLE IF NOT EXISTS events (seq INTEGER, acc TEXT, ts TEXT, type TEXT, payload TEXT, PRIMARY KEY(acc,seq));
     CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, name TEXT, emu TEXT, state TEXT, last_seq INTEGER DEFAULT 0);
     """)
-    # seed accounts
-    for aid,name,emu in [("datengu","大天狗","MuMu 12"),("xiaoA","小号A","MuMu 12"),("xiaoB","小号B","LDPlayer 9")]:
-        cur.execute("INSERT OR IGNORE INTO accounts(id,name,emu,state,last_seq) VALUES(?,?,?,?,0)",(aid,name,emu,"IDLE"))
+    # 不再预置演示账号：新用户 clone 后看到「大天狗/小号A/小号B」会误以为是自己的
+    # 真实账号。账号改为从 OAS 的 config/*.json 自动发现（main.discover_accounts）。
     con.commit(); con.close()
 
 def append_event(acc, evt):

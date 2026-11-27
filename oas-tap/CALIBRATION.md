@@ -166,10 +166,10 @@ python3 tests/test_parsers.py
 ### 假设 2 错：`Error: N` 是错误
 
 `logger.py:0354` 的 `Error: 0` / `Error: 1`（120+ 次）是脚本进程退出时的**状态码**输出，
-发生在 `Script MAVEL process exit` 之后。
+发生在 `Script <账号> process exit` 之后。
 
 ```
-Script MAVEL process exit
+Script <账号> process exit
 Error: 0
 ════════════════ START ════════════     ← 这是下一个进程启动的横幅
 ```
