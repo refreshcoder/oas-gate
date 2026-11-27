@@ -1,6 +1,6 @@
 # OAS 引擎现状事实清单（设计依据）
 
-> 基线仓库：`refreshcoder/OnmyojiAutoScript`，本地 HEAD `901a632 feat(MetaDemon): add summon-and-share mode`
+> 基线仓库：`refreshcoder/OnmyojiAutoScript` @ `69b7ca1a`（钉在 vendor/oas submodule）
 > 所有行号对应该提交，改动后请以 `grep -n` 复核。
 > 用途：换设备后**不必带 OAS 仓库**也能核对设计里引用的每个事实；实现改造时按 §6 的 3 处最小改动落手。
 

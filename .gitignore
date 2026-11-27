@@ -1,9 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Node
 node_modules/
 dist/
-.venv/
-__pycache__/
-*.pyc
+.vite/
+
+# 运行时数据
 *.db
 *.db-journal
 log/
 events/
+vendor/oas/log/
+
+# 环境与密钥
+.env
+.env.*
+!.env.example
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 临时
+*.swp
+*.tmp

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 测试 oas-submodule-ignore.sh 的行为
 set -uo pipefail
-cd /data/home/dwork/oas-cockpit
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fail=0
 ok(){ echo "✓ $1"; }
 bad(){ echo "✗ $1"; fail=1; }

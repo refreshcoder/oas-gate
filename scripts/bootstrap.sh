@@ -44,4 +44,4 @@ fi
 echo
 echo "完成。启动："
 echo "  ./scripts/dev.sh          # gateway(:8765) + web(:3999)"
-echo "  ./scripts/oas-docker.sh run datengu   # 在容器里跑 OAS 并开启 tap"
+echo "  ./scripts/oas-docker.sh run <账号名>  # 在容器里跑 OAS 并开启 tap"

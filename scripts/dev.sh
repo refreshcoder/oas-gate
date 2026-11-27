@@ -15,7 +15,10 @@ if [ ! -x gateway/.venv/bin/python ]; then
   exit 1
 fi
 
-export OAS_EVENT_ROOT="${OAS_EVENT_ROOT:-$ROOT/vendor/oas/log/events}"
+# OAS_ROOT 必须设置：schema/配置页/进程管理/截图全部依赖它。
+# 之前漏了这一行，导致 dev.sh 起来后配置页 503、能力探测全空。
+export OAS_ROOT="${OAS_ROOT:-$ROOT/vendor/oas}"
+export OAS_EVENT_ROOT="${OAS_EVENT_ROOT:-$OAS_ROOT/log/events}"
 export GATEWAY_PORT="${GATEWAY_PORT:-8765}"
 export WEB_PORT="${WEB_PORT:-3999}"
 
@@ -30,10 +33,10 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "==> gateway :$GATEWAY_PORT  (tap 目录: $OAS_EVENT_ROOT)"
+echo "==> gateway :$GATEWAY_PORT  (OAS: $OAS_ROOT)"
 (
   cd gateway
-  OAS_EVENT_ROOT="$OAS_EVENT_ROOT" exec .venv/bin/python main.py
+  OAS_ROOT="$OAS_ROOT" OAS_EVENT_ROOT="$OAS_EVENT_ROOT" exec .venv/bin/python main.py
 ) &
 GW_PID=$!
 
