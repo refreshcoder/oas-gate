@@ -4,7 +4,8 @@
     "requires_restart": true,
     "impact": [
       "runtime"
-    ]
+    ],
+    "common": true
   },
   "Alas.Emulator.ControlMethod": {
     "help": "触控方式。与模拟器强相关，选错会点不动",
@@ -18,7 +19,8 @@
     "requires_restart": true,
     "impact": [
       "runtime"
-    ]
+    ],
+    "common": true
   },
   "Alas.Emulator.PackageName": {
     "help": "游戏包名；auto 表示按服务器自动选择",
@@ -55,7 +57,8 @@
       "min": 0.1,
       "max": 5,
       "message": "0.1–5 秒"
-    }
+    },
+    "common": true
   },
   "Alas.Optimization.CombatScreenshotInterval": {
     "help": "战斗中截图间隔。改小更灵敏但更吃 CPU",
@@ -72,7 +75,8 @@
       "min": 0.1,
       "max": 5,
       "message": "0.1–5 秒"
-    }
+    },
+    "common": true
   },
   "Alas.Optimization.TaskHoardingDuration": {
     "help": "任务堆积时长。0 表示不堆积",
@@ -85,16 +89,19 @@
     "help": "任务队列跑空后的行为",
     "impact": [
       "schedule"
-    ]
+    ],
+    "common": true
   },
   "Scheduler.Enable": {
-    "help": "总开关。关闭后所有任务都不再执行"
+    "help": "总开关。关闭后所有任务都不再执行",
+    "common": true
   },
   "Scheduler.NextRun": {
     "help": "下次运行时间；一般由任务自己调度，手改会打乱计划",
     "impact": [
       "schedule"
-    ]
+    ],
+    "common": true
   },
   "EventGeneral.TaskBalancer.Enable": {
     "help": "开启后按资源上限自动调整要跑的任务"

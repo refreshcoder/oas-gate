@@ -105,6 +105,46 @@ def test_rev_changes_with_ui_mtime():
     assert a != b, "带/不带覆盖表时 rev 应不同（缓存要能失效）"
 
 
+def test_common_group_first():
+    """「常用」组必须排第一且默认展开 —— 770 字段平铺时用户找不到重点。"""
+    from pathlib import Path
+    from engine.schema import build_form_schema
+    root = Path(__file__).resolve().parents[1]
+    sc = build_form_schema(root / "vendor/oas/module/config/argument/args.json",
+                           None, root / "gateway/ui-overrides.json")
+    g0 = sc["groups"][0]
+    assert g0["id"] == "__common__", g0["id"]
+    assert g0.get("defaultOpen") is True
+    assert len(g0["items"]) >= 5, len(g0["items"])
+
+
+def test_common_items_not_duplicated():
+    """常用组里的字段必须从原组移除，否则同一字段出现两次，
+    改了一处另一处还显示旧值，用户会以为没生效。"""
+    from pathlib import Path
+    from engine.schema import build_form_schema
+    root = Path(__file__).resolve().parents[1]
+    sc = build_form_schema(root / "vendor/oas/module/config/argument/args.json",
+                           None, root / "gateway/ui-overrides.json")
+    seen = {}
+    for g in sc["groups"]:
+        for it in g["items"]:
+            seen[it["key"]] = seen.get(it["key"], 0) + 1
+    dupes = {k: v for k, v in seen.items() if v > 1}
+    assert not dupes, f"字段重复：{list(dupes)[:5]}"
+
+
+def test_field_count_preserved():
+    """抽组不能丢字段。"""
+    from pathlib import Path
+    from engine.schema import build_form_schema
+    root = Path(__file__).resolve().parents[1]
+    sc = build_form_schema(root / "vendor/oas/module/config/argument/args.json",
+                           None, root / "gateway/ui-overrides.json")
+    total = sum(len(g["items"]) for g in sc["groups"])
+    assert total >= 700, f"字段数异常：{total}"
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

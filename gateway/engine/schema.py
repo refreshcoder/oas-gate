@@ -167,7 +167,7 @@ def _group_order(names: list[str]) -> list[str]:
 # x-ui 覆盖表：补 OAS args.json 里缺的「给人看的语义」
 # （help/unit/depends_on/requires_restart/presets/impact）。
 # 方案 B：不改 OAS 源码，在 gateway 侧维护；上游合并 x-ui 后可删。
-_UI_FIELDS = ("help", "unit", "depends_on", "requires_restart", "presets", "impact")
+_UI_FIELDS = ("help", "unit", "depends_on", "requires_restart", "presets", "impact", "common")
 
 
 def load_ui_overrides(path: Path | None) -> dict:
@@ -249,6 +249,41 @@ def build_form_schema(args_path: Path, options_path: Path | None = None,
         })
 
     groups.sort(key=lambda g: (g["order"], g["id"]))
+
+    # ── 「常用」组 ──
+    # 770 个字段平铺，用户找不到最常动的几个。把 ui-overrides 里标了
+    # `common: true` 的项抽出来单独成组，排在最前、默认展开。
+    #
+    # 注意：**从原组里移除**这些项，避免同一个字段出现两次
+    #（用户改了 A 组的，B 组还显示旧值，会以为没生效）。
+    common_items: list[dict] = []
+    for g in groups:
+        keep = []
+        for it in g["items"]:
+            if it.get("common"):
+                common_items.append(it)
+            else:
+                keep.append(it)
+        g["items"] = keep
+    groups = [g for g in groups if g["items"]]
+
+    if common_items:
+        # 按 override 里的顺序排：调度开关 → 设备 → 性能 → 策略
+        ORDER = [
+            "Scheduler.Enable", "Scheduler.NextRun",
+            "Alas.Emulator.Serial", "Alas.Emulator.ScreenshotMethod",
+            "Alas.Optimization.ScreenshotInterval",
+            "Alas.Optimization.CombatScreenshotInterval",
+            "Alas.Optimization.WhenTaskQueueEmpty",
+        ]
+        common_items.sort(key=lambda it: ORDER.index(it["key"]) if it["key"] in ORDER else 999)
+        groups.insert(0, {
+            "id": "__common__",
+            "name": "常用",   # 数量由前端统一渲染，避免两处都加括号
+            "order": -1,
+            "defaultOpen": True,
+            "items": common_items,
+        })
 
     st = args_path.stat()
     rev = f"{int(st.st_mtime)}-{st.st_size}"

@@ -31,6 +31,8 @@ export interface SchemaGroup {
   id: string;
   name: string;
   order: number;
+  /** 后端标记「默认展开」（目前只有「常用」组） */
+  defaultOpen?: boolean;
   items: SchemaItem[];
 }
 

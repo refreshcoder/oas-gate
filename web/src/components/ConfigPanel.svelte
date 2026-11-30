@@ -94,9 +94,11 @@
       baseline = { ...merged };
       rev = cfg.rev ?? '';
 
-      // 默认展开：常用组 + 前两个
-      const ids = schema!.groups.map((g) => g.id);
-      openGroups = new Set(ids.slice(0, 2));
+      // 默认展开：后端标了 defaultOpen 的组（目前只有「常用」）
+      // 之前是硬编码"前两个"，但组顺序一变就展开错东西。
+      openGroups = new Set(
+        schema!.groups.filter((g: any) => g.defaultOpen).map((g: any) => g.id),
+      );
     } catch (e: any) {
       loadError = String(e?.message ?? e);
     } finally {
