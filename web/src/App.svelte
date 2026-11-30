@@ -3,7 +3,7 @@
   import type { Account } from './lib/types';
   import { createStream } from './lib/events.svelte';
   import { commands } from './lib/commands';
-  import { windowFor, classify, pct, toMin, fmt, statusText, statusClass } from './lib/timeline';
+  import { windowFor, classify, pct, inWindow, toMin, fmt, statusText, statusClass } from './lib/timeline';
   import { layoutTicks, axisTicks, stepFor, gapPctFor, compactFor } from './lib/timeline.points';
   import { onMount } from 'svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
@@ -12,6 +12,7 @@
   import ConfigPanel from './components/ConfigPanel.svelte';
   import HistoryPanel from './components/HistoryPanel.svelte';
   import ScreenshotViewer from './components/ScreenshotViewer.svelte';
+  import DebugPanel from './components/DebugPanel.svelte';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
   import { groupByTask, sortGroups } from './lib/loggroup';
@@ -155,6 +156,8 @@
   let shortcutsOpen = $state(false);
   /** 截图查看器：{aid, span} 或 null */
   let shotView = $state<{ aid: string; span: string | null } | null>(null);
+  /** 调试面板（⌘⇧D），不进菜单 */
+  let debugOpen = $state(false);
 
   function openScreenshot(aid: string, span: string | null = null) {
     shotView = { aid, span };
@@ -305,6 +308,14 @@
       if (paletteOpen) { paletteOpen = false; restoreFocusTo?.focus?.(); return; }
       if (shortcutsOpen) { shortcutsOpen = false; return; }
       if (notifOpen) { notifOpen = false; return; }
+      if (debugOpen) { debugOpen = false; return; }
+      return;
+    }
+
+    // ⌘⇧D / Ctrl+Shift+D：调试面板（开发者向，不进菜单）
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      debugOpen = !debugOpen;
       return;
     }
 
@@ -451,6 +462,9 @@
   {/if}
   {#if shotView}
     <ScreenshotViewer aid={shotView.aid} span={shotView.span} onclose={() => (shotView = null)} />
+  {/if}
+  {#if debugOpen}
+    <DebugPanel events={stream.rawEvents} onclose={() => (debugOpen = false)} />
   {/if}
   {#if toast}
     <!-- toast 抬高到批次条之上（sticky 条约 44px 高），避免遮挡配置页底栏 -->
@@ -778,7 +792,14 @@
                   onclick={() => scrollToGroup('grp-future')}>→ 之后 {g.future.reduce((n, x) => n + x.blocks.length, 0)} 项</button>
               {/if}
               <div class="flex-1"></div>
-              <div class="flex gap-1">
+              <div class="flex gap-1 items-center">
+                <!-- now 出窗时给一条回程路，否则用户看不到"现在"在哪 -->
+                {#if !inWindow(nowMin(), win)}
+                  <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--red)]/50 text-[var(--red)] hover:bg-[var(--red)]/10"
+                    onclick={() => { tlSpan = 6; }}
+                    title="当前时刻不在这个窗口内，切到 6 小时窗口（以现在为中心）"
+                  >→ 回到当前</button>
+                {/if}
                 {#each [6, 12, 18] as sp}
                   <button class="text-[11.5px] px-2 py-0.5 rounded border border-[var(--line)] {tlSpan === sp ? 'bg-[var(--panel2)] text-[var(--text)]' : 'text-[var(--dim)]'}"
                     onclick={() => tlSpan = sp}>{sp}h</button>
@@ -797,8 +818,13 @@
                   style="left:{t.x}%;{t.x < 3 ? '' : t.x > 97 ? 'transform:translateX(-100%)' : 'transform:translateX(-50%)'}">{fmt(t.min)}</div>
               {/each}
 
-              <!-- 当前时刻线 -->
-              <div class="absolute top-0 bottom-4 w-px bg-[var(--red)]" style="left:{pct(nowMin(), win)}%"></div>
+              <!-- 当前时刻线：now 在窗口外时不画线（画了会贴边误导），
+                   改为右上角出现「回到当前」按钮 -->
+              {#if inWindow(nowMin(), win)}
+                <div class="absolute top-0 bottom-4 w-px bg-[var(--red)]" style="left:{pct(nowMin(), win)}%"></div>
+                <div class="absolute top-0 text-[9px] font-mono text-[var(--red)]"
+                  style="left:{pct(nowMin(), win)}%;{pct(nowMin(), win) > 90 ? 'transform:translateX(-100%)' : 'transform:translateX(2px)'}">now</div>
+              {/if}
 
               <!-- 时刻标记：不做宽度，只标位置 -->
               {#each lay.ticks as tk}

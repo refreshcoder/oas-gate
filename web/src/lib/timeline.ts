@@ -94,6 +94,17 @@ export function pct(min: number, win: [number, number]): number {
   return Math.min(100, Math.max(0, ((min - w0) / (w1 - w0)) * 100));
 }
 
+/**
+ * 某时刻是否落在窗口内。
+ *
+ * 为什么不能直接用 pct 判断：`pct()` 对结果做了 clamp 到 [0,100]，
+ * 出窗时会返回 0 或 100（而非负数/超 100），所以 `pct(x,win) < 0` 永远为假 ——
+ * 用 pct 判断"now 是否在窗外"是错的，now 线会被贴在边缘而不是隐藏。
+ */
+export function inWindow(min: number, win: [number, number]): boolean {
+  return min >= win[0] && min <= win[1];
+}
+
 export function fmt(mins: number): string {
   // 1440 表示当日 24:00（窗口右端），不回绕到 00:00
   if (mins >= DAY) return '24:00';

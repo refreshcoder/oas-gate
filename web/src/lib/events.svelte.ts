@@ -23,6 +23,12 @@ export function createStream() {
   let conn = $state<Conn>('connecting');
   let serverTime = $state<string>('');
   let syncedCount = $state(0);
+  /**
+   * 原始事件环形缓冲（最近 200 条），仅供调试面板（⌘⇧D）查看。
+   * 不进主路径：正常界面不读它，避免为调试功能增加日常开销。
+   */
+  let rawEvents = $state<any[]>([]);
+
   let logLines = $state<{ acc: string; t: string; lv: string; text: string; task: string }[]>([]);
   /**
    * 本机真实可用的能力（gateway 探测后给）。
@@ -77,6 +83,7 @@ export function createStream() {
   }
 
   function applyEvent(evt: any) {
+    rawEvents = [evt, ...rawEvents].slice(0, 200);
     const acc = evt.acc;
     if (typeof evt.seq === 'number') {
       const prev = seqs[acc] ?? 0;
@@ -247,6 +254,7 @@ export function createStream() {
     get serverTime() { return serverTime; },
     get syncedCount() { return syncedCount; },
     get logLines() { return logLines; },
+    get rawEvents() { return rawEvents; },
     get actionResults() { return actionResults; },
     get errorEvents() { return errorEvents; },
     get aiDecisions() { return aiDecisions; },
