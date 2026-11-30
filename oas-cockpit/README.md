@@ -2,7 +2,7 @@
 
 OASX 的替代方案：**架构设计 + 交互规范 + 可交互原型 + 实现契约**。自包含，换设备也能直接接手。
 
-- 基线：`refreshcoder/OnmyojiAutoScript` @ `69b7ca1a`
+- 基线：`refreshcoder/OnmyojiAutoScript` @ `local-patches` 分支 `0c7bd68`（自维护 fork）
 - 引擎侧改动预算：**3 个文件、纯新增、可一键回退**
 - 目标读数：首次运行 ≤ **3 次点击**；「为什么它没在跑」定位 ≤ **10 秒**
 

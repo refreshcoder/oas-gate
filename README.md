@@ -11,6 +11,9 @@ OAS 本身很能打，但它的 WebUI 把**内部数据结构**直接摊在你�
 其余交给事件流。
 
 > **对 OAS 零侵入**：不改 OAS 一行代码。埋点靠 `sitecustomize.py` 从 `PYTHONPATH` 注入。
+>
+> 依赖的是自己维护的 fork（[`refreshcoder/OnmyojiAutoScript`](https://github.com/refreshcoder/OnmyojiAutoScript)）
+> 的 `local-patches` 分支，含上游未合入的修复（弹窗卡死、登录徽章、息屏唤醒等）。
 
 ---
 
@@ -220,7 +223,7 @@ cd web && ./tests/run.sh
 ├─ web/              Svelte 5 前端
 ├─ oas-tap/          零侵入埋点（PYTHONPATH 注入）
 ├─ scripts/          bootstrap / dev / docker / 版本检查
-├─ vendor/oas/        OAS submodule（钉在 69b7ca1a）
+├─ vendor/oas/        OAS submodule（自身 fork 的 local-patches @ 0c7bd68）
 └─ oas-cockpit/      设计文档
    ├─ docs/DESIGN.md        为什么这么做
    ├─ docs/UI-SPEC.md       交互规范

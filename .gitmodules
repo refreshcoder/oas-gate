@@ -1,3 +1,4 @@
 [submodule "vendor/oas"]
 	path = vendor/oas
 	url = https://github.com/refreshcoder/OnmyojiAutoScript.git
+	branch = local-patches
