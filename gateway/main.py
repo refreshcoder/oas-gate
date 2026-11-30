@@ -15,6 +15,7 @@ from engine.hotload import push_to_oas, infer_types
 from engine.history import list_runs, daily_stats
 from engine import notifications as NOTIF
 from engine import env_probe
+from engine import issue_text
 from engine.ai_orchestrator import AiOps, build_context
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
@@ -173,10 +174,21 @@ async def on_tap_event(acc: str, evt: dict):
             ACCOUNTS[acc]["state"] = "NEEDS_HUMAN"
             await _publish(acc, ev2)
         # screen_dir 必须留下：前端要靠它渲染「看截图」，用户也可能事后回看
-        rt["last_error"] = {"code": code, "hint": d.get("hint"),
-                            "actions": d.get("actions", []),
-                            "screen_dir": d.get("screen_dir"),
-                            "at": evt.get("ts")}
+        # 同一次故障常连发多条 error（"Task X failed 3 times" + "Request human takeover"）。
+        # 后者往往不带 task/times，直接覆盖会把前面的有用信息冲掉，
+        # 处方卡片就退化成最简版本。所以**只补齐、不抹掉**已有字段。
+        prev = rt.get("last_error") or {}
+        merged = dict(prev)
+        merged.update({
+            "code": code,
+            "hint": d.get("hint") or prev.get("hint"),
+            "actions": d.get("actions") or prev.get("actions") or [],
+            "screen_dir": d.get("screen_dir") or prev.get("screen_dir"),
+            "task": d.get("task") or prev.get("task"),
+            "times": d.get("times") or prev.get("times"),
+            "at": evt.get("ts"),
+        })
+        rt["last_error"] = merged
         # AI 托管：先记账，再判断是否值得惊动模型（自恢复失败才触发）
         repeat = AI.record_failure(acc, code)
         should, why = AI.should_trigger(acc, code)
@@ -357,11 +369,13 @@ async def list_accounts():
         issue = None
         if le:
             # 字段名对齐前端 types.ts 的 issue?:{code,title,desc}
+            # title=现象（人话），desc=原因+影响，见 engine/issue_text.py。
+            # hint 原文仍留在事件里，日志页可看。
             code = le.get("code") or "UNKNOWN"
             issue = {
                 "code": code,
-                "title": _ISSUE_TITLE.get(code, "需要处理"),
-                "desc": le.get("hint") or "",
+                "title": issue_text.title(code),
+                "desc": issue_text.describe(code, le),
                 "actions": le.get("actions") or [],
                 "has_screenshot": bool(le.get("screen_dir")),
                 "at": le.get("at"),
@@ -377,16 +391,6 @@ START_READY_TIMEOUT = 30.0
 # 环境能力探测结果（启动时填，/api/env?refresh=1 可重探）
 ENV: dict = {"capabilities": [], "checks": {}}
 
-_ISSUE_TITLE = {
-    "EMULATOR_UNREACHABLE": "模拟器未响应",
-    "GAME_CRASHED": "游戏闪退",
-    "UNKNOWN_SCREEN": "卡在不认识的界面",
-    "RESOURCE_EMPTY": "体力/门票用完",
-    "ACTIVITY_ENDED": "活动已结束",
-    "NETWORK": "网络异常",
-    "CONFIG_INVALID": "配置不合法",
-    "HUMAN_TAKEOVER": "需要人工处理",
-}
 
 IDEMPOTENCY = IdempotencyStore()
 ACTIONS_DEDUP = ActionDeduper()

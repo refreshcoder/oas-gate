@@ -195,3 +195,55 @@ export function fromServer(items: any[]): Notification[] {
     code: i.code,
   }));
 }
+
+
+/**
+ * 处方卡片的按钮：**以事件里的 actions[] 为准**，标签从 PRESETS 查。
+ *
+ * 之前界面写死「重连模拟器 / 跳过该实例」，不看候选动作 ——
+ * 遇到 HUMAN_TAKEOVER（候选是 resume/skip）时，重连不适用被能力探测挡掉，
+ * 结果只剩一个「看截图」按钮，用户没法「继续」也没法「跳过」。
+ *
+ * view_screenshot 单独处理：它是"看证据"不是"执行动作"，不请求 runAction。
+ */
+const ACTION_LABELS: Record<string, string> = {
+  reconnect: '重连模拟器',
+  open_emulator: '打开模拟器',
+  restart_game: '重启游戏',
+  restart_emulator: '重启模拟器',
+  resume: '继续',
+  retry: '重试',
+  skip: '跳过本次',
+  stop_today: '今天停用',
+  view_screenshot: '看截图',
+};
+
+export function issueActions(
+  code: string,
+  actions: string[] | undefined,
+  can: { control: boolean; screenshot: boolean },
+): { id: string; label: string; primary: boolean; needsControl: boolean;
+     enabled: boolean; why: string }[] {
+  const raw = actions?.length ? actions : (PRESETS[code]?.actions ?? []).map((a) => a.id);
+  const out: ReturnType<typeof issueActions> = [];
+
+  for (const id of raw) {
+    const isShot = id === 'view_screenshot';
+
+    // 截图能力缺失时直接不显示（没有路径可看，按钮点了必然 404）
+    if (isShot && !can.screenshot) continue;
+
+    // 其余动作都要启停引擎。**不隐藏**：用户需要知道"正常情况下该点哪个"，
+    // 隐藏会让人以为没有这个选项。改为置灰 + 说明原因。
+    const enabled = isShot ? true : can.control;
+    out.push({
+      id,
+      label: ACTION_LABELS[id] ?? id,
+      primary: !isShot && enabled && out.every((a) => !a.primary),
+      needsControl: !isShot,
+      enabled,
+      why: enabled ? '' : '当前环境无法启停引擎（未配置可用的 OAS 解释器）',
+    });
+  }
+  return out;
+}

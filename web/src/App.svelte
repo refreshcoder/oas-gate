@@ -15,7 +15,7 @@
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
   import {
-    upsertNotification, markAllRead, dismiss, whenText,
+    upsertNotification, markAllRead, dismiss, whenText, issueActions,
     type Notification,
   } from './lib/notifications';
   import './app.css';
@@ -658,15 +658,19 @@
                 <div class="rounded-[var(--r)] border border-[var(--red)] bg-[rgba(248,113,113,.06)] p-4">
                   <div class="font-semibold text-[var(--red)] mb-1">! {acc.issue.title}</div>
                   <div class="text-[13px] text-[var(--dim)] mb-3">{acc.issue.desc}</div>
-                  <div class="flex gap-2">
-                    {#if stream.canControl}
-                      <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
-                      <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={skipAccount}>{isPending(acc?.id ?? '') === '跳过…' ? '跳过中…' : '跳过该实例'}</button>
-                    {/if}
-                    {#if stream.canScreenshot}
-                      <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--panel2)] border border-[var(--line)]"
-                        onclick={() => openScreenshot(acc.id)}>看截图</button>
-                    {/if}
+                  <div class="flex flex-wrap gap-2">
+                    {#each issueActions(acc.issue.code, acc.issue.actions, { control: stream.canControl, screenshot: stream.canScreenshot }) as act}
+                      <button
+                        title={act.why || undefined}
+                        class="text-[12px] px-3 py-1.5 rounded-md disabled:opacity-40 disabled:cursor-not-allowed {act.primary
+                          ? 'bg-[var(--green)] text-[#0b2a1a] font-medium'
+                          : 'bg-[var(--panel2)] border border-[var(--line)]'}"
+                        disabled={!act.enabled || (act.needsControl && (!stream.writable || !!isPending(acc?.id ?? '')))}
+                        onclick={() => (act.id === 'view_screenshot'
+                          ? openScreenshot(acc.id)
+                          : runAction(acc.id, acc.name, act.id, acc.issue?.title ?? ''))}
+                      >{isPending(acc?.id ?? '') === `${act.label}…` ? `${act.label}中…` : act.label}</button>
+                    {/each}
                   </div>
                 </div>
               {/if}

@@ -146,6 +146,8 @@ def classify(level_name: str, msg: str) -> list[tuple[str, dict]]:
         out.append(("error", {
             "code": "HUMAN_TAKEOVER",
             "hint": f"任务 {task} 连续失败 {m.group(2)} 次，需要人工处理",
+            # 结构化字段：gateway 用它渲染「人话」文案，不必从中文 hint 里正则抠
+            "task": task, "times": int(m.group(2)),
             "actions": _ACTIONS["HUMAN_TAKEOVER"], "retryable": False,
             "raw": text[:2000],
         }))

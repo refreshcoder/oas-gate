@@ -1,0 +1,84 @@
+name: Nightly Smoke
+
+# 目的：PR 上的 CI 只跑单元测试（秒级），**不验证「OAS 真的能跑起来」**。
+# 这个 workflow 用真实 OAS 容器跑一遍，确认 tap 能产出事件。
+#
+# 为什么只在 nightly：OAS 镜像 1.14GB，每次 PR 都构建太贵。
+
+on:
+  schedule:
+    - cron: '0 18 * * *'      # UTC 18:00 = 北京时间 02:00
+  workflow_dispatch:
+
+jobs:
+  oas-smoke:
+    name: 真实 OAS 容器冒烟
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ secrets.SUBMODULE_PAT || github.token }}
+
+      - name: 构建 OAS 镜像
+        run: ./scripts/oas-docker.sh build
+
+      - name: 跑 OAS 并检查 tap 产出
+        run: |
+          set -euo pipefail
+          rm -rf vendor/oas/log/events
+          mkdir -p vendor/oas/config
+
+          # template 配置是 OAS 自带的，不需要真实模拟器：
+          # 它会在设备检测阶段失败，正好产生我们需要的 error 事件。
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -v "$PWD/vendor/oas:/app/OnmyojiAutoScript:rw" \
+            -v "$PWD/oas-tap:/opt/oas-tap:ro" \
+            -v "$PWD/gateway/engine/oas_runner.py:/opt/oas_runner.py:ro" \
+            -e PYTHONPATH=/opt/oas-tap \
+            -e OAS_ACCOUNT=template \
+            -e OAS_TAP=1 \
+            -w /app/OnmyojiAutoScript \
+            oas-cockpit/oas:3.10 \
+            timeout 40 python3 /opt/oas_runner.py template || true
+
+          # tap 必须产出事件，否则说明埋点坏了
+          echo "=== 检查事件产出 ==="
+          if ! ls vendor/oas/log/events/template/*.ndjson >/dev/null 2>&1; then
+            echo "::error::tap 没有产出任何事件 —— sitecustomize 注入可能失效"
+            exit 1
+          fi
+
+          count=$(cat vendor/oas/log/events/template/*.ndjson | wc -l)
+          echo "事件数：$count"
+          [ "$count" -gt 0 ] || { echo "::error::事件文件存在但为空"; exit 1; }
+
+          # 必须包含 error 事件，否则说明错误分类坏了
+          python3 - <<'PY'
+          import glob, json, sys
+          types = set()
+          for f in glob.glob('vendor/oas/log/events/*/*.ndjson'):
+              for line in open(f, encoding='utf-8'):
+                  line = line.strip()
+                  if line:
+                      types.add(json.loads(line)['type'])
+          print("事件类型：", sorted(types))
+          if 'error' not in types:
+              print("::error::没有 error 事件 —— 无设备应该触发 EMULATOR_UNREACHABLE")
+              sys.exit(1)
+          if 'log' not in types:
+              print("::error::没有 log 事件 —— 日志钩子可能失效")
+              sys.exit(1)
+          PY
+
+      - name: 清理 root 拥有的文件
+        if: always()
+        run: |
+          # 容器以宿主 UID 运行，理论上不该留 root 文件；出事时兜底
+          if [ -n "$(find vendor/oas -user root 2>/dev/null)" ]; then
+            docker run --rm -v "$PWD/vendor/oas:/app" alpine \
+              sh -c 'find /app -user root -delete 2>/dev/null; true'
+          fi
