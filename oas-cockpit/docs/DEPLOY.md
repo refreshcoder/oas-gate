@@ -390,7 +390,7 @@ tap 靠固定日志文本识别事件。上游如果改了格式，**合并能�
 
 | job | 环境 | 内容 |
 |---|---|---|
-| `gateway` | Python 3.13 | 14 个 `tests_*.py` + submodule 指针校验 |
+| `gateway` | Python 3.13 | 自动发现所有 `tests_*.py` + submodule 指针校验 |
 | `tap` | Python 3.10 / 3.13 矩阵 | 解析器测试（纯 stdlib，确保不用新语法） |
 | `web` | Node 20 | `npm ci` + 9 组逻辑测试 + `vite build` |
 | `scripts` | — | 仓库防护脚本自检 |
@@ -418,9 +418,9 @@ git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf 
 
 ### nightly 冒烟
 
-`nightly-smoke.yml` 每天 02:00（北京时间）跑一次真实 OAS 容器，
-验证 tap 确实能产出事件。只在 schedule/dispatch 触发 ——
-OAS 镜像 1.14GB，每次 PR 都构建太贵。
+`nightly-smoke.yml` 用真实 OAS 容器验证 tap 能产出事件。
+**定时触发已关闭**（私有仓库 Actions 分钟数有限额，而它要构建 1.14GB 镜像），
+只保留 `workflow_dispatch` —— 需要时在 Actions 页面手动 Run workflow。
 
 ### 本地模拟 CI
 
@@ -432,4 +432,74 @@ cd /tmp/ci_sim && python3 -m venv gateway/.venv \
   && gateway/.venv/bin/pip install -q -r gateway/requirements.txt \
   && ./scripts/test-all.sh gateway
 cd web && npm ci && cd .. && ./scripts/test-all.sh web
+```
+
+---
+
+## 十一、事件留存与磁盘上限
+
+### 问题
+
+`TASKS.md` 风险表承诺「NDJSON 按天分文件 **+ 14 天清理**」。
+前半段 tap 一直做了（`emitter._rotate` 按天 + 按进程轮转），
+**后半段直到 2026-11-30 都没实现** —— 长期挂着只会单向增长：
+
+- `vendor/oas/log/events/<acc>/<date>.<pid>.ndjson`（tap 写的权威事件）
+- `gateway/engine/events/<acc>/<date>.ndjson`（gateway 的镜像，之前是无限追加的 `events.ndjson`）
+- `gateway/engine/cockpit.db` 的 `events` 表
+
+### 实现
+
+`gateway/engine/retention.py`，`startup()` 里起一个后台任务：**启动时跑一次，之后每 6 小时一次**。
+
+```bash
+OAS_RETENTION_DAYS=30 ./scripts/dev.sh    # 默认 30，可改
+```
+
+| 项 | 值 |
+|---|---|
+| 默认保留 | **30 天**（`OAS_RETENTION_DAYS`） |
+| 清理周期 | 6 小时 |
+| 清理对象 | 三处：`OAS_EVENT_ROOT`、gateway 镜像目录、DB `events` 表 |
+| DB 判断 | `substr(ts,1,10) < cutoff`（兼容 `Z` 与 `+08:00`） |
+| 文件判断 | **mtime**，不解析文件名 |
+| 日志 | 只在真的删了东西时打 `[retention] 清理完成 {...}` |
+
+### 为什么是 30 天而不是承诺的 14 天
+
+`engine/attribution.py` 的 `LOOKBACK_DAYS = 30` —— 处方第 4 个动作
+「上次「继续」修好了（4/4 次）」看 30 天历史。14 天清理会**静默缩短归因窗口**：
+用户只会觉得「归因按钮怎么不出现了」，却查不出原因。
+
+宁可多留 16 天，也不让功能悄悄退化。`tests_retention.py` 里有一条断言
+`DEFAULT_RETENTION_DAYS >= attribution.LOOKBACK_DAYS` 守住这个关系。
+真要调小，请同时改归因窗口。
+
+### 四条安全约束（每条都有测试）
+
+1. **只删 `*.ndjson`**。`emitter` 的 seq 计数器在 `<acc>/seq`，
+   删了会让 seq 从 0 重来，与 `PRIMARY KEY(acc,seq)` 撞车并**静默覆盖历史**。
+   `.seq.lock` 同理。
+2. **按 mtime 判断**，不信文件名里的日期（文件名可能被手工改）。
+3. **每个账号至少保留最新的一个文件**，避免把 seq 推断的来源清空
+   （`emitter._scan_max_seq` 在 seq 文件丢失时会扫目录）。
+4. SQLite 删行不立刻缩文件，但页会被后续写入复用 —— 这就是「有上限」，
+   **不做 VACUUM**（会锁全库，代价太大）。
+
+### SQLite WAL
+
+`store.init_db()` 设 `PRAGMA journal_mode=WAL`（数据库文件级持久设置，一次即可）。
+好处：tail 写 `events` 时，历史页 / 归因 / 快照的读不会被写锁阻塞。
+`synchronous` 保持默认 `FULL`，不为性能牺牲掉电 durability —— 事件本来还有 NDJSON 兜底。
+
+### 手工清理 / 验证
+
+```bash
+# 看当前 journal 模式
+./gateway/.venv/bin/python -c "
+import sqlite3; print(sqlite3.connect('gateway/engine/cockpit.db').execute('PRAGMA journal_mode').fetchone()[0])"
+# → wal
+
+# 只跑留存测试
+cd gateway && .venv/bin/python tests_retention.py    # 13 项
 ```

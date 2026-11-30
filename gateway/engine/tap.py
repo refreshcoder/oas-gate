@@ -51,8 +51,16 @@ async def tail_loop(event_root: Path, on_event, interval: float = 0.5):
     on_event(evt) 为协程回调。
     """
     offsets: dict[str, int] = {}
+    ticks = 0
     while True:
         try:
+            # retention 会删掉过期文件。这里每 ~60s 清一次失效的 offset，
+            # 否则 offsets 会随「曾经存在过的文件」无限增长（文件删了键还在）。
+            # 按"文件是否还存在"判断，不依赖 retention 的回调，手工删文件同样有效。
+            ticks += 1
+            if ticks % 120 == 0:
+                for key in [k for k in offsets if not Path(k).exists()]:
+                    offsets.pop(key, None)
             for acc, files in discover(event_root).items():
                 for p in files:
                     key = str(p)

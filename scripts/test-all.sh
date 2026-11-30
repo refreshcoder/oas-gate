@@ -22,7 +22,7 @@ hr() { printf '\n\033[1m── %s ──\033[0m\n' "$*"; }
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; PASSED=$((PASSED+1)); }
 bad()  { printf '  \033[31m✗\033[0m %s\n' "$*"; FAILED+=("$*"); }
 
-# ── gateway：11 个独立 tests_*.py，各自有 __main__ ──
+# ── gateway：自动发现所有 tests_*.py，各自有 __main__ ──
 run_gateway() {
   hr "gateway"
   local py="$ROOT/gateway/.venv/bin/python"
@@ -68,7 +68,7 @@ run_tap() {
   fi
 }
 
-# ── web：6 组纯逻辑测试 + 构建 ──
+# ── web：自动发现所有 tests/*.mjs + 构建 ──
 run_web() {
   hr "web"
   if [ ! -d "$ROOT/web/node_modules" ]; then

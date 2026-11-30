@@ -105,6 +105,8 @@ cd gateway && .venv/bin/python main.py
 #  访问 http://<host>:8765/app/     （gateway 检测到 dist 自动 mount）
 ```
 
+没构建 `dist` 时不会静默 404：`/` 返回带构建命令的 JSON，`/app/` 返回 503 + 同样提示。
+
 ### 1.4 环境变量
 
 | 变量 | 默认 | 不设的后果 |
@@ -114,6 +116,7 @@ cd gateway && .venv/bin/python main.py
 | `OAS_PYTHON` | `python3` | 能启动 OAS 的解释器不叫 python3 时，启停按钮置灰 |
 | `OAS_SERVER_URL` | 空 | 配置修改落盘但**不热加载**（需重启 OAS 生效） |
 | `GATEWAY_PORT` / `WEB_PORT` | 8765 / 3999 | — |
+| `OAS_RETENTION_DAYS` | 30 | 事件与 NDJSON 保留天数；gateway 每 6h 清理一次。默认 30 是为了不缩短 AI 归因窗口，别调小于 30（见 `DEPLOY.md §11`） |
 | `AI_API_KEY` | 空 | AI 托管整体关闭（不报错） |
 | `AI_MODE` | `report`（只建议） | `auto` 才会真的执行动作 |
 | `AI_MODEL` / `AI_BASE_URL` | `deepseek-chat` / `https://api.deepseek.com` | — |
@@ -305,7 +308,7 @@ export AI_MODE=auto           # 不设默认 report
 本地与 CI **同一条命令**：
 
 ```bash
-./scripts/test-all.sh           # 全部 20 项
+./scripts/test-all.sh           # 全部（当前 21 项）
 ./scripts/test-all.sh gateway   # 只跑某一组：gateway / tap / web / scripts
 ```
 
@@ -317,7 +320,15 @@ export AI_MODE=auto           # 不设默认 report
 | `log/events/`（NDJSON） | 历史事件 | 可备份；丢了历史页/归因重来 |
 | `gateway/engine/cockpit.db` | 通知/事件缓存 | 可从 NDJSON 重建，低优先 |
 
-### 3.3 已知边界（诚实清单）
+### 3.3 磁盘上限
+
+事件默认保留 **30 天**，gateway 启动时跑一次清理、之后每 6 小时一次，
+覆盖 tap 的事件目录、gateway 镜像目录和 SQLite `events` 表。
+SQLite 已切 WAL（读写不互相阻塞）。用 `OAS_RETENTION_DAYS` 可调。
+
+细节与四条安全约束（尤其是「只删 `*.ndjson`、绝不碰 `seq`」）见 `DEPLOY.md §11`。
+
+### 3.4 已知边界（诚实清单）
 
 - 未做过**真实对局**的端到端验证 —— 所有验证基于 Docker + 日志回放
 - AI 托管未用真实 key 全流程测过（fake 端点测过判定链路）

@@ -2,11 +2,12 @@ import asyncio, json, time, uuid
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
 
-from engine.store import init_db, append_event, DB
+from engine.store import init_db, append_event, DB, NDJSON_DIR
 from engine.tap import tail_loop
+from engine import retention
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
@@ -34,6 +35,11 @@ TICK = {"n":37}
 # 没有任何预置/演示账号：假账号会让人以为引擎真的在跑。
 ACCOUNTS: dict[str, dict] = {}
 CLIENTS: list[WebSocket] = []
+
+# 事件留存天数。默认 30 而不是 TASKS.md 写的 14：
+# attribution.LOOKBACK_DAYS=30，14 天会静默缩短「上次这样修好了」的样本窗口。
+RETENTION_DAYS = int(_os.environ.get("OAS_RETENTION_DAYS", str(retention.DEFAULT_RETENTION_DAYS))
+                     or retention.DEFAULT_RETENTION_DAYS)
 
 
 def discover_accounts():
@@ -136,13 +142,22 @@ async def startup():
     # 探测本机能力：界面据此隐藏不可用按钮
     ENV = env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"))
-    print(f"[env] capabilities = {ENV.get('capabilities')}")
+    print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
     restore_seq()
     if EVENT_ROOT is not None:
-        print(f"[tap] tailing {EVENT_ROOT}")
+        print(f"[tap] tailing {EVENT_ROOT}", flush=True)
         asyncio.create_task(tail_loop(EVENT_ROOT, on_tap_event))
     else:
-        print("[tap] 未设置 OAS_EVENT_ROOT -> 不读事件（界面保持空）")
+        print("[tap] 未设置 OAS_EVENT_ROOT -> 不读事件（界面保持空）", flush=True)
+
+    # 事件留存：定期清理过期 NDJSON + DB 行（TASKS.md 承诺但一直没实现）。
+    # 两个根都清：tap 的权威事件目录 + gateway 自己的镜像目录。
+    print(f"[retention] 保留 {RETENTION_DAYS} 天（OAS_RETENTION_DAYS 可调）", flush=True)
+    asyncio.create_task(retention.retention_loop(
+        roots=[p for p in (EVENT_ROOT, NDJSON_DIR) if p is not None],
+        db_path=DB,
+        days=RETENTION_DAYS,
+    ))
 
 
 async def on_tap_event(acc: str, evt: dict):
@@ -1130,14 +1145,30 @@ async def stream(ws:WebSocket):
 # serve built frontend if present
 # gateway/main.py -> 仓库根 = parents[1]
 FRONT = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+_NOT_BUILT = {
+    "status": "gateway ok, frontend not built",
+    "hint": "web/dist 不存在：生产模式先执行 cd web && npm run build",
+    "dev": "开发模式：./scripts/dev.sh 然后访问 http://localhost:3999/",
+    "docs": "/docs",
+}
+
 if FRONT.exists():
     app.mount("/app", StaticFiles(directory=str(FRONT), html=True), name="app")
+else:
+    # 之前没构建时 /app 直接 404，没有任何解释 —— 用户会以为部署挂了。
+    # 这里给一条可执行的提示（{rest:path} 接住所有子路径）。
+    @app.get("/app")
+    @app.get("/app/{rest:path}")
+    async def app_not_built(rest: str = ""):
+        return JSONResponse(status_code=503, content=_NOT_BUILT)
 
 @app.get("/")
 async def root():
     idx = FRONT / "index.html"
     if idx.exists(): return FileResponse(str(idx))
-    return {"status":"gateway ok","docs":"/docs"}
+    # 保持 200：别把 "/" 变成 5xx 让健康检查误报；但把原因写清楚。
+    return JSONResponse(content=_NOT_BUILT)
 
 if __name__=="__main__":
     import uvicorn
