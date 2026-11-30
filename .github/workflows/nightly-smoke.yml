@@ -3,11 +3,15 @@ name: Nightly Smoke
 # 目的：PR 上的 CI 只跑单元测试（秒级），**不验证「OAS 真的能跑起来」**。
 # 这个 workflow 用真实 OAS 容器跑一遍，确认 tap 能产出事件。
 #
-# 为什么只在 nightly：OAS 镜像 1.14GB，每次 PR 都构建太贵。
+# ⚠️ 已关闭定时触发：本仓库是私有的，Actions 分钟数有额度，
+#    而这个 job 要构建 1.14GB 的 OAS 镜像，跑一次很贵。
+#    需要时手动触发即可（Actions 页面 → Run workflow）。
+#
+# 想恢复定时：取消下面 schedule 的注释，并把 cron 改成你需要的时间。
 
 on:
-  schedule:
-    - cron: '0 18 * * *'      # UTC 18:00 = 北京时间 02:00
+  # schedule:
+  #   - cron: '0 18 * * *'    # UTC 18:00 = 北京时间 02:00
   workflow_dispatch:
 
 jobs:
