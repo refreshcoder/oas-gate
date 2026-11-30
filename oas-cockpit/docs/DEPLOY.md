@@ -380,3 +380,56 @@ tap 靠固定日志文本识别事件。上游如果改了格式，**合并能�
 ```bash
 ./scripts/tests-sync-upstream.sh    # 11 项防护断言（不联网、不改仓库）
 ```
+
+
+---
+
+## 十、CI
+
+`.github/workflows/ci.yml` 四个并行 job，总共约 5 分钟：
+
+| job | 环境 | 内容 |
+|---|---|---|
+| `gateway` | Python 3.13 | 14 个 `tests_*.py` + submodule 指针校验 |
+| `tap` | Python 3.10 / 3.13 矩阵 | 解析器测试（纯 stdlib，确保不用新语法） |
+| `web` | Node 20 | `npm ci` + 9 组逻辑测试 + `vite build` |
+| `scripts` | — | 仓库防护脚本自检 |
+
+本地与 CI 跑**同一条命令**，避免「我这儿能过」：
+
+```bash
+./scripts/test-all.sh           # 全部
+./scripts/test-all.sh gateway   # 单个 job
+```
+
+### 关于 submodule 凭据
+
+`vendor/oas` 指向 `refreshcoder/OnmyojiAutoScript`，它**是公开仓库**，
+匿名 HTTPS 即可检出，**不需要配 PAT**。
+
+如果将来把它改成私有，CI 的 checkout 步骤会失败并打印提示，届时需要：
+1. 建一个带 `repo` 权限的 Personal Access Token
+2. 加到仓库 Secrets，名字任意（如 `SUBMODULE_PAT`）
+3. 在 checkout 前把 HTTPS 改写成带 token 的形式：
+
+```bash
+git config --global url."https://x-access-token:${TOKEN}@github.com/".insteadOf "https://github.com/"
+```
+
+### nightly 冒烟
+
+`nightly-smoke.yml` 每天 02:00（北京时间）跑一次真实 OAS 容器，
+验证 tap 确实能产出事件。只在 schedule/dispatch 触发 ——
+OAS 镜像 1.14GB，每次 PR 都构建太贵。
+
+### 本地模拟 CI
+
+想在不推送的情况下验证 CI 会不会过：
+
+```bash
+git clone --recursive <repo> /tmp/ci_sim
+cd /tmp/ci_sim && python3 -m venv gateway/.venv \
+  && gateway/.venv/bin/pip install -q -r gateway/requirements.txt \
+  && ./scripts/test-all.sh gateway
+cd web && npm ci && cd .. && ./scripts/test-all.sh web
+```
