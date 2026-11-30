@@ -60,6 +60,8 @@ cd oas-cockpit
 git submodule update --init --recursive
 ```
 
+> 📖 **完整部署与使用手册**：`oas-cockpit/docs/GUIDE.md`（从零安装到每个界面的操作说明）
+
 > 首次启动时账号列表是**空的**——账号从你自己的 OAS `config/*.json` 自动发现。
 > 空状态页有「用向导创建」按钮，也可以先用 OAS 自己建一个。
 
