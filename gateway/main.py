@@ -159,6 +159,18 @@ async def on_tap_event(acc: str, evt: dict):
     if t == "state.changed":
         ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
         ACCOUNTS[acc]["state"] = d.get("to", ACCOUNTS[acc]["state"])
+        # 状态迁移历史（UI-SPEC §4.2 的「状态迁移（最近 5 次）」卡片）。
+        # 之前前端有渲染循环但服务端从不提供数据，卡片永远空白。
+        rt_tr = _project(acc)
+        trs = rt_tr.setdefault("transitions", [])
+        trs.append({
+            "t": (evt.get("ts") or "")[11:19] or "—",
+            "from": d.get("from") or "—",
+            "to": d.get("to") or "—",
+            "by": d.get("by") or "—",
+            "why": d.get("reason") or "",
+        })
+        del trs[:-5]
     elif t == "error":
         # 引擎报错：契约里 NEEDS_HUMAN 类错误必须让账号进入需处理态，
         # 否则前端看不到处方卡片（错误就白报了）
@@ -404,6 +416,8 @@ def _snapshot_account(aid: str, a: dict) -> dict:
         "queue": rt["queue"],
         "issue": _issue_with_hint(aid, issue),
         "health": _health(aid, rt),
+        # 状态迁移（最近 5 次，新的在前）
+        "transitions": list(reversed((rt.get("transitions") or [])[-5:])),
     }
 
 

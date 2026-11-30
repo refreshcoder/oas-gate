@@ -55,13 +55,18 @@ export function createStream() {
         ? { ...(prev?.current ?? { task: '—', step: '等待事件', progress: 0, startedAt: 0 }), ...s.current }
         : prev?.current ?? { task: '—', step: '等待事件', progress: 0, startedAt: 0 },
       queue: s.queue ?? prev?.queue ?? [],
-      next: prev?.next ?? { task: '—', at: '—' },
-      // 服务端有就用服务端的（概览页健康卡片），没有才退回本地缓存
+      next: s.next ?? prev?.next ?? { task: '—', at: '—' },
+      // ── 以下字段必须**优先用服务端值** ──
+      // 曾经写 `prev?.x ?? []`，服务端给了也全被丢掉，导致：
+      //   health 卡片永远空白、transitions 永远空、日志页无内容。
+      // 规则：服务端有就用服务端的，没有才退回本地缓存。
       health: s.health ?? prev?.health ?? [],
-      transitions: prev?.transitions ?? [],
+      transitions: s.transitions ?? prev?.transitions ?? [],
+      // logs 由实时事件流（store.logLines）提供，不走快照
       logs: prev?.logs ?? [],
       schedule: s.schedule ?? prev?.schedule ?? [],
       stats: s.stats ?? prev?.stats ?? { done: 0, ok: 0, fail: 0, avg: '—' },
+      // history 属于「历史页」，由 HistoryPanel 自己拉，不在账号快照里
       history: prev?.history ?? [],
       issue: s.issue !== undefined ? s.issue : prev?.issue,
     };

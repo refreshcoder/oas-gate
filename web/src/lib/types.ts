@@ -11,9 +11,11 @@ export interface Account {
   next:{task:string;at:string};
   health:[string,string,string][];
   transitions:{t:string;from:string;to:string;by:string;why:string}[];
+  /** 实时日志流（不在快照里，由 store.logLines 提供） */
   logs:LogLine[];
   schedule:{task:string;s:string;e:string;st:string}[];
   stats:{done:number;ok:number;fail:number;avg:string};
+  /** 历史页自取，不在账号快照里 */
   history:{d:string;task:string;r:string;dur:string;why?:string}[];
   issue?:{
     code:string; title:string; desc:string; actions?:string[];
@@ -21,5 +23,4 @@ export interface Account {
     /** 历史归因：上次哪个动作修好了（样本不足时不存在） */
     history_hint?:{text:string; action:string; tried:number; resolved:number; rate:number};
   };
-  queuePos?:number; queueEta?:string;
 }
