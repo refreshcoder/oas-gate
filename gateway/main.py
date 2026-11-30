@@ -359,32 +359,96 @@ async def post_notifications_dismiss(payload: dict = Body(default={})):
     return {"dismissed": n}
 
 
+def _snapshot_account(aid: str, a: dict) -> dict:
+    """账号的完整投影，**WS snapshot 与 REST 共用**，防止两处字段漂移。"""
+    rt = _project(aid)
+    le = rt.get("last_error")
+    issue = None
+    if le:
+        code = le.get("code") or "UNKNOWN"
+        issue = {
+            "code": code,
+            "title": issue_text.title(code),
+            "desc": issue_text.describe(code, le),
+            "actions": le.get("actions") or [],
+            "has_screenshot": bool(le.get("screen_dir")),
+            "at": le.get("at"),
+        }
+    return {
+        **a,
+        "state": a["state"],
+        # SEQ.get：账号可能是自动发现的、还没有任何事件，用 [] 会 KeyError
+        "last_seq": SEQ.get(aid, 0),
+        "current": rt["current"],
+        "stats": rt["stats"],
+        "schedule": rt["schedule"],
+        "queue": rt["queue"],
+        "issue": issue,
+        "health": _health(aid, rt),
+    }
+
+
+def _rel_time(iso: str | None) -> str:
+    """把 ISO 时间转成「· 3 分钟前」。解析失败返回空串。"""
+    if not iso:
+        return ""
+    try:
+        from datetime import datetime as _dt, timezone as _tz
+        t = _dt.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=_tz.utc)
+        delta = (_dt.now(_tz.utc) - t).total_seconds()
+        if delta < 0:
+            return ""
+        if delta < 60:
+            return " · 刚刚"
+        if delta < 3600:
+            return f" · {int(delta // 60)} 分钟前"
+        if delta < 86400:
+            return f" · {int(delta // 3600)} 小时前"
+        return f" · {int(delta // 86400)} 天前"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _health(aid: str, rt: dict) -> list[list[str]]:
+    """概览页「健康」卡片。
+
+    **只返回真正算得出的指标**。UI-SPEC 原本还有「游戏连接」「模拟器响应」，
+    那需要设备层耗时数据，tap 目前不采集 —— 与其编一个数，不如不显示。
+    返回 [标签, 值, 状态]，状态 ∈ ok|warn|dim。
+    """
+    rows: list[list[str]] = []
+
+    # 今日成功率（来自已落库的 task.finished）
+    try:
+        st = daily_stats(aid, days=1)
+        total = sum(t["ok"] + t["fail"] for t in st["tasks"])
+        ok = sum(t["ok"] for t in st["tasks"])
+        if total:
+            pct = round(ok / total * 100, 1)
+            rows.append(["今日成功率", f"{pct}%", "ok" if pct >= 80 else "warn"])
+        else:
+            rows.append(["今日成功率", "—", "dim"])
+    except Exception:  # noqa: BLE001
+        rows.append(["今日成功率", "—", "dim"])
+
+    done = int((rt.get("stats") or {}).get("done") or 0)
+    rows.append(["今日完成", f"{done} 项", "ok" if done else "dim"])
+
+    le = rt.get("last_error")
+    if le and le.get("code"):
+        rows.append(["上次失败", f"{issue_text.title(le['code'])}{_rel_time(le.get('at'))}", "warn"])
+    else:
+        rows.append(["上次失败", "—", "dim"])
+
+    return rows
+
+
 @app.get("/api/accounts")
 async def list_accounts():
-    out=[]
-    for aid,a in ACCOUNTS.items():
-        rt = _project(aid)
-        # last_error 必须透传：前端靠它渲染处方卡片（错误码 + 候选动作 + 截图）
-        le = rt.get("last_error")
-        issue = None
-        if le:
-            # 字段名对齐前端 types.ts 的 issue?:{code,title,desc}
-            # title=现象（人话），desc=原因+影响，见 engine/issue_text.py。
-            # hint 原文仍留在事件里，日志页可看。
-            code = le.get("code") or "UNKNOWN"
-            issue = {
-                "code": code,
-                "title": issue_text.title(code),
-                "desc": issue_text.describe(code, le),
-                "actions": le.get("actions") or [],
-                "has_screenshot": bool(le.get("screen_dir")),
-                "at": le.get("at"),
-            }
-        out.append({**a, "state": a["state"], "last_seq": SEQ.get(aid, 0),
-                    "current": rt["current"], "stats": rt["stats"],
-                    "schedule": rt["schedule"], "queue": rt["queue"],
-                    "issue": issue})
-    return out
+    return [_snapshot_account(aid, a) for aid, a in ACCOUNTS.items()]
+
 
 START_READY_TIMEOUT = 30.0
 
@@ -939,13 +1003,9 @@ async def stream(ws:WebSocket):
     CLIENTS.append(ws)
     # snapshot
     await ws.send_json({"type":"snapshot","v":1,"server_time":now_iso(),
-        "accounts":[{"id":k,"name":v["name"],"emu":v.get("emu",""),"state":v["state"],
-                     "last_seq":SEQ[k],
-                     # 契约 §4：snapshot 应带全量投影，否则刷新后时间轴/统计会丢
-                     "current":_project(k)["current"],
-                     "stats":_project(k)["stats"],
-                     "schedule":_project(k)["schedule"],
-                     "queue":_project(k)["queue"]} for k,v in ACCOUNTS.items()],
+        # 契约 §4：snapshot 必须带**全量投影**，否则刷新后时间轴/统计/处方会丢。
+        # 这里与 GET /api/accounts 用同一套字段，避免两处不一致。
+        "accounts":[_snapshot_account(k, v) for k, v in ACCOUNTS.items()],
         "events":{},
         # 真实环境探测，不再硬编码（见 engine/env_probe.py）
         **ENV})

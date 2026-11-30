@@ -687,10 +687,15 @@
             <aside class="space-y-4">
               <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
                 <div class="text-[12px] text-[var(--dim2)] mb-2">健康</div>
+                {#if acc.health.length === 0}
+                  <div class="text-[12px] text-[var(--dim2)]">还没有运行记录</div>
+                {/if}
                 {#each acc.health as h}
                   <div class="flex items-center justify-between text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                     <span class="text-[var(--dim)]">{h[0]}</span>
-                    <span class="font-mono {h[2]==='ok'?'text-[var(--green)]':'text-[var(--amber)]'}">{h[1]}</span>
+                    <span class="font-mono {h[2]==='ok' ? 'text-[var(--green)]'
+                      : h[2]==='dim' ? 'text-[var(--dim2)]'
+                      : 'text-[var(--amber)]'}">{h[1]}</span>
                   </div>
                 {/each}
               </div>

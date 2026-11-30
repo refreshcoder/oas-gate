@@ -56,7 +56,8 @@ export function createStream() {
         : prev?.current ?? { task: '—', step: '等待事件', progress: 0, startedAt: 0 },
       queue: s.queue ?? prev?.queue ?? [],
       next: prev?.next ?? { task: '—', at: '—' },
-      health: prev?.health ?? [],
+      // 服务端有就用服务端的（概览页健康卡片），没有才退回本地缓存
+      health: s.health ?? prev?.health ?? [],
       transitions: prev?.transitions ?? [],
       logs: prev?.logs ?? [],
       schedule: s.schedule ?? prev?.schedule ?? [],
