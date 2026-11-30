@@ -29,6 +29,22 @@ PROCESS_ACTIONS: dict[str, str] = {
     "stop_today": "stop",
 }
 
+# 动作的中文名：**单一来源**。
+# 前端 notifications.ts、AI prompt、归因文案都从这里对（前端有自己的一份镜像，
+# 改这里时记得同步 web/src/lib/notifications.ts 的 ACTION_LABELS）。
+ACTION_LABELS: dict[str, str] = {
+    "reconnect": "重连模拟器",
+    "retry": "重试",
+    "resume": "继续",
+    "restart_game": "重启游戏",
+    "restart_emulator": "重启模拟器",
+    "open_emulator": "打开模拟器",
+    "skip": "跳过本次",
+    "stop_today": "今天停用",
+    "view_screenshot": "看截图",
+}
+
+
 # 不是执行动作，或需要能力之外的动作 -> 人话说明
 NON_EXECUTABLE: dict[str, str] = {
     "view_screenshot": "这是查看证据的动作，不需要执行；请打开日志与截图",

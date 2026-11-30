@@ -16,6 +16,7 @@ from engine.history import list_runs, daily_stats
 from engine import notifications as NOTIF
 from engine import env_probe
 from engine import issue_text
+from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
@@ -337,6 +338,24 @@ async def get_env(refresh: bool = False):
                            refresh=refresh)
 
 
+@app.get("/api/accounts/{aid}/attribution")
+async def get_attribution(aid: str, code: str | None = None):
+    """动作归因：该账号在该错误码下，哪个动作历史上最有效。
+
+    判定标准见 engine/attribution.py —— `action.result.ok` 不算修好，
+    还要求之后 30 分钟内同一错误码不再出现。
+    """
+    _acc_or_404(aid)
+    rt = _project(aid)
+    target = code or (rt.get("last_error") or {}).get("code")
+    if not target:
+        return {"code": None, "best": None, "stats": {}}
+    hist = attribution.action_history(aid, target)
+    hist["code"] = target
+    hist["min_samples"] = attribution.MIN_SAMPLES
+    return hist
+
+
 @app.get("/api/notifications")
 async def get_notifications(include_dismissed: bool = False):
     """需决策项（契约 §5）。从 error 事件聚合，已读/忽略状态持久化在 SQLite。"""
@@ -383,9 +402,24 @@ def _snapshot_account(aid: str, a: dict) -> dict:
         "stats": rt["stats"],
         "schedule": rt["schedule"],
         "queue": rt["queue"],
-        "issue": issue,
+        "issue": _issue_with_hint(aid, issue),
         "health": _health(aid, rt),
     }
+
+
+def _issue_with_hint(aid: str, issue: dict | None) -> dict | None:
+    """给处方补上「上次这样修好了」的归因建议（样本不足则不加）。"""
+    if not issue:
+        return issue
+    try:
+        text = attribution.suggestion_text(aid, issue["code"])
+        hist = attribution.action_history(aid, issue["code"])
+        best = hist.get("best")
+    except Exception:  # noqa: BLE001
+        return issue
+    if not text or not best:
+        return issue
+    return {**issue, "history_hint": {"text": text, **best}}
 
 
 def _rel_time(iso: str | None) -> str:

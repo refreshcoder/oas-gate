@@ -671,6 +671,16 @@
                           : runAction(acc.id, acc.name, act.id, acc.issue?.title ?? ''))}
                       >{isPending(acc?.id ?? '') === `${act.label}…` ? `${act.label}中…` : act.label}</button>
                     {/each}
+
+                    {#if acc.issue.history_hint}
+                      <!-- 第 4 个动作：基于历史归因。样本不足时后端不给这个字段 -->
+                      <button
+                        title="按历史记录，这个动作最可能解决当前问题"
+                        class="text-[12px] px-3 py-1.5 rounded-md border border-dashed border-[var(--violet)]/50 text-[var(--violet)] disabled:opacity-40"
+                        disabled={!stream.canControl || !stream.writable}
+                        onclick={() => runAction(acc.id, acc.name, acc.issue!.history_hint!.action, '按历史建议处置')}
+                      >{acc.issue.history_hint.text}</button>
+                    {/if}
                   </div>
                 </div>
               {/if}
