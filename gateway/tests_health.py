@@ -22,7 +22,7 @@ def test_health_has_three_rows():
     import main
     rows = main._health("nonexistent-acc", {})
     labels = [r[0] for r in rows]
-    assert labels == ["今日成功率", "今日完成", "上次失败"], labels
+    assert labels == ["游戏连接", "模拟器响应", "今日成功率", "今日完成", "上次失败"], labels
     # 无数据时不能是错误态
     for r in rows:
         assert len(r) == 3
@@ -64,6 +64,58 @@ def test_snapshot_unknown_account_no_keyerror():
     a = {"id": "brand-new", "name": "新账号", "emu": "", "state": "IDLE"}
     snap = main._snapshot_account("brand-new", a)
     assert snap["last_seq"] == 0
+
+
+def _iso_ago(minutes: int) -> str:
+    from datetime import datetime, timezone, timedelta
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+
+
+def test_game_running_ok():
+    import main
+    rows = main._health("x", {"device": {"package": "com.netease.onmyoji", "game_running": True}})
+    row = [r for r in rows if r[0] == "游戏连接"][0]
+    assert row[1] == "正常" and row[2] == "ok", row
+
+
+def test_game_not_running():
+    import main
+    rows = main._health("x", {"device": {"package": "com.android.launcher3", "game_running": False}})
+    row = [r for r in rows if r[0] == "游戏连接"][0]
+    assert "未运行" in row[1] and row[2] == "warn", row
+    assert "launcher3" in row[1]
+
+
+def test_emulator_black_screen_recent():
+    """最近黑屏 -> 出图异常。"""
+    import main
+    rows = main._health("x", {"device": {"last_black_at": _iso_ago(3)}})
+    row = [r for r in rows if r[0] == "模拟器响应"][0]
+    assert "出图异常" in row[1] and row[2] == "warn", row
+
+
+def test_emulator_black_screen_stale():
+    """30 分钟前的黑屏不该一直挂着吓人。"""
+    import main
+    rows = main._health("x", {"device": {"last_black_at": _iso_ago(30)}})
+    row = [r for r in rows if r[0] == "模拟器响应"][0]
+    assert row[1] == "正常", row
+
+
+def test_emulator_adb_timeout_wins():
+    """adb 超时比黑屏更严重，优先展示。"""
+    import main
+    rows = main._health("x", {"device": {"last_black_at": _iso_ago(2),
+                                          "last_adb_at": _iso_ago(1)}})
+    row = [r for r in rows if r[0] == "模拟器响应"][0]
+    assert "adb" in row[1].lower(), row
+
+
+def test_no_device_data_placeholder():
+    import main
+    rows = main._health("x", {})
+    assert [r for r in rows if r[0] == "游戏连接"][0][2] == "dim"
+    assert [r for r in rows if r[0] == "模拟器响应"][0][2] == "dim"
 
 
 if __name__ == "__main__":

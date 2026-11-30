@@ -212,6 +212,24 @@ async def on_tap_event(acc: str, evt: dict):
         logs = rt.setdefault("recent_logs", [])
         logs.append({"level": d.get("level"), "text": d.get("text", "")})
         del logs[:-40]
+    elif t == "device.state":
+        # 设备健康信号（tap 侧已节流）。只存"最后一次"和"最近发生时间"，
+        # 不做窗口统计 —— 窗口在 _health() 里按需算，避免这里堆积状态。
+        dev = rt.setdefault("device", {})
+        kind = d.get("kind")
+        if kind == "package":
+            dev["package"] = d.get("package")
+            dev["game_running"] = bool(d.get("game_running"))
+            dev["package_at"] = evt.get("ts")
+        elif kind == "game_stopped":
+            dev["game_running"] = False
+            dev["game_stopped_at"] = evt.get("ts")
+        elif kind == "black_screen":
+            dev["last_black_at"] = evt.get("ts")
+            dev["black_count"] = int(dev.get("black_count") or 0) + 1
+        elif kind == "adb_timeout":
+            dev["last_adb_at"] = evt.get("ts")
+            dev["adb_count"] = int(dev.get("adb_count") or 0) + 1
     elif t == "task.started":
         rt["current"] = {"task": d.get("task", "—"), "step": "开始", "progress": 0.0}
     elif t == "task.step":
@@ -483,6 +501,46 @@ def _health(aid: str, rt: dict) -> list[list[str]]:
 
     done = int((rt.get("stats") or {}).get("done") or 0)
     rows.append(["今日完成", f"{done} 项", "ok" if done else "dim"])
+
+    # ── 游戏连接 ──
+    # 依据 tap 上报的 [Package_name]：前台是桌面 launcher 就说明游戏没在跑。
+    dev = rt.get("device") or {}
+    if "game_running" in dev:
+        if dev.get("game_running"):
+            rows.insert(0, ["游戏连接", "正常", "ok"])
+        else:
+            pkg = dev.get("package") or ""
+            # 包名能给就给（排查时有用），但不喧宾夺主
+            rows.insert(0, ["游戏连接", "未运行" + (f"（{pkg.split('.')[-1]}）" if pkg else ""), "warn"])
+    else:
+        rows.insert(0, ["游戏连接", "—", "dim"])
+
+    # ── 模拟器响应 ──
+    # 黑屏告警 = 截图全黑 = 模拟器息屏/无响应；adb 超时是更严重的同类问题。
+    # 只看最近 10 分钟：历史异常不该一直挂着吓人。
+    def _recent(key: str, minutes: int = 10) -> bool:
+        ts = dev.get(key)
+        if not ts:
+            return False
+        try:
+            from datetime import datetime as _dt, timezone as _tz, timedelta as _td
+            t = _dt.fromisoformat(str(ts).replace("Z", "+00:00"))
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=_tz.utc)
+            return (_dt.now(_tz.utc) - t) < _td(minutes=minutes)
+        except Exception:  # noqa: BLE001
+            return False
+
+    recent_black = _recent("last_black_at")
+    recent_adb = _recent("last_adb_at")
+    if recent_adb:
+        rows.insert(1, ["模拟器响应", "adb 超时", "warn"])
+    elif recent_black:
+        rows.insert(1, ["模拟器响应", "出图异常" + _rel_time(dev.get("last_black_at")), "warn"])
+    elif dev:
+        rows.insert(1, ["模拟器响应", "正常", "ok"])
+    else:
+        rows.insert(1, ["模拟器响应", "—", "dim"])
 
     le = rt.get("last_error")
     if le and le.get("code"):

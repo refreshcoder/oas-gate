@@ -184,6 +184,55 @@ def classify(level_name: str, msg: str) -> list[tuple[str, dict]]:
     return out
 
 
+# ---- 设备健康信号（真实日志里核实过频率）----
+#
+# 这些不是"错误"，而是设备层健康指标。来源与实测次数：
+#   [Package_name] com.android.launcher3        205 次  -> 游戏退回桌面
+#   Game not running                             53 次  -> 同上，更直接
+#   Received pure black screenshots ...        45040 次  -> 模拟器息屏/无响应
+#   AdbTimeout                                    5 次  -> adb 超时
+#
+# 只做**识别**，去重与节流在 hook 层（纯函数不该有状态）。
+_PKG = re.compile(r"^\[Package_name\]\s+(\S+)")
+_GAME_NOT_RUNNING = re.compile(r"Game not running", re.I)
+_BLACK_SCREEN = re.compile(r"pure black screenshots|Screenshot is pure black", re.I)
+_ADB_TIMEOUT = re.compile(r"AdbTimeout|\badb\b.*timeout", re.I)
+
+
+def match_device_signal(text: str) -> tuple[str, dict] | None:
+    """识别设备健康信号。返回 (kind, data) 或 None。
+
+    kind:
+      package        -> {"package": "com.netease.onmyoji"}
+      game_stopped   -> {}                     游戏不在了
+      black_screen   -> {}                     截图全黑（模拟器息屏）
+      adb_timeout    -> {}
+    """
+    raw = text or ""
+    m = _PKG.match(raw.strip())
+    if m:
+        return "package", {"package": m.group(1)}
+    if _BLACK_SCREEN.search(raw):
+        return "black_screen", {}
+    if _ADB_TIMEOUT.search(raw):
+        return "adb_timeout", {}
+    if _GAME_NOT_RUNNING.search(raw):
+        return "game_stopped", {}
+    return None
+
+
+def is_launcher_package(pkg: str | None) -> bool:
+    """桌面/系统包 —— 出现在前台说明游戏没在跑。
+
+    覆盖常见模拟器的 launcher：
+      com.android.launcher3 / com.miui.home / com.google.android.apps.nexuslauncher
+    """
+    p = (pkg or "").lower()
+    if not p:
+        return False
+    return ("launcher" in p) or p.endswith(".home") or "permissioncontroller" in p
+
+
 # 重试计数 / 状态码噪音：真实日志里这些占了 error 的一半以上
 _NOISE = [
     re.compile(r"^第\s*\[?\d+\]?\s*次.*失败"),      # 第[1]次检查寮收获,失败

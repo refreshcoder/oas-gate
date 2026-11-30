@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 import re
 
 from ..emitter import get_emitter
-from ..parsers.logs import classify, match_screen_dir, is_screen_dir_marker
+from ..parsers.logs import (classify, match_screen_dir, is_screen_dir_marker,
+                             match_device_signal, is_launcher_package)
 from ..parsers.steps import StepTracker
 
 # `<<< UI GOTO PAGE_MAIN >>>` 出现在 classify 输出的 log.text 里（rich 标签已剥）
@@ -36,6 +38,14 @@ def _format(msg, args) -> str:
             return "<unprintable>"
 
 
+# 设备信号节流：黑屏告警在故障时能 5 秒刷 20 多条，必须限流，
+# 否则一次息屏就能把事件流灌满。
+DEV_WARN_MIN_INTERVAL = 60.0
+_dev = {"last_pkg": None, "last_black": 0.0, "last_adb": 0.0,
+        # 累计计数交给 gateway 判断"最近 N 分钟有没有异常"，
+        # tap 只报"又发生了一次"，不自己算窗口。
+        }
+
 _state = {"task": None, "failed": False,
           # OAS 的错误截图目录。日志里先出现「保存详细错误...」标记行，
           # **下一行**才是路径，所以要留一个 pending 位。
@@ -49,6 +59,9 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
             text = _format(msg, args)
             em = get_emitter()
             if em.enabled and text:
+                # 设备健康信号（包名变化/黑屏/adb 超时）：先于 classify 处理，
+                # 且**不影响**该行继续作为 log 保留
+                _catch_device(text)
                 # 截图路径是独立的两行（标记行 + 路径行），先于 classify 处理
                 _catch_screen_dir(text)
                 for type_, data in classify(logging.getLevelName(level), text):
@@ -96,6 +109,43 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
         pass  # 埋点绝不影响引擎
     return _orig_log(self, level, msg, args, exc_info=exc_info, extra=extra,
                      stack_info=stack_info, stacklevel=stacklevel)
+
+
+def _catch_device(text: str):
+    """识别设备健康信号并按需发 device.state 事件（带节流）。
+
+    包名只在**变化时**发（每次都发会产生噪音）；
+    黑屏/adb 超时按 DEV_WARN_MIN_INTERVAL 节流。
+    """
+    sig = match_device_signal(text)
+    if not sig:
+        return
+    kind, data = sig
+
+    if kind == "package":
+        pkg = data.get("package")
+        if pkg == _dev["last_pkg"]:
+            return
+        _dev["last_pkg"] = pkg
+        payload = {"kind": "package", "package": pkg,
+                   "game_running": not is_launcher_package(pkg)}
+    elif kind == "game_stopped":
+        # 明确停止：即使包名没变也要报
+        payload = {"kind": "game_stopped", "game_running": False}
+    elif kind in ("black_screen", "adb_timeout"):
+        now = time.monotonic()
+        key = "last_black" if kind == "black_screen" else "last_adb"
+        if now - _dev[key] < DEV_WARN_MIN_INTERVAL:
+            return
+        _dev[key] = now
+        payload = {"kind": kind}
+    else:
+        return
+
+    em = get_emitter()
+    if not em.enabled:
+        return
+    em.emit("device.state", payload)
 
 
 def _catch_screen_dir(text: str):

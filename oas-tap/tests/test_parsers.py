@@ -223,6 +223,43 @@ def test_takeover_is_human_takeover_not_state_name():
     assert got and got[0]["code"] == "HUMAN_TAKEOVER", got
 
 
+def test_device_signals():
+    """设备健康信号识别（用真实日志原文）。
+
+    这些不是"错误"，而是设备层指标：
+      [Package_name] com.android.launcher3 -> 游戏退回桌面
+      Received pure black screenshots      -> 模拟器息屏/无响应
+    """
+    from oas_tap.parsers.logs import match_device_signal
+
+    cases = [
+        ('[Package_name] com.netease.onmyoji', 'package'),
+        ('[Package_name] com.android.launcher3', 'package'),
+        ('Game not running', 'game_stopped'),
+        ('Received pure black screenshots from emulator, color: (0.0, 0.0, 0.0)', 'black_screen'),
+        ('Screenshot is pure black, the emulator screen may be asleep', 'black_screen'),
+        ('AdbTimeout: shell dumpsys', 'adb_timeout'),
+    ]
+    for text, want in cases:
+        got = match_device_signal(text)
+        assert got and got[0] == want, (text, got)
+
+    # 普通日志不能误判
+    for text in ('UI GOTO PAGE_MAIN', '普通的一行', ''):
+        assert match_device_signal(text) is None, text
+
+
+def test_launcher_package():
+    from oas_tap.parsers.logs import is_launcher_package
+    assert is_launcher_package('com.android.launcher3')
+    assert is_launcher_package('com.miui.home')
+    assert is_launcher_package('com.android.permissioncontroller')
+    assert not is_launcher_package('com.netease.onmyoji')
+    assert not is_launcher_package('com.netease.gl')
+    assert not is_launcher_package(None)
+    assert not is_launcher_package('')
+
+
 if __name__ == "__main__":
     test_cases(); test_attr_not_mangled(); test_markup_stripped(); test_error_codes()
     test_fail3x_emits_state_change(); test_reader_merges_continuation()
@@ -234,4 +271,6 @@ if __name__ == "__main__":
     test_queue_hook_captures_schedule()
     test_device_errors_map_to_emulator_unreachable()
     test_takeover_is_human_takeover_not_state_name()
+    test_device_signals()
+    test_launcher_package()
     print(f"all {len(CASES)} cases + reader/noise assertions passed")
