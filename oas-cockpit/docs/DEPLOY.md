@@ -305,3 +305,78 @@ $OAS_PYTHON -c "import rich, cv2"     # 不报错才行
 
 探测结果缓存到进程结束。改了环境变量后需重启 gateway，
 或 `curl -X POST localhost:8765/api/env?refresh=1`。
+
+
+---
+
+## 九、上游同步
+
+OAS 依赖的是自维护 fork。分支结构刻意做成「镜像 + 定制」两层：
+
+```
+upstream(nearaura)/master  ──▶  refreshcoder/master     纯净镜像，只快进
+                                        │
+                                        └──▶ local-patches   自维护定制
+```
+
+**为什么 master 只允许快进**：它必须永远是上游的精确副本，这样
+
+- 上游更新零冲突（`--ff-only` 必定成功）
+- `git diff master local-patches` 精确展示"我改了什么"
+- 随时可丢弃定制、退回纯净上游
+
+### 一条命令同步
+
+```bash
+./scripts/sync-upstream.sh --check   # 只看有没有更新，不改任何东西
+./scripts/sync-upstream.sh           # 同步但不推送
+./scripts/sync-upstream.sh --push    # 同步并推送两个分支
+```
+
+脚本做的事：
+
+1. 干净性检查（只放行 `config/template.json` 这个运行时必改文件，切分支前先还原）
+2. `git fetch upstream`
+3. `master` **`--ff-only`** 到上游；有本地独有提交则中止
+4. 把 `master` 合进 `local-patches`
+5. **校验 tap 依赖的日志锚点**（见下）
+6. 跑解析器测试
+7. 可选：推送 + 更新 `scripts/oas-version.txt`
+
+**任何一步失败都立即停止，不会推送半成品。**
+
+### 锚点校验（最重要的一环）
+
+tap 靠固定日志文本识别事件。上游如果改了格式，**合并能成功但 tap 会静默失效** ——
+界面不再显示任务进度，且不报错。所以每次同步都强制校验：
+
+| 检查 | 位置 |
+|---|---|
+| `Scheduler: Start task` / `End task` | `script.py` |
+| `Request human takeover` | `script.py` |
+| `保存详细错误的日志和截图到路径` | `script.py` |
+| `func(config, state_queue, log_pipe_in)` 签名 | `module/server/script_process.py` |
+
+任一缺失 → 中止并提示改 `oas-tap/oas_tap/parsers/logs.py` 的正则。
+
+### 冲突处理原则
+
+上游与本地常出现「双方各修了同一个问题」。实测两次：
+
+| 文件 | 本地 | 上游 | 解法 |
+|---|---|---|---|
+| `tasks/Restart/assets.py` | `I_LOGIN_8_16` | `I_LOGIN_16` | 两个模板都保留 |
+| `tasks/Restart/login.py` | 认 `8_16` | 认 `16` | 三个都认 |
+
+**默认取向：两个都保留**，除非确认上游版本完全覆盖本地场景。
+
+### 自动化（可选）
+
+想完全不用管上游，加一个 GitHub Actions 定时任务跑
+`./scripts/sync-upstream.sh --push`。建议先手动跑几次、确认锚点校验没误报再上 CI。
+
+### 同步脚本的自测
+
+```bash
+./scripts/tests-sync-upstream.sh    # 11 项防护断言（不联网、不改仓库）
+```
