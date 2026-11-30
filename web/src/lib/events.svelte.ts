@@ -146,7 +146,8 @@ export function createStream() {
         ].slice(0, 20);
         break;
       case 'log':
-        logLines = [{ acc, t: clock, lv: d.level || 'info', text: d.text, task: '' }, ...logLines].slice(0, 500);
+        // task 由 tap 补上（按任务分组视图依赖它）；早期事件没有则为空
+        logLines = [{ acc, t: clock, lv: d.level || 'info', text: d.text, task: d.task || '' }, ...logLines].slice(0, 500);
         break;
     }
   }

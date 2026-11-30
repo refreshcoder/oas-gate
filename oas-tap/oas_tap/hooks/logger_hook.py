@@ -60,6 +60,10 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         _state["expect_screen_dir"] = False
                         _steps.reset(data.get("task"))
                     elif type_ == "log":
+                        # 给 log 事件补上当前任务名：前端「按任务分组」视图依赖它，
+                        # 否则所有日志都归到「系统」组，分组就没意义了。
+                        if _state["task"]:
+                            data = {**data, "task": _state["task"]}
                         # 任务进行中的 `<<< TITLE >>>` 聚合成 task.step。
                         # 注意：要用**原始文本**判断（classify 已剥掉 rich 标签和尖括号）
                         if _state["task"]:

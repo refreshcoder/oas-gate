@@ -14,6 +14,7 @@
   import ScreenshotViewer from './components/ScreenshotViewer.svelte';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
+  import { groupByTask, sortGroups } from './lib/loggroup';
   import {
     upsertNotification, markAllRead, dismiss, whenText, issueActions,
     type Notification,
@@ -416,6 +417,10 @@
   let logQ = $state('');
   let logLv = $state('ALL');
   let logFollow = $state(true);
+  /** 日志视图：按时间流水 / 按任务分组（UI-SPEC §4.4） */
+  let logView = $state<'time' | 'task'>('time');
+  /** 分组视图里展开了哪些任务 */
+  let openGroups = $state<Set<string>>(new Set());
 
   const tabs = ['overview','timeline','logs','config','history'] as const;
 </script>
@@ -889,8 +894,19 @@
           </div>
         {:else if r.tab === 'logs'}
           <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="flex items-center gap-2 mb-3">
-              <input class="flex-1 text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] outline-none focus:border-[var(--blue)]" placeholder="搜索日志…" bind:value={logQ} />
+            <div class="flex items-center gap-2 mb-3 flex-wrap">
+              <!-- 视图切换：segmented control（规格要求，不用下拉） -->
+              <div class="flex rounded-lg border border-[var(--line)] overflow-hidden shrink-0">
+                {#each [['time','按时间'],['task','按任务']] as [v, label]}
+                  <button class="text-[12px] px-2.5 py-1.5 {logView === v
+                    ? 'bg-[var(--panel2)] text-[var(--text)]'
+                    : 'text-[var(--dim2)] hover:text-[var(--dim)]'}"
+                    onclick={() => (logView = v)}
+                    aria-pressed={logView === v}
+                  >{label}</button>
+                {/each}
+              </div>
+              <input class="flex-1 min-w-[140px] text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] outline-none focus:border-[var(--blue)]" placeholder="搜索日志…" bind:value={logQ} />
               <select class="text-[12.5px] px-2 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)]" bind:value={logLv}>
                 {#each ['ALL','INFO','WARN','ERROR','DEBUG'] as lv}<option>{lv}</option>{/each}
               </select>
@@ -908,8 +924,57 @@
                 {/each}
               </div>
             {/if}
+            {#if logView === 'task'}
+              <!-- 按任务分组：先看"哪个任务有问题"，再展开细节 -->
+              {@const filteredLogs = liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ)))}
+              {@const groups = sortGroups(groupByTask(filteredLogs))}
+              <div class="space-y-1 max-h-[60vh] overflow-y-auto">
+                {#if groups.length === 0}
+                  <div class="text-[12px] text-[var(--dim2)] py-4 text-center">没有匹配的日志</div>
+                {/if}
+                {#each groups as g}
+                  {@const open = openGroups.has(g.task)}
+                  <div class="rounded-lg border border-[var(--line)] overflow-hidden">
+                    <button class="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--panel2)]"
+                      onclick={() => {
+                        const next = new Set(openGroups);
+                        if (open) next.delete(g.task); else next.add(g.task);
+                        openGroups = next;
+                      }}
+                      aria-expanded={open}>
+                      <span class="text-[var(--dim2)] text-[10px] w-3 shrink-0">{open ? '▾' : '▸'}</span>
+                      <span class="text-[12px] flex-1 min-w-0 truncate">{g.task}</span>
+                      {#if g.errors}
+                        <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--red)]/20 text-[var(--red)] shrink-0">{g.errors} 错</span>
+                      {/if}
+                      {#if g.warns}
+                        <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--amber)]/20 text-[var(--amber)] shrink-0">{g.warns} 警</span>
+                      {/if}
+                      <span class="text-[11px] font-mono text-[var(--dim2)] shrink-0">×{g.count}</span>
+                      <span class="text-[10.5px] font-mono text-[var(--dim2)] shrink-0 hidden sm:inline">{g.first}–{g.last}</span>
+                    </button>
+                    {#if open}
+                      <div class="border-t border-[var(--line)] px-2 py-1 space-y-0.5 bg-[var(--bg)]/40">
+                        {#each g.lines as l}
+                          <div class="flex flex-wrap gap-x-2 py-0.5">
+                            <span class="text-[11px] font-mono text-[var(--dim2)] w-14 shrink-0">{l.t}</span>
+                            <span class="w-10 shrink-0 text-[10.5px] {l.lv==='error'||l.lv==='critical'?'text-[var(--red)]':l.lv==='warn'||l.lv==='warning'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
+                            <span class="flex-1 min-w-0 text-[11.5px] font-mono break-words">{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}</span>
+                          </div>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {:else}
             <div class="font-mono text-[12px] space-y-0.5 max-h-[60vh] overflow-y-auto">
-              {#each acc.logs.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || l.task.includes(logQ))) as l}
+              {#if liveLines.length === 0}
+                <div class="text-[12px] text-[var(--dim2)] py-4 text-center">
+                  还没有日志。引擎运行时这里会实时显示。
+                </div>
+              {/if}
+              {#each liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ))) as l}
                 <!-- 小屏隐藏任务列（改为行内第二行），见 UI-SPEC §7 -->
                 <div class="flex flex-wrap gap-x-2 gap-y-0 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
                   <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
@@ -921,6 +986,7 @@
                 </div>
               {/each}
             </div>
+            {/if}
           </div>
         {:else if r.tab === 'config'}
           <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast}
