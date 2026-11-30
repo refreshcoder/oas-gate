@@ -7,7 +7,8 @@ const HTTP_BASE = API || (typeof location !== 'undefined' ? location.origin : 'h
 
 export type Conn = 'connecting' | 'online' | 'offline';
 
-interface SnapshotAcc { id: string; name: string; state: State; last_seq: number }
+/** WS snapshot / REST 都返回完整账号投影 + 同步用的 last_seq */
+interface SnapshotAcc extends Account { last_seq: number }
 
 export function createStream() {
   /**
@@ -180,17 +181,13 @@ export function createStream() {
         serverTime = msg.server_time;
         capabilities = msg.capabilities || [];
         envChecks = msg.checks || {};
-        (msg.accounts || []).forEach((s: any) => {
-          seqs[s.id] = s.last_seq ?? 0;
-          patchAcc(s.id, a => ({
-            ...a,
-            state: s.state || a.state,
-            // snapshot 带全量投影：刷新页面后时间轴/统计不能丢
-            current: s.current ? { ...a.current, ...s.current } : a.current,
-            stats: s.stats || a.stats,
-            schedule: Array.isArray(s.schedule) && s.schedule.length ? s.schedule : a.schedule,
-          }));
-        });
+        // 与 REST 走**同一个** mergeAccount。之前这里手写 patchAcc 只合并
+        // state/current/stats/schedule 四个字段，把 issue/health/transitions/queue
+        // 全丢了 —— 断线重连后处方卡片和健康面板会停在旧值。
+        // 这是「服务端给了但前端丢弃」的第四次，别再写第二套转换逻辑。
+        const list: SnapshotAcc[] = msg.accounts || [];
+        list.forEach((s) => { seqs[s.id] = s.last_seq ?? 0; });
+        accounts = list.map((s) => mergeAccount(s));
         if (syncedCount === 0 && msg.events) {
           const n = Object.values(msg.events).reduce((k: number, arr: any) => k + (arr?.length || 0), 0);
           if (n > 0) syncedCount = n as number;

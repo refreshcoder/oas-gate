@@ -1,0 +1,167 @@
+"""账号投影：把「服务端算好的展示数据」从 main.py 里独立出来。
+
+## 为什么抽出来
+
+`main.py` 曾长期把路由、全局状态、投影计算混在一个 1100+ 行的文件里。
+本轮之前因为一次字符串替换，把 `list_accounts` 到某个锚点之间的整段函数
+**全删了**（包括刚加的投影函数），靠重启才抓回来。
+
+这几个函数都是**纯计算**：给输入就算输出，不碰 `ACCOUNTS`/`SEQ`/`RUNTIME`
+这些全局可变状态。抽出来后：
+
+- 可以独立测试，不必 import main（不必起 FastAPI app / 建 DB）
+- 下次编辑路由时不会误删一大块展示逻辑
+- WS snapshot 与 REST 仍然共用同一个 `snapshot_account`，字段不会漂移
+
+## 依赖注入
+
+`rt`（`_project(aid)` 的结果）和 `seq` 由调用方传入 —— 这样本模块
+不需要知道 gateway 的全局状态长什么样。main.py 里保留一个薄包装负责取这两个值。
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from engine import attribution, issue_text
+from engine.history import daily_stats
+
+
+def rel_time(iso: str | None) -> str:
+    """把 ISO 时间转成「· 3 分钟前」。解析失败或未来时间返回空串。"""
+    if not iso:
+        return ""
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        delta = (datetime.now(timezone.utc) - t).total_seconds()
+        if delta < 0:
+            return ""
+        if delta < 60:
+            return " · 刚刚"
+        if delta < 3600:
+            return f" · {int(delta // 60)} 分钟前"
+        if delta < 86400:
+            return f" · {int(delta // 3600)} 小时前"
+        return f" · {int(delta // 86400)} 天前"
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def issue_with_hint(aid: str, issue: dict | None) -> dict | None:
+    """给处方补上「上次这样修好了」的归因建议（样本不足则不加）。"""
+    if not issue:
+        return issue
+    try:
+        text = attribution.suggestion_text(aid, issue["code"])
+        hist = attribution.action_history(aid, issue["code"])
+        best = hist.get("best")
+    except Exception:  # noqa: BLE001
+        return issue
+    if not text or not best:
+        return issue
+    return {**issue, "history_hint": {"text": text, **best}}
+
+
+def health(aid: str, rt: dict) -> list[list[str]]:
+    """概览页「健康」卡片，返回 [标签, 值, 状态]，状态 ∈ ok|warn|dim。
+
+    **只返回真正算得出的指标**。UI-SPEC 原本列了四行，其中「游戏连接」
+    「模拟器响应」最初因为误判「没有数据源」而缺行；后来在真实日志里
+    找到了现成信号（前台包名 / 黑屏告警 / adb 超时），才补齐为五行。
+    无数据时一律给 `—` + `dim`，绝不编一个数。
+    """
+    rows: list[list[str]] = []
+
+    # 今日成功率（来自已落库的 task.finished）
+    try:
+        st = daily_stats(aid, days=1)
+        total = sum(t["ok"] + t["fail"] for t in st["tasks"])
+        ok = sum(t["ok"] for t in st["tasks"])
+        if total:
+            pct = round(ok / total * 100, 1)
+            rows.append(["今日成功率", f"{pct}%", "ok" if pct >= 80 else "warn"])
+        else:
+            rows.append(["今日成功率", "—", "dim"])
+    except Exception:  # noqa: BLE001
+        rows.append(["今日成功率", "—", "dim"])
+
+    done = int((rt.get("stats") or {}).get("done") or 0)
+    rows.append(["今日完成", f"{done} 项", "ok" if done else "dim"])
+
+    # ── 游戏连接 ──
+    # 依据 tap 上报的 [Package_name]：前台是桌面 launcher 就说明游戏没在跑。
+    dev = rt.get("device") or {}
+    if "game_running" in dev:
+        if dev.get("game_running"):
+            rows.insert(0, ["游戏连接", "正常", "ok"])
+        else:
+            pkg = dev.get("package") or ""
+            rows.insert(0, ["游戏连接", "未运行" + (f"（{pkg.split('.')[-1]}）" if pkg else ""), "warn"])
+    else:
+        rows.insert(0, ["游戏连接", "—", "dim"])
+
+    # ── 模拟器响应 ──
+    # 黑屏告警 = 截图全黑 = 模拟器息屏/无响应；adb 超时是更严重的同类问题。
+    # 只看最近 10 分钟：历史异常不该一直挂着吓人。
+    def _recent(key: str, minutes: int = 10) -> bool:
+        ts = dev.get(key)
+        if not ts:
+            return False
+        try:
+            t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=timezone.utc)
+            return (datetime.now(timezone.utc) - t) < timedelta(minutes=minutes)
+        except Exception:  # noqa: BLE001
+            return False
+
+    if _recent("last_adb_at"):
+        rows.insert(1, ["模拟器响应", "adb 超时", "warn"])
+    elif _recent("last_black_at"):
+        rows.insert(1, ["模拟器响应", "出图异常" + rel_time(dev.get("last_black_at")), "warn"])
+    elif dev:
+        rows.insert(1, ["模拟器响应", "正常", "ok"])
+    else:
+        rows.insert(1, ["模拟器响应", "—", "dim"])
+
+    le = rt.get("last_error")
+    if le and le.get("code"):
+        rows.append(["上次失败", f"{issue_text.title(le['code'])}{rel_time(le.get('at'))}", "warn"])
+    else:
+        rows.append(["上次失败", "—", "dim"])
+
+    return rows
+
+
+def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
+    """账号的完整投影，**WS snapshot 与 REST 共用**，防止两处字段漂移。
+
+    `rt` = `_project(aid)` 的结果，`seq` = `SEQ.get(aid, 0)`。
+    账号可能是自动发现的、还没有任何事件，所以 seq 用 `.get` 而不是 `[]`。
+    """
+    le = rt.get("last_error")
+    issue = None
+    if le:
+        code = le.get("code") or "UNKNOWN"
+        issue = {
+            "code": code,
+            "title": issue_text.title(code),
+            "desc": issue_text.describe(code, le),
+            "actions": le.get("actions") or [],
+            "has_screenshot": bool(le.get("screen_dir")),
+            "at": le.get("at"),
+        }
+    return {
+        **a,
+        "state": a["state"],
+        "last_seq": seq,
+        "current": rt["current"],
+        "stats": rt["stats"],
+        "schedule": rt["schedule"],
+        "queue": rt["queue"],
+        "issue": issue_with_hint(aid, issue),
+        "health": health(aid, rt),
+        # 状态迁移（最近 5 次，新的在前）
+        "transitions": list(reversed((rt.get("transitions") or [])[-5:])),
+    }

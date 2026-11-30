@@ -8,6 +8,7 @@ from pathlib import Path
 from engine.store import init_db, append_event, DB, NDJSON_DIR
 from engine.tap import tail_loop
 from engine import retention
+from engine import projection
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
@@ -229,7 +230,7 @@ async def on_tap_event(acc: str, evt: dict):
         del logs[:-40]
     elif t == "device.state":
         # 设备健康信号（tap 侧已节流）。只存"最后一次"和"最近发生时间"，
-        # 不做窗口统计 —— 窗口在 _health() 里按需算，避免这里堆积状态。
+        # 不做窗口统计 —— 窗口在 projection.health() 里按需算，避免这里堆积状态。
         dev = rt.setdefault("device", {})
         kind = d.get("kind")
         if kind == "package":
@@ -424,146 +425,12 @@ async def post_notifications_dismiss(payload: dict = Body(default={})):
 
 
 def _snapshot_account(aid: str, a: dict) -> dict:
-    """账号的完整投影，**WS snapshot 与 REST 共用**，防止两处字段漂移。"""
-    rt = _project(aid)
-    le = rt.get("last_error")
-    issue = None
-    if le:
-        code = le.get("code") or "UNKNOWN"
-        issue = {
-            "code": code,
-            "title": issue_text.title(code),
-            "desc": issue_text.describe(code, le),
-            "actions": le.get("actions") or [],
-            "has_screenshot": bool(le.get("screen_dir")),
-            "at": le.get("at"),
-        }
-    return {
-        **a,
-        "state": a["state"],
-        # SEQ.get：账号可能是自动发现的、还没有任何事件，用 [] 会 KeyError
-        "last_seq": SEQ.get(aid, 0),
-        "current": rt["current"],
-        "stats": rt["stats"],
-        "schedule": rt["schedule"],
-        "queue": rt["queue"],
-        "issue": _issue_with_hint(aid, issue),
-        "health": _health(aid, rt),
-        # 状态迁移（最近 5 次，新的在前）
-        "transitions": list(reversed((rt.get("transitions") or [])[-5:])),
-    }
+    """账号投影的薄包装：取全局 rt/seq 后交给纯函数 engine.projection。
 
-
-def _issue_with_hint(aid: str, issue: dict | None) -> dict | None:
-    """给处方补上「上次这样修好了」的归因建议（样本不足则不加）。"""
-    if not issue:
-        return issue
-    try:
-        text = attribution.suggestion_text(aid, issue["code"])
-        hist = attribution.action_history(aid, issue["code"])
-        best = hist.get("best")
-    except Exception:  # noqa: BLE001
-        return issue
-    if not text or not best:
-        return issue
-    return {**issue, "history_hint": {"text": text, **best}}
-
-
-def _rel_time(iso: str | None) -> str:
-    """把 ISO 时间转成「· 3 分钟前」。解析失败返回空串。"""
-    if not iso:
-        return ""
-    try:
-        from datetime import datetime as _dt, timezone as _tz
-        t = _dt.fromisoformat(str(iso).replace("Z", "+00:00"))
-        if t.tzinfo is None:
-            t = t.replace(tzinfo=_tz.utc)
-        delta = (_dt.now(_tz.utc) - t).total_seconds()
-        if delta < 0:
-            return ""
-        if delta < 60:
-            return " · 刚刚"
-        if delta < 3600:
-            return f" · {int(delta // 60)} 分钟前"
-        if delta < 86400:
-            return f" · {int(delta // 3600)} 小时前"
-        return f" · {int(delta // 86400)} 天前"
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-def _health(aid: str, rt: dict) -> list[list[str]]:
-    """概览页「健康」卡片。
-
-    **只返回真正算得出的指标**。UI-SPEC 原本还有「游戏连接」「模拟器响应」，
-    那需要设备层耗时数据，tap 目前不采集 —— 与其编一个数，不如不显示。
-    返回 [标签, 值, 状态]，状态 ∈ ok|warn|dim。
+    WS snapshot 与 REST 都走这里，保证两处字段完全一致。
+    展示逻辑本身在 projection.py（可独立测试，不依赖 FastAPI / 全局状态）。
     """
-    rows: list[list[str]] = []
-
-    # 今日成功率（来自已落库的 task.finished）
-    try:
-        st = daily_stats(aid, days=1)
-        total = sum(t["ok"] + t["fail"] for t in st["tasks"])
-        ok = sum(t["ok"] for t in st["tasks"])
-        if total:
-            pct = round(ok / total * 100, 1)
-            rows.append(["今日成功率", f"{pct}%", "ok" if pct >= 80 else "warn"])
-        else:
-            rows.append(["今日成功率", "—", "dim"])
-    except Exception:  # noqa: BLE001
-        rows.append(["今日成功率", "—", "dim"])
-
-    done = int((rt.get("stats") or {}).get("done") or 0)
-    rows.append(["今日完成", f"{done} 项", "ok" if done else "dim"])
-
-    # ── 游戏连接 ──
-    # 依据 tap 上报的 [Package_name]：前台是桌面 launcher 就说明游戏没在跑。
-    dev = rt.get("device") or {}
-    if "game_running" in dev:
-        if dev.get("game_running"):
-            rows.insert(0, ["游戏连接", "正常", "ok"])
-        else:
-            pkg = dev.get("package") or ""
-            # 包名能给就给（排查时有用），但不喧宾夺主
-            rows.insert(0, ["游戏连接", "未运行" + (f"（{pkg.split('.')[-1]}）" if pkg else ""), "warn"])
-    else:
-        rows.insert(0, ["游戏连接", "—", "dim"])
-
-    # ── 模拟器响应 ──
-    # 黑屏告警 = 截图全黑 = 模拟器息屏/无响应；adb 超时是更严重的同类问题。
-    # 只看最近 10 分钟：历史异常不该一直挂着吓人。
-    def _recent(key: str, minutes: int = 10) -> bool:
-        ts = dev.get(key)
-        if not ts:
-            return False
-        try:
-            from datetime import datetime as _dt, timezone as _tz, timedelta as _td
-            t = _dt.fromisoformat(str(ts).replace("Z", "+00:00"))
-            if t.tzinfo is None:
-                t = t.replace(tzinfo=_tz.utc)
-            return (_dt.now(_tz.utc) - t) < _td(minutes=minutes)
-        except Exception:  # noqa: BLE001
-            return False
-
-    recent_black = _recent("last_black_at")
-    recent_adb = _recent("last_adb_at")
-    if recent_adb:
-        rows.insert(1, ["模拟器响应", "adb 超时", "warn"])
-    elif recent_black:
-        rows.insert(1, ["模拟器响应", "出图异常" + _rel_time(dev.get("last_black_at")), "warn"])
-    elif dev:
-        rows.insert(1, ["模拟器响应", "正常", "ok"])
-    else:
-        rows.insert(1, ["模拟器响应", "—", "dim"])
-
-    le = rt.get("last_error")
-    if le and le.get("code"):
-        rows.append(["上次失败", f"{issue_text.title(le['code'])}{_rel_time(le.get('at'))}", "warn"])
-    else:
-        rows.append(["上次失败", "—", "dim"])
-
-    return rows
+    return projection.snapshot_account(aid, a, _project(aid), SEQ.get(aid, 0))
 
 
 @app.get("/api/accounts")

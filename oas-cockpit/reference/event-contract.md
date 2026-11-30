@@ -159,8 +159,11 @@ gateway 收到后聚合进 `rt["device"]`，健康面板用它输出「游戏连
 }
 ```
 
-> `snapshot` 与 `GET /api/accounts` **共用同一个投影函数**（`_snapshot_account`），
+> `snapshot` 与 `GET /api/accounts` **共用同一个投影函数**
+> （`engine/projection.py` 的 `snapshot_account`，main.py 里只留取全局值的薄包装），
 > 字段不会漂移 —— 早期版本两处各写一份，导致 `issue`/`health` 刷新后消失。
+> 前端 WS snapshot 与 REST 也共用 `mergeAccount`（`web/tests/fields_test.mjs` 守住，
+> 防止再出现第二套手写合并逻辑）。
 > `issue.title` / `issue.desc` 由 `engine/issue_text.py` 按错误码生成中文
 > 「现象 + 原因 + 影响」，**不下发裸英文**（UI-SPEC §4.2）。
 
