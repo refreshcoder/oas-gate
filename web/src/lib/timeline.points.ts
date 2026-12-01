@@ -10,18 +10,31 @@ export interface Tick {
   lane: number;
   /** 文字向左展开（靠右边缘时） */
   flip: boolean;
+  /** 这个标记里合并了多少个事件（1 = 没合并） */
+  count: number;
+  /** 合并时最后一个事件的时刻，渲染成 `11:48–12:47` */
+  until?: string;
+  /** 桶内全部事件（tooltip 用；count===1 时就是 [block]） */
+  merged: Block[];
 }
 
 /**
- * 贪心分行：同一行内两个标记的横向间距 >= minGapPct 才允许共存。
+ * 时间轴轨道排布：把「某时刻的任务」分配到上下几行。
  *
- * 用百分比而不是像素，是因为窗口宽度随容器变化；按「标签大约占多少百分比」
- * 估一个保守值即可，宁可多分一行也不要文字叠在一起。
+ * **先聚合，再分道**。
+ *
+ * 旧实现只做贪心分行：每个点都要带上 `HH:MM + 任务名`（≈85px），挤不下就换一行。
+ * 实测：25 分钟里 35 条事件 → 24 行，整块屏变成一列竖排文字，13:00–16:00
+ * 大片空白反而什么也没说。窗口越短越惨。
+ *
+ * 现在同一个标签宽度内的连续事件合并成一个标记（`11:48–12:47 ×36`），
+ * 桶宽上限就是 `minGapPct`，所以标签永远不会互相压；分行数自然降到 1–3 行。
+ * 明细表仍然逐条列出全部事件，tooltip 也能展开，信息一点没丢。
  */
 export function layoutTicks(
   blocks: Block[],
   win: [number, number],
-  /** 标签大约占多少百分比（至少留这么多间隔才允许同行） */
+  /** 标签大约占多少百分比（既是分道间隔，也是聚合宽度） */
   minGapPct = 12,
   flipThreshold = 85,
 ): { ticks: Tick[]; lanes: number } {
@@ -29,14 +42,26 @@ export function layoutTicks(
     .filter((b) => Number.isFinite(toMin(b.s)))
     .sort((a, b) => toMin(a.s) - toMin(b.s));
 
-  // 每个 lane 已占用到哪（标签右边界）。标签宽度按 minGapPct 估算：
-  // 非 flip 向右伸展、flip 向左伸展。按「区间是否重叠」判断能否同行，
-  // 只看起点间隔是不够的 —— flip 标签向左伸展会压住前一个。
+  // 1) 聚合成桶：桶首到当前事件的跨度 < minGapPct 就继续合
+  const buckets: Block[][] = [];
+  let startX = -Infinity;
+  for (const b of sorted) {
+    const x = pct(toMin(b.s), win);
+    if (buckets.length && x - startX < minGapPct) {
+      buckets[buckets.length - 1].push(b);
+    } else {
+      buckets.push([b]);
+      startX = x;
+    }
+  }
+
+  // 2) 每个桶一个标记，按「标签能否共存」贪心分道
   const laneRight: number[] = [];
   const ticks: Tick[] = [];
 
-  for (const b of sorted) {
-    const x = pct(toMin(b.s), win);
+  for (const group of buckets) {
+    const head = group[0];
+    const x = pct(toMin(head.s), win);
     const flip = x > flipThreshold;
     const left = flip ? x - minGapPct : x;
     const right = flip ? x : x + minGapPct;
@@ -48,7 +73,15 @@ export function layoutTicks(
     } else {
       laneRight[lane] = right;
     }
-    ticks.push({ block: b, x, lane, flip });
+    ticks.push({
+      block: head,
+      x,
+      lane,
+      flip,
+      count: group.length,
+      until: group.length > 1 ? group[group.length - 1].s : undefined,
+      merged: group,
+    });
   }
 
   return { ticks, lanes: Math.max(1, laneRight.length) };
@@ -66,16 +99,15 @@ export function axisTicks(win: [number, number], stepMin: number): { min: number
 }
 
 /**
- * 按容器实际像素宽度推出「一行能放几个标签」，再换算成百分比间隔。
+ * 聚合宽度：一个标记（点点 + `11:48–12:47 ×36` 这种文字）大约占多少百分比。
  *
- * 固定 12% 在窄屏（~360px）只相当于 43px，两个「08:05 日常·小杂签到」
- * 必然重叠。所以间隔要跟随容器宽度走。
+ * 旧版本这玩意叫「分道间隔」：挤不下就换一行。实测 25 分钟 35 条 -> 24 行竖排，
+ * 所以现在它只决定**多宽的事件合进同一个标记**，不再决定行数。
+ * 因此下限可以放到 8%（宽屏不再浪费横向分辨率），上限 40% 防窄屏只剩一个点。
  */
-export function gapPctFor(containerPx: number, labelPx = 200): number {
-  // 200px ≈ "19:00 GoldYoukai" 这类长标签的实际宽度（含间距）。
-  // 之前用 150 偏小，长任务名会互相压住。
-  if (!containerPx || containerPx <= 0) return 20;
-  return Math.min(80, Math.max(20, (labelPx / containerPx) * 100));
+export function gapPctFor(containerPx: number, labelPx = 150): number {
+  if (!containerPx || containerPx <= 0) return 12;
+  return Math.min(40, Math.max(8, (labelPx / containerPx) * 100));
 }
 
 /** 窄屏只保留起始时刻（不显示任务名），避免挤成一团 */

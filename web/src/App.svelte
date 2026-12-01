@@ -373,6 +373,25 @@
     return 'bg-[var(--dim2)]';
   }
 
+  /** 聚合标记的代表色：一个桶里有失败就红，其次进行中 / 完成 / 计划 */
+  function worstSt(list: { st: string }[]): string {
+    if (list.some((b) => b.st === 'fail')) return 'fail';
+    if (list.some((b) => b.st === 'running')) return 'running';
+    if (list.some((b) => b.st === 'ok')) return 'ok';
+    if (list.some((b) => b.st === 'queued' || b.st === 'waiting')) return 'waiting';
+    return 'planned';
+  }
+
+  /** hover 展开聚合内容 —— 轴上合并、明细表逐条，信息不丢 */
+  function tickTitle(tk: { block: { task: string; s: string; st: string }; count?: number; until?: string; merged?: { s: string; task: string; st: string }[] }): string {
+    if (!tk.count || tk.count <= 1) {
+      return `${tk.block.task} · ${tk.block.s} · ${statusText(tk.block.st)}`;
+    }
+    const lines = (tk.merged ?? []).slice(0, 8).map((b) => `${b.s} ${b.task} ${statusText(b.st)}`);
+    if (tk.count > lines.length) lines.push(`…共 ${tk.count} 项`);
+    return `${tk.block.s}–${tk.until} 共 ${tk.count} 项\n` + lines.join('\n');
+  }
+
   // action.result 到达后清 pending 并提示真实结论
   $effect(() => {
     const list = stream.actionResults;
@@ -869,10 +888,12 @@
               {#each lay.ticks as tk}
                 <div class="absolute flex items-center gap-1 whitespace-nowrap text-[10.5px] leading-none"
                   style="left:{tk.x}%;top:{(4 + tk.lane * 20)}px;{tk.flip ? 'transform:translateX(-100%)' : ''}"
-                  title="{tk.block.task} · {tk.block.s} · {statusText(tk.block.st)}">
-                  <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotClass(tk.block.st)}"></span>
-                  <span class="font-mono text-[var(--dim2)]">{tk.block.s}</span>
-                  {#if !compact}
+                  title={tickTitle(tk)}>
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotClass(worstSt(tk.merged))}"></span>
+                  <span class="font-mono text-[var(--dim2)]">{tk.block.s}{tk.until ? `–${tk.until}` : ''}</span>
+                  {#if tk.count > 1}
+                    <span class="text-[var(--dim)]">×{tk.count}</span>
+                  {:else if !compact}
                     <span class="text-[var(--dim)] max-w-[150px] truncate">{tk.block.task}</span>
                   {/if}
                 </div>
@@ -887,7 +908,7 @@
               <span><i class="inline-block w-px h-2 bg-[var(--red)] mr-1"></i>当前时刻</span>
             </div>
             <div class="mt-1 text-[11.5px] text-[var(--dim2)]">
-              点击任一行可在日志中定位该任务 · 窗口外的任务见下方明细
+              点击任一行可在日志中定位该任务 · 轴上 <span class="font-mono">×N</span> 表示这段时间内执行了 N 次（逐条见下方明细）
             </div>
           </div>
 
