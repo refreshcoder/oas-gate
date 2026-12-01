@@ -68,6 +68,34 @@ def test_hotload_unreachable():
     assert "连不上" in r["checks"]["config_hotload"]["reason"]
 
 
+def test_hotload_ok_when_root_is_404():
+    """OAS 的 `/` 本来就是 404：探活必须打真实端点。
+
+    曾经探 `/`，结果一个完全可用的 OASX 被报成「引擎未连接」（HTTPError）。
+    """
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/script_menu" else 404)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        reset_cache()
+        r = probe(str(OAS), "python3", f"http://127.0.0.1:{srv.server_address[1]}", None)
+        assert r["checks"]["config_hotload"]["ok"] is True, r["checks"]["config_hotload"]
+        assert "config_hotload" in r["capabilities"]
+    finally:
+        srv.shutdown()
+        reset_cache()
+
+
 def test_resolve_python_absolute():
     p = _resolve_python("python3")
     assert os.path.isabs(p), p

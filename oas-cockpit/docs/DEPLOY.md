@@ -169,8 +169,17 @@ export OAS_SERVER_URL=http://127.0.0.1:22267   # OAS 的 WebUI 端口
 端口在你的 `config/deploy.yaml` 的 `WebuiPort` 里。它是 **OAS 自己的服务**，
 不是 gateway——需要你另外把 OAS 的 WebUI 起起来。
 
-调不通时会自动降级回写文件，并在返回里标明 `hotloaded: false`，前端 toast 也会
-提示「引擎未连接，需重启后生效」。
+⚠️ **OAS 跑在 macvlan 容器里时，宿主 ping 不通它的局域网地址**（实测 100% 丢包），
+所以 `OAS_SERVER_URL` 不能填 `192.168.x.x`。给容器额外挂一条内部桥（见
+`scripts/gateway.sh` 里的注释），填桥地址（如 `http://172.31.99.2:22267`）。
+
+连不上 OAS（端口不通/服务没起）时会降级回写文件，返回里标明 `hotloaded: false`，
+前端 toast 提示「引擎未连接，需重启后生效」。
+
+OAS **在线但明确拒绝**某个 key（返回 `false` / 4xx，通常是 schema key 与 OAS 的
+配置命名对不上）时**不降级**，直接 422 `HOTLOAD_REJECTED`：写文件只是把
+`Alas.Emulator.Serial` 当嵌套路径塞进 `config/*.json`，OAS 根本不读，等于往
+配置里写垃圾。
 
 ### ③ 进程启停
 

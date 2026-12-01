@@ -820,6 +820,19 @@ async def put_account_config(aid: str, payload: dict = Body(...)):
                 break            # OAS 不可用就不再逐条重试，整体降级
 
     got_oas = any(v == "oas" for v in hotload.values())
+    # OAS 在线、但明确拒了这些 key（多半是 schema key 与 ConfigModel 命名对不上）。
+    # 这时**绝不能**降级写文件：apply() 会把 "Alas.Emulator.Serial" 当成嵌套路径
+    # 塞进配置，而 OAS 根本不读那种结构 —— 等于往用户配置里写垃圾。
+    # 只有「连不上 OAS」才允许降级（离线场景）。
+    if not got_oas and hotload and not all(
+            str(v).startswith("fallback: 连不上") for v in hotload.values()):
+        raise HTTPException(status_code=422, detail={
+            "code": "HOTLOAD_REJECTED",
+            "message": f"OAS 拒绝了 {len(hotload)} 个字段，未写入配置文件",
+            "hint": "这些字段的 key 与 OAS 的配置命名对不上，写进去也无效",
+            "rejected": hotload,
+        })
+
     if not got_oas:
         # ② 降级：直接写文件（离线可用，但引擎需重启才感知）
         path.parent.mkdir(parents=True, exist_ok=True)

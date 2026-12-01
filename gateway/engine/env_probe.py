@@ -169,7 +169,9 @@ def probe(oas_root: str | None, oas_python: str, oas_server: str,
         p.config_hotload_reason = "未设置 OAS_SERVER_URL（改配置需重启生效）"
     else:
         try:
-            req = urllib.request.Request(oas_server.rstrip("/") + "/", method="GET")
+            # 探 `/script_menu` 而不是 `/`：OAS 的根路径本来就是 404，
+            # 用 `/` 判活会把一个完全可用的 OASX 误报成「引擎未连接」。
+            req = urllib.request.Request(oas_server.rstrip("/") + "/script_menu", method="GET")
             with urllib.request.urlopen(req, timeout=3) as r:
                 p.config_hotload = r.status < 500
                 if not p.config_hotload:

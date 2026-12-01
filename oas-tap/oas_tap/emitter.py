@@ -66,7 +66,10 @@ class Emitter:
     def __init__(self, log_dir: str | os.PathLike = "./log", account: str | None = None,
                  run: str | None = None, enabled: bool = True):
         self.log_dir = Path(log_dir)
-        self._account = account or os.environ.get("OAS_ACCOUNT") or None
+        # 显式指定的账号（构造参数 / 环境变量）：fork 后仍以它为准；
+        # 没指定则每次重新推断（见 _adopt_process）
+        self._account_hint = account or os.environ.get("OAS_ACCOUNT") or None
+        self._account = self._account_hint
         self.run_id = run or os.environ.get("OAS_RUN") or f"r-{uuid.uuid4().hex[:4]}"
         self.enabled = enabled
         self.pid = os.getpid()
@@ -80,9 +83,31 @@ class Emitter:
     @property
     def account(self) -> str:
         # 延迟解析：spawn 子进程在 sitecustomize 阶段还看不到 Process(name=...)
+        self._adopt_process()
         if self._account is None:
             self._account = _guess_account()
         return self._account
+
+    def _adopt_process(self):
+        """fork 出来的子进程必须重新认领身份。
+
+        OAS 用 multiprocessing.Process(name=config_name) 起每个账号
+        （module/server/script_process.py:52），Linux 默认 fork：子进程继承本单例，
+        pid 和账号都还是父进程的 —— 于是所有账号的事件写进父进程那个文件，
+        并全部标成父进程解析出的账号（argv 里 `--run` 的第一个）。
+        表现就是「另一个账号时间轴空白、这个账号混进了别人的任务」。
+        """
+        pid = os.getpid()
+        if pid == self.pid:
+            return
+        self.pid = pid
+        self._account = self._account_hint
+        # 父进程的句柄不能复用：丢掉后 _setup() 会按新 pid 另开自己的文件
+        self._fp = None
+        self._fp_date = None
+        self._seqfile = None
+        self._lockfile = None
+        self._ready = False
 
     # ---------- 路径 ----------
     def _acc_dir(self) -> Path:
@@ -155,6 +180,7 @@ class Emitter:
         if not self.enabled:
             return None
         try:
+            self._adopt_process()
             self._setup()
             seq = self._next_seq()
             evt = {
@@ -177,26 +203,41 @@ class Emitter:
             pass
 
 
+_MP_DEFAULT_NAMES = ("Process", "SpawnProcess", "ForkProcess", "ForkServerProcess")
+
+
+def _mp_name() -> str | None:
+    """multiprocessing 进程名；默认名（MainProcess / Process-1 …）不是账号，返回 None。"""
+    try:
+        import multiprocessing as mp
+        n = mp.current_process().name
+    except Exception:
+        return None
+    if not n or n == "MainProcess":
+        return None
+    if n.rsplit("-", 1)[0] in _MP_DEFAULT_NAMES:
+        return None
+    return n
+
+
 def _guess_account() -> str:
-    """无 OAS_ACCOUNT 时推断账号名。顺序：argv(server --run) → mp 进程名 → script.py 参数 → default。"""
+    """无 OAS_ACCOUNT 时推断账号名。顺序：mp 进程名 → argv(server --run) → script.py 参数 → default。
+
+    进程名必须排在 argv 之前：fork 出来的子进程 argv 还是父进程的
+    `server.py --run LEVEL MAVEL`，只有 Process(name=...) 认得出真实账号。
+    """
     import sys
+    n = _mp_name()
+    if n:
+        return n
     argv = sys.argv
-    for i, a in enumerate(argv):
-        if a in ("--run", "-r") and i + 1 < len(argv):
-            return os.path.splitext(os.path.basename(argv[i + 1]))[0]
-    # multiprocessing 子进程：名字由 Process(name=...) 决定；spawn 下可能尚未设置，
-    # 因此同时看 _MP_CTX / 环境变量
     for key in ("OAS_ACCOUNT", "OAS_TAP_ACCOUNT"):
         v = os.environ.get(key)
         if v:
             return v
-    try:
-        import multiprocessing as mp
-        n = mp.current_process().name
-        if n and n != "MainProcess":
-            return n
-    except Exception:
-        pass
+    for i, a in enumerate(argv):
+        if a in ("--run", "-r") and i + 1 < len(argv):
+            return os.path.splitext(os.path.basename(argv[i + 1]))[0]
     for i, a in enumerate(argv):
         if a.endswith("script.py") and i + 1 < len(argv):
             return os.path.splitext(os.path.basename(argv[i + 1]))[0]

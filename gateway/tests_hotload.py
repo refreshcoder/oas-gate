@@ -52,6 +52,41 @@ def test_push_rejects_bad_key():
     assert not ok and "格式" in msg, msg
 
 
+def test_push_uses_root_path():
+    """OAS 的 set-arg 路由在根路径（app.py 无 prefix）。
+
+    曾经写成 `/api/script/...`，对真实 OAS 稳定 404 —— 保存配置永远提示
+    「引擎未连接」，还降级去写坏配置文件。
+    """
+    import http.server
+    import threading
+
+    seen = {}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_PUT(self):
+            seen["path"] = self.path
+            body = b"true"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        ok, msg = push_to_oas(f"http://127.0.0.1:{srv.server_address[1]}", "LEVEL",
+                              "Alas.Optimization.ScreenshotInterval", 0.3, types="number")
+        assert ok, msg
+        assert seen["path"].startswith(
+            "/LEVEL/script/optimization/screenshot_interval/value?"), seen["path"]
+    finally:
+        srv.shutdown()
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

@@ -96,7 +96,10 @@ def push_to_oas(base_url: str, script_name: str, key: str, value, types: str = "
     task, group, argument = tri
 
     qs = urllib.parse.urlencode({"types": types, "value": _stringify(value)})
-    url = (f"{base_url.rstrip('/')}/api/script/"
+    # 路径是 `/{script_name}/{task}/{group}/{argument}/value`：不带 /api，也没有
+    # 字面的 `script` 段（script_name 自己就是配置名，task 才可能是 script）。
+    # 写错 → 对真实 OAS 稳定 404，表现为「保存后仍提示引擎未连接」。
+    url = (f"{base_url.rstrip('/')}/"
            f"{urllib.parse.quote(script_name)}/{urllib.parse.quote(task)}/"
            f"{urllib.parse.quote(group)}/{urllib.parse.quote(argument)}/value?{qs}")
     req = urllib.request.Request(url, method="PUT")
