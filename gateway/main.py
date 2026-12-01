@@ -86,6 +86,38 @@ def restore_seq():
         SEQ[aid] = cur.fetchone()[0]
     con.close()
 
+
+def restore_runtime():
+    """重启后从 DB 恢复最后一次调度投影。
+
+    为什么需要：`RUNTIME` 是内存态，重启就空。而 tap 对 schedule 是按
+    「指纹」去重的 —— 调度不变就不发新事件，可能几小时都没有。
+    不恢复的话，重启后时间轴会一直空着，看起来像「任务全丢了」。
+
+    只恢复 schedule（含 raw，day 在投影时实时算），不恢复 last_error：
+    处方卡片应该反映**当前**故障，旧的错误挂在那里反而误导。
+    """
+    con = sqlite3.connect(DB); cur = con.cursor()
+    for aid in ACCOUNTS:
+        try:
+            row = cur.execute(
+                "SELECT payload FROM events WHERE acc=? AND type='schedule.changed' "
+                "ORDER BY seq DESC LIMIT 1", (aid,)
+            ).fetchone()
+        except sqlite3.Error:
+            break
+        if not row:
+            continue
+        try:
+            d = json.loads(row[0]).get("data") or {}
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(d, dict) and d:
+            rt = _project(aid)
+            rt["schedule_raw"] = d
+            rt["schedule"] = projection.project_schedule(d)
+    con.close()
+
 EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OAS_EVENT_ROOT") else None
 # 执行面：仅当显式指定 OAS_ROOT 且存在 script.py 时才接管进程
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
@@ -145,6 +177,7 @@ async def startup():
                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"))
     print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
     restore_seq()
+    restore_runtime()
     if EVENT_ROOT is not None:
         print(f"[tap] tailing {EVENT_ROOT}", flush=True)
         asyncio.create_task(tail_loop(EVENT_ROOT, on_tap_event))
@@ -258,49 +291,12 @@ async def on_tap_event(acc: str, evt: dict):
         elif d.get("result") == "fail": rt["stats"]["fail"] = rt["stats"].get("fail", 0) + 1
     elif t == "schedule.changed":
         rt["schedule_raw"] = d
-        rt["schedule"] = project_schedule(d)
+        rt["schedule"] = projection.project_schedule(d)
     await broadcast({"type": "event", "event": evt})
 
 
 # tap 上报的运行时投影（无 tap 数据时为空）
 RUNTIME: dict[str, dict] = {}
-
-
-def project_schedule(d: dict, now=None) -> list[dict]:
-    """OAS 的 get_schedule_data() -> 前端时间轴需要的 [{task,s,e,st,day}]。
-
-    OAS 原结构（module/config/config.py:244）：
-        {running: {name,next_run}|{}, pending: [{name,next_run}], waiting: [...]}
-    """
-    from datetime import datetime as _dt
-    now = now or _dt.now()
-    out = []
-
-    def add(item, status):
-        if not item or not isinstance(item, dict):
-            return
-        name = item.get("name")
-        nr = item.get("next_run")
-        if not name:
-            return
-        try:
-            t = _dt.fromisoformat(str(nr))
-        except Exception:
-            return
-        # OAS 只给起始时刻（next_run），**不提供时长**。
-        # 不要伪造结束时间：曾经的 e=s+30min 是估算值，会把宽度色块和
-        # 明细里的「09:00–09:30」误导成精确区间。宁可只给 s。
-        day = "今天" if t.date() == now.date() else ("明日" if (t.date() - now.date()).days == 1 else t.strftime("%m-%d"))
-        out.append({"task": name, "s": f"{t.hour:02d}:{t.minute:02d}",
-                    "st": status, "day": day, "next_run": str(nr)})
-
-    add(d.get("running"), "running")
-    for p in d.get("pending") or []:
-        add(p, "planned")
-    for w in d.get("waiting") or []:
-        add(w, "waiting")
-    out.sort(key=lambda b: b["s"])
-    return out
 
 
 def _project(acc: str) -> dict:

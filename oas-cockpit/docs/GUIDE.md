@@ -165,6 +165,7 @@ OAS 上游（nearaura）有更新时：`./scripts/sync-upstream.sh --check` 先�
 | 日志页空 | tap 没注入（没用 oas-docker.sh / 没设 PYTHONPATH+OAS_TAP） | 按 §1.2 跑；页面只收实时事件，开引擎后进来 |
 | submodule 检出失败 | 网络或将来改私有 | 公开仓库匿名 HTTPS 即可；改私有后的 PAT 配法见 `DEPLOY.md §10` |
 | 账号列表空 | 正常 —— 没有任何演示数据 | 走向导创建，或先用 OAS 自带方式建一个 config |
+| 时间轴的时间与 OASX 差几小时 / 日期整体偏一天 | gateway 宿主与 OAS 容器的**时区不一致**。OAS 的 `next_run` 是不带时区的本地时间字符串 | 让两边时区一致：`docker run -e TZ=Asia/Shanghai ...`，宿主也设同一时区。gateway 无法自动纠正——它拿到的字符串本身没有时区信息 |
 
 ---
 

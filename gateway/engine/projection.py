@@ -26,6 +26,73 @@ from engine import attribution, issue_text
 from engine.history import daily_stats
 
 
+def project_schedule(d: dict, now=None) -> list[dict]:
+    """OAS 的 get_schedule_data() -> 前端时间轴需要的 [{task,s,st,day,next_run}]。
+
+    OAS 原结构（module/config/config.py:244）：
+        {running: {name,next_run}|{}, pending: [{name,next_run}], waiting: [...]}
+
+    ## 两个曾经的真实 bug（都在这里修）
+
+    1. **day 被冻结**。`day`（今天/明日）曾只在 `schedule.changed` 事件到达时算一次，
+       然后连同结果一起缓存进 `rt["schedule"]`。但 tap 按「调度指纹」去重，
+       调度不变就不发新事件 —— 于是晚上启动 gateway、任务标签全是「明日」，
+       第二天下午再看还是「明日」，与 OASX 明显不一致。
+       修法：`day` 只在**投影时**按当前时间算，绝不缓存。
+
+    2. **排序只比 HH:MM**。`sort(key=lambda b: b["s"])` 让「明天 09:00」排在
+       「今天 15:00」前面，时间轴顺序错乱。修法：按完整 next_run 时间排序。
+
+    OAS 只给起始时刻（next_run），**不提供时长**，所以不伪造结束时间。
+    """
+    from datetime import datetime as _dt
+
+    now = now or _dt.now()
+    out = []
+
+    def add(item, status):
+        if not item or not isinstance(item, dict):
+            return
+        name = item.get("name")
+        nr = item.get("next_run")
+        if not name:
+            return
+        try:
+            t = _dt.fromisoformat(str(nr))
+        except Exception:
+            return
+        delta_days = (t.date() - now.date()).days
+        if delta_days == 0:
+            day = "今天"
+        elif delta_days == 1:
+            day = "明日"
+        elif delta_days == -1:
+            day = "昨日"
+        else:
+            day = t.strftime("%m-%d")
+        out.append({
+            "task": name,
+            "s": f"{t.hour:02d}:{t.minute:02d}",
+            "st": status,
+            "day": day,
+            "next_run": str(nr),
+            # 排序键不发给前端（前端只用 s/day）；保留在服务端内部用
+            "_t": t,
+        })
+
+    add(d.get("running"), "running")
+    for p in d.get("pending") or []:
+        add(p, "planned")
+    for w in d.get("waiting") or []:
+        add(w, "waiting")
+
+    # 按**完整时刻**排序，而不是只比 HH:MM（后者会把明天的排到今天前面）
+    out.sort(key=lambda b: b["_t"])
+    for b in out:
+        b.pop("_t", None)
+    return out
+
+
 def rel_time(iso: str | None) -> str:
     """把 ISO 时间转成「· 3 分钟前」。解析失败或未来时间返回空串。"""
     if not iso:
@@ -158,7 +225,10 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
         "last_seq": seq,
         "current": rt["current"],
         "stats": rt["stats"],
-        "schedule": rt["schedule"],
+        # 实时重算 day：rt 里缓存的那份是「事件到达时」的标签，可能已经过夜。
+        # 有 schedule_raw 就用它重算；没有（纯合成数据/测试）则退回缓存值。
+        "schedule": (project_schedule(rt["schedule_raw"])
+                     if rt.get("schedule_raw") else rt.get("schedule") or []),
         "queue": rt["queue"],
         "issue": issue_with_hint(aid, issue),
         "health": health(aid, rt),

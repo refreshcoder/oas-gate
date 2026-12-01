@@ -436,6 +436,26 @@ cd web && npm ci && cd .. && ./scripts/test-all.sh web
 
 ---
 
+## 十一之前：时区必须与 OAS 一致
+
+OAS 的调度数据（`next_run`）是**不带时区的本地时间字符串**，由 OAS 进程
+所在环境决定。gateway 只做格式化，无法推断时区。
+
+所以宿主与容器的时区必须一致，否则时间轴会整体偏移（常见表现：
+差 8 小时，或跨零点后日期差一天）：
+
+```bash
+# 容器
+docker run -e TZ=Asia/Shanghai ...
+# 宿主（gateway 所在机器）
+export TZ=Asia/Shanghai
+```
+
+排查：`date` 与 `gateway/.venv/bin/python -c "from datetime import datetime;print(datetime.now())"`
+应给出同一个本地时间。
+
+---
+
 ## 十一、事件留存与磁盘上限
 
 ### 问题
