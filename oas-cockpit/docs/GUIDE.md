@@ -136,8 +136,8 @@ curl -s http://localhost:8765/api/accounts | grep -o '"id":"[^"]*"'
 # 3) 事件在流动（跑过一次任务后应有内容）
 curl -s "http://localhost:8765/api/accounts/<id>/events?limit=5"
 
-# 4) 配置 schema 可读（770 个字段）
-curl -s "http://localhost:8765/api/schema/tasks" -o /dev/null -w "%{http_code}\n"
+# 4) 配置 schema 可读（字段 + 当前值，来自 OAS 活模型）
+curl -s "http://localhost:8765/api/accounts/<id>/schema" -o /dev/null -w "%{http_code}\n"
 
 # 5) 能力探测（决定哪些按钮可用）
 curl -s http://localhost:8765/api/env

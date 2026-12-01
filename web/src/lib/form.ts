@@ -79,8 +79,9 @@ export function validateItem(item: SchemaItem, v: unknown): string | null {
   if (item.type === 'time') {
     const s = String(v ?? '').trim();
     if (!s) return '不能为空';
-    // 接受 "YYYY-MM-DD HH:MM:SS" 或 "HH:MM"
-    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) && !/^\d{2}:\d{2}$/.test(s)) {
+    // OAS 的三种时间都放行：date_time "YYYY-MM-DD HH:MM:SS"、
+    // time "HH:MM:SS"、以及前端以前支持的 "HH:MM"
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s) && !/^\d{2}:\d{2}(:\d{2})?$/.test(s)) {
       return item.validate?.message ?? '格式：YYYY-MM-DD HH:MM:SS';
     }
     return null;

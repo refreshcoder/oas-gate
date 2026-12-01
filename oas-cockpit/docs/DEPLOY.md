@@ -231,8 +231,8 @@ curl -s localhost:8765/api/accounts | python3 -c "import json,sys;print([a['id']
 # 3. 事件在流动（跑一次任务后）
 ls -la $OAS_ROOT/log/events/*/
 
-# 4. 配置 schema 可读
-curl -s localhost:8765/api/schema/tasks | head -c 200
+# 4. 配置 schema 可读（字段/当前值/中文标签都来自 OAS 活模型）
+curl -s localhost:8765/api/accounts/<账号>/schema | head -c 200
 
 # 5. 热加载通不通（设了 OAS_SERVER_URL 才有意义）
 curl -s -X PUT -H 'Content-Type: application/json' \

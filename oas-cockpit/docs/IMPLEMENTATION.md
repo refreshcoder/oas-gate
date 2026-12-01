@@ -506,6 +506,19 @@ web/tests/run.sh     3 组全过（timeline / points / keys+notif，共 60+ 断�
 
 ## 14. M2：schema 驱动配置
 
+> **⚠️ 本节的 args.json 方案已废弃（2026-12-01）。**
+>
+> 根因：`argument.yaml` / `task.yaml` / `args.json` 还停在**旧任务集**
+> （GemsFarming / Sos / Event2 / Raid / Coalition / MaritimeEscort …），
+> 而真实 ConfigModel 是 orochi / kekkai_utilize / daily_trifles …。两套命名几乎不重叠：
+> 实测 1258 个 key 里只有 **7 个**能对上真实配置，所以那个页面显示的是幽灵任务的默认值，
+> 改完也写不到任何地方。
+>
+> 现在改为直接读 OAS 的活模型：`GET /script_menu` + `GET /{acc}/{task}/args`
+> （字段、当前值、枚举一次拿全），写入走 `PUT /{acc}/{task}/{group}/{arg}/value`，
+> 中文标签取 `module/config/i18n/zh_CN.xml`。key 就是 `任务.分组.字段`，
+> 同时也是配置文件的 JSON 路径 —— 不再有任何改名表。下面保留的是旧方案的记录。
+
 ### 数据源：读 OAS 的构建产物，不重写解析
 
 `module/config/argument/args.json` 是 OAS 自己生成的产物（57 组 / 1200+ 字段原值）。
@@ -543,8 +556,9 @@ OAS 的 7 种原始类型 → 契约的 5 种 widget：
 
 | 端点 | 语义 |
 |---|---|
-| `GET /api/schema/tasks` | FormSchema（带 mtime 缓存，args.json 更新自动失效） |
-| `GET /api/accounts/{id}/config` | `{values, rev, exists}` |
+| `GET /api/accounts/{id}/schema` | FormSchema：字段 + 当前值 + 中文标签（来自 OAS 活模型，不缓存） |
+| ~~`GET /api/schema/tasks`~~ | 已删除：数据源是旧任务集的 args.json |
+| `GET /api/accounts/{id}/config` | `{values, rev, exists}`（原始配置 JSON） |
 | `PUT /api/accounts/{id}/config` | `{values, base_rev}`；冲突 → `409 REV_CONFLICT` + `server_values` |
 
 写入规则：

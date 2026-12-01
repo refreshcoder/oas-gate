@@ -2,8 +2,8 @@
   import { STATE_TEXT } from './lib/types';
   import type { Account } from './lib/types';
   import { createStream } from './lib/events.svelte';
-  import { commands } from './lib/commands';
-  import { windowFor, classify, pct, inWindow, toMin, fmt, statusText, statusClass } from './lib/timeline';
+  import { commands, API_BASE } from './lib/commands';
+  import { windowFor, classify, pct, inWindow, toMin, fmt, statusText, statusClass, runsToBlocks } from './lib/timeline';
   import { layoutTicks, axisTicks, stepFor, gapPctFor, compactFor } from './lib/timeline.points';
   import { onMount } from 'svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
@@ -392,6 +392,32 @@
 
   const liveLines = $derived(stream.logLines.filter(l => l.acc === (r.name === 'account' ? r.id : '')));
 
+  /**
+   * 时间轴上的「已执行」点。
+   *
+   * `acc.schedule` 只有引擎上报的**下次计划时刻**，跑过的任务一个都不在里面，
+   * 所以只靠 schedule 的时间轴永远只有未来点。「今天跑了什么」只能去 /runs 拿。
+   */
+  let tlRuns = $state<any[]>([]);
+  $effect(() => {
+    const id = r.name === 'account' ? r.id : '';
+    if (!id || r.tab !== 'timeline') return;
+    let alive = true;
+    fetch(`${API_BASE}/api/accounts/${id}/runs?days=1&limit=300`)
+      .then((x) => (x.ok ? x.json() : []))
+      .then((list) => { if (alive) tlRuns = Array.isArray(list) ? list : []; })
+      .catch(() => { if (alive) tlRuns = []; });
+    return () => { alive = false; };
+  });
+
+  /** 忽略当前处方卡片（后端清 last_error，否则下次刷新又回来） */
+  async function dismissIssue(id: string) {
+    try {
+      await fetch(`${API_BASE}/api/accounts/${id}/issue/dismiss`, { method: 'POST' });
+    } catch { /* 离线时仍本地清掉，下次快照会重新校准 */ }
+    stream.patchAcc(id, (a) => ({ ...a, issue: undefined }));
+  }
+
   onMount(() => {
     stream.start();
     return () => stream.stop();
@@ -615,7 +641,7 @@
                 <div class="h-full bg-[var(--blue)]" style="width:{Math.round(a.current.progress*100)}%"></div>
               </div>
               <div class="text-[11px] font-mono text-[var(--dim2)]">下次 {a.next.task} · {a.next.at}</div>
-              {#if a.state === 'NEEDS_HUMAN' && a.issue}
+              {#if a.issue}
                 <div class="mt-1 p-2 rounded-lg border border-[var(--red)]/40 bg-[rgba(248,113,113,.06)] text-[12px]">
                   <div class="font-medium text-[var(--red)]">{a.issue.title}</div>
                   <div class="text-[var(--dim)]">{a.issue.desc}</div>
@@ -628,6 +654,9 @@
                       <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]"
                         onclick={() => openScreenshot(acc.id)}>看截图</button>
                     {/if}
+                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)] text-[var(--dim)]"
+                      title="只清掉这张卡片，不影响任务"
+                      onclick={() => dismissIssue(a.id)}>忽略</button>
                   </div>
                 </div>
               {/if}
@@ -673,7 +702,7 @@
                 </div>
                 <div class="mt-1 text-[11px] font-mono text-[var(--dim2)]">{Math.round(acc.current.progress*100)}%</div>
               </div>
-              {#if acc.state === 'NEEDS_HUMAN' && acc.issue}
+              {#if acc.issue}
                 <div class="rounded-[var(--r)] border border-[var(--red)] bg-[rgba(248,113,113,.06)] p-4">
                   <div class="font-semibold text-[var(--red)] mb-1">! {acc.issue.title}</div>
                   <div class="text-[13px] text-[var(--dim)] mb-3">{acc.issue.desc}</div>
@@ -700,6 +729,12 @@
                         onclick={() => runAction(acc.id, acc.name, acc.issue!.history_hint!.action, '按历史建议处置')}
                       >{acc.issue.history_hint.text}</button>
                     {/if}
+
+                    <button
+                      title="只清掉这张卡片（不动历史记录和通知）；任务真再出错会重新出现"
+                      class="text-[12px] px-3 py-1.5 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]"
+                      onclick={() => dismissIssue(acc.id)}
+                    >忽略</button>
                   </div>
                 </div>
               {/if}
@@ -774,7 +809,8 @@
           </div>
         {:else if r.tab === 'timeline'}
           {@const win = windowFor(tlSpan, nowMin())}
-          {@const g = classify(acc.schedule as any, win)}
+          {@const executed = runsToBlocks(tlRuns)}
+          {@const g = classify([...executed, ...(acc.schedule as any)], win)}
           {@const gap = gapPctFor(trackW)}
           {@const compact = compactFor(trackW)}
           {@const lay = layoutTicks(g.inWindow as any, win, gap, 85)}
@@ -783,6 +819,9 @@
           <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <div class="text-[13px] font-medium">今天 · {fmt(win[0])} – {fmt(win[1])}</div>
+              {#if executed.length}
+                <span class="text-[11px] text-[var(--dim2)]">已执行 {executed.length} 项</span>
+              {/if}
               {#if g.pastEarly.length}
                 <button class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--panel2)] text-[var(--dim)] hover:text-[var(--text)]"
                   onclick={() => scrollToGroup('grp-early')}>→ 今日凌晨 {g.pastEarly.length} 项</button>
@@ -860,7 +899,7 @@
 
             {#if g.undetermined.length}
               <div class="mb-3">
-                <div class="text-[11.5px] text-[var(--amber)] mb-1">未定（排队 / 等待调度）</div>
+                <div class="text-[11.5px] text-[var(--amber)] mb-1">未定（排队中，还没有下发时刻）</div>
                 {#each g.undetermined as b}
                   <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                     <span class="flex-1">{b.task}</span>

@@ -64,7 +64,11 @@ export function classify(blocks: Block[], win: [number, number]): Grouped {
 
   for (const b of blocks) {
     const s = toMin(b.s);
-    const undetermined = b.st === 'queued' || b.st === 'waiting' || !Number.isFinite(s);
+    // 只有「排队」和「连时刻都没有」的才算未定。
+    // `waiting` 必须留在轴上：OAS 上报的 waiting 项**带具体 next_run**（
+    // 如 18:05 KekkaiUtilize / 19:03 Hunt），把它们当未定就能不上轴 ——
+    // 之前就是这样，整个时间轴上只有 running 那一个点，看起来永远是空的。
+    const undetermined = b.st === 'queued' || !Number.isFinite(s);
     if (undetermined) { out.undetermined.push(b); continue; }
 
     // 明确了非今天的，一律进「未来」分组
@@ -131,4 +135,32 @@ export function barClass(st: string): string {
   if (st === 'fail') return 'bg-[var(--red)]/60';
   if (st === 'queued' || st === 'waiting') return 'bg-[var(--amber)]/50';
   return 'bg-[var(--panel2)] border border-[var(--line2)]';
+}
+
+/**
+ * 已执行的 task 点（来自 `GET /accounts/{id}/runs`）。
+ *
+ * 为什么需要：`acc.schedule` 只有引擎上报的**下次计划时刻**，跑过的任务一个都不在里面。
+ * 于是时间轴上永远只有未来点，用户看不到「今天到底跑了什么、几点跑的、成没成」。
+ *
+ * 只收今天（时间轴标题就是「今天」）：把昨天 23:50 的 run 画到今天 23:50
+ * 就是在擒谎，不如不画。
+ */
+export function runsToBlocks(
+  runs: Array<{ task?: string; result?: string; at?: string }>,
+  now = new Date(),
+): Block[] {
+  const y = now.getFullYear();
+  const today = `${y}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const out: Block[] = [];
+  for (const r of runs) {
+    const at = String(r.at || '');
+    if (!at.startsWith(today)) continue;
+    out.push({
+      task: r.task || '—',
+      s: at.slice(11, 16),
+      st: r.result === 'fail' ? 'fail' : 'ok',
+    });
+  }
+  return out;
 }

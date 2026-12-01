@@ -76,23 +76,18 @@
     loading = true;
     loadError = null;
     try {
-      const [sr, cr] = await Promise.all([
-        fetch(`${API_BASE}/api/schema/tasks`),
-        fetch(`${API_BASE}/api/accounts/${aid}/config`),
-      ]);
-      if (!sr.ok) throw new Error((await sr.json())?.detail?.message ?? '读取 schema 失败');
+      // 一份接口拿全：字段 + 当前值 + 中文标签都来自 OAS 活模型。
+      // 旧实现拉 args.json（旧任务集的构建产物）再用 key 后缀去猜值，
+      // 结果是页面上全是幽灵任务的默认值。
+      const sr = await fetch(`${API_BASE}/api/accounts/${aid}/schema`);
+      if (!sr.ok) throw new Error((await sr.json())?.detail?.message ?? '读取配置失败');
       schema = await sr.json();
-      const cfg = cr.ok ? await cr.json() : { values: {}, rev: '' };
 
-      // 用 schema 默认值打底，再用账号已保存值覆盖
       const merged: Record<string, unknown> = {};
       for (const [k, it] of Object.entries(flatten(schema!.groups))) merged[k] = it.value;
-      for (const [k, v] of Object.entries(cfg.values ?? {})) {
-        for (const sk of Object.keys(merged)) if (sk.endsWith(`.${k}`)) merged[sk] = v;
-      }
       values = merged;
       baseline = { ...merged };
-      rev = cfg.rev ?? '';
+      rev = schema!.rev ?? '';
 
       // 默认展开：后端标了 defaultOpen 的组（目前只有「常用」）
       // 之前是硬编码"前两个"，但组顺序一变就展开错东西。

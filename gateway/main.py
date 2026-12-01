@@ -12,8 +12,8 @@ from engine import projection
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
-from engine.schema import build_form_schema, flatten as flatten_schema
-from engine.hotload import push_to_oas, infer_types
+from engine.schema import build_form_schema, load_i18n
+from engine.hotload import fetch_menu, fetch_args, set_arg, split_key
 from engine.history import list_runs, daily_stats
 from engine import notifications as NOTIF
 from engine import env_probe
@@ -128,13 +128,12 @@ PROC = ProcManager(
     python=_os.environ.get("OAS_PYTHON") or "python3",
 ) if _OAS_ROOT else None
 
-# 配置 schema 来源：OAS 的构建产物 args.json
-ARGS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/args.json") if _OAS_ROOT else None
-OPTIONS_JSON = (_Path(_OAS_ROOT) / "module/config/argument/options.json") if _OAS_ROOT else None
-# x-ui 覆盖表（方案 B）：随 gateway 走，不放 OAS 仓库
-UI_OVERRIDES = _Path(__file__).resolve().parents[0] / "ui-overrides.json"
-# OAS 自己的 FastAPI（热加载走它）。未配置则降级为直接写文件。
+# 配置页的数据源：OAS 自己的活模型（OAS_SERVER_URL）。字段、当前值、中文标签全来自它。
+# 仓库里的 module/config/argument/args.json 是旧任务集的构建产物，已经不用了
+# （详见 engine/schema.py 顶部的说明）。
 OAS_SERVER = _os.environ.get("OAS_SERVER_URL", "")
+# 中文标签（Qt TS）：OAS 换语言文件时按 mtime 自动失效。
+I18N_XML = (_Path(_OAS_ROOT) / "module/config/i18n/zh_CN.xml") if _OAS_ROOT else None
 
 # AI 托管：默认 report（只给建议不执行）。需 AI_API_KEY + AI_MODE=auto 才自动执行。
 AI = AiOps(
@@ -144,21 +143,6 @@ AI = AiOps(
     daily_limit=int(_os.environ.get("AI_DAILY_LIMIT", "20") or 20),
     base_url=_os.environ.get("AI_BASE_URL", "https://api.deepseek.com"),
 )
-_SCHEMA_CACHE: dict = {"rev": None, "data": None}
-
-
-def load_schema() -> dict | None:
-    """带 mtime 缓存的 schema 读取；OAS 重新生成 args.json 后自动失效。"""
-    if not ARGS_JSON or not ARGS_JSON.exists():
-        return None
-    st = ARGS_JSON.stat()
-    sig = f"{int(st.st_mtime)}-{st.st_size}"
-    if _SCHEMA_CACHE["rev"] != sig:
-        _SCHEMA_CACHE["data"] = build_form_schema(ARGS_JSON, OPTIONS_JSON, UI_OVERRIDES)
-        sig += f"/ui{int(UI_OVERRIDES.stat().st_mtime)}" if UI_OVERRIDES.exists() else ""
-        _SCHEMA_CACHE["rev"] = sig
-    return _SCHEMA_CACHE["data"]
-
 
 
 @app.on_event("shutdown")
@@ -202,6 +186,12 @@ async def on_tap_event(acc: str, evt: dict):
     append_event(acc, evt)
     rt = _project(acc)
     t = evt.get("type"); d = evt.get("data") or {}
+    # 启动时的重放：只补「今日完成」计数，其余投影一律跳过。
+    # 否则网关一重启，几小时前的错误/状态/当前任务就会重新挂到界面上。
+    if _is_replay(evt):
+        if t == "task.finished" and str(evt.get("ts") or "")[:10] == now_iso()[:10]:
+            _count_finished(rt, d)
+        return
     # 就绪信号：引擎真的开始干活了（不是「进程起来了」）
     if PROC is not None and t in ("state.changed", "task.started", "task.step", "schedule.changed"):
         PROC.mark_ready(acc)
@@ -281,14 +271,20 @@ async def on_tap_event(acc: str, evt: dict):
             dev["adb_count"] = int(dev.get("adb_count") or 0) + 1
     elif t == "task.started":
         rt["current"] = {"task": d.get("task", "—"), "step": "开始", "progress": 0.0}
+        await _mark_running(acc, f"任务 {d.get('task') or ''} 已开始")
     elif t == "task.step":
         # tap 的 step 可能不带 progress，保留上一次的进度
         rt["current"] = {"task": rt["current"].get("task"), "step": d.get("step", ""),
                          "progress": d.get("progress", rt["current"].get("progress", 0.0))}
+        await _mark_running(acc, "任务进行中")
     elif t == "task.finished":
-        rt["stats"]["done"] = rt["stats"].get("done", 0) + 1
-        if d.get("result") == "ok": rt["stats"]["ok"] = rt["stats"].get("ok", 0) + 1
-        elif d.get("result") == "fail": rt["stats"]["fail"] = rt["stats"].get("fail", 0) + 1
+        _count_finished(rt, d)
+        # 任务结束了就得回到「空闲」。以前这里只加计数、不清 current，
+        # 结果引擎早就闲在庭院了，界面还一直挂着最后一个任务（Restart / 收获）。
+        rt["current"] = {"task": "—", "step": "空闲 · 等待下一次调度", "progress": 0.0}
+        if d.get("result") == "ok":
+            # 又能跑通了：处方卡片要反映**当前**故障，不能挂着几小时前的
+            rt.pop("last_error", None)
     elif t == "schedule.changed":
         rt["schedule_raw"] = d
         rt["schedule"] = projection.project_schedule(d)
@@ -297,6 +293,49 @@ async def on_tap_event(acc: str, evt: dict):
 
 # tap 上报的运行时投影（无 tap 数据时为空）
 RUNTIME: dict[str, dict] = {}
+
+# 本次 gateway 启动时刻。早于它的事件 = 启动时从 NDJSON 重放出来的旧事。
+_BOOT_ISO = now_iso()
+
+
+def _is_replay(evt: dict) -> bool:
+    """事件比本次启动还早 = 重放，不是刚发生的事。
+
+    为什么必须区分：`tail_loop` 每次启动都从文件头读，于是几小时前的
+    GAME_CRASHED / NEEDS_HUMAN / 「Restart·收获」会被当成当前状态重新投影，
+    界面就永远停在那上面 —— 实测就是这个现象。
+    """
+    ts = str(evt.get("ts") or "")
+    return bool(ts) and ts < _BOOT_ISO
+
+
+def _count_finished(rt: dict, d: dict) -> None:
+    rt["stats"]["done"] = rt["stats"].get("done", 0) + 1
+    if d.get("result") == "ok":
+        rt["stats"]["ok"] = rt["stats"].get("ok", 0) + 1
+    elif d.get("result") == "fail":
+        rt["stats"]["fail"] = rt["stats"].get("fail", 0) + 1
+
+
+async def _mark_running(acc: str, reason: str):
+    """引擎在干活 = 它不是卡在等人。
+
+    NEEDS_HUMAN 一旦被置上就没有回头路（OAS 不一定会再发一个 RUNNING 的
+    state.changed），于是任务一路跑完、界面还红着。这里用「任务开始/推进」
+    这个铁证把状态拉回 RUNNING。
+    """
+    a = ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
+    if a.get("state") in ("RUNNING", "PREPARING"):
+        return
+    prev = a.get("state") or "IDLE"
+    trs = _project(acc).setdefault("transitions", [])
+    trs.append({"t": now_iso()[11:19], "from": prev, "to": "RUNNING",
+                "by": "engine", "why": reason})
+    del trs[:-5]
+    a["state"] = "RUNNING"
+    ev = _emit_synthetic(acc, "state.changed",
+                         {"from": prev, "to": "RUNNING", "by": "engine", "reason": reason})
+    await _publish(acc, ev)
 
 
 def _project(acc: str) -> dict:
@@ -396,6 +435,22 @@ async def get_attribution(aid: str, code: str | None = None):
     hist["code"] = target
     hist["min_samples"] = attribution.MIN_SAMPLES
     return hist
+
+
+@app.post("/api/accounts/{aid}/issue/dismiss")
+async def dismiss_issue(aid: str):
+    """忽略当前处方卡片（只清当前故障，不动历史/通知）。
+
+    必须后端清：`issue` 是 `rt["last_error"]` 的投影，前端清掉后下次
+    快照/刷新又会回来。
+    """
+    _acc_or_404(aid)
+    le = _project(aid).pop("last_error", None)
+    if le:
+        evt = _emit_synthetic(aid, "issue.dismissed",
+                              {"code": le.get("code"), "by": "user"})
+        await _publish(aid, evt)
+    return {"dismissed": bool(le), "code": (le or {}).get("code")}
 
 
 @app.get("/api/notifications")
@@ -704,17 +759,63 @@ async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20
             await _ensure_needs_human(aid, reason)
 
 
-@app.get("/api/schema/tasks")
-async def schema_tasks():
-    """FormSchema 投影（契约 §7）。"""
-    sc = load_schema()
+@app.get("/api/accounts/{aid}/schema")
+async def account_schema(aid: str):
+    """配置页的 FormSchema：字段 + 当前值 + 中文标签，全来自 OAS 活模型。
+
+    实测全量 55 个任务的 args 只需 ~0.4s，所以不缓存 —— 缓存只会让人改完看到旧值。
+    """
+    _acc_or_404(aid)
+    if not OAS_SERVER:
+        raise HTTPException(status_code=503, detail={
+            "code": "OAS_REQUIRED",
+            "message": "配置页需要 OAS 在线（未设置 OAS_SERVER_URL）",
+            "hint": "见 docs/DEPLOY.md ②：填容器可被宿主机访问的地址",
+        })
+
+    def build():
+        ok, menu = fetch_menu(OAS_SERVER)
+        if not ok:
+            return None, str(menu)
+        args = {}
+        for task in [t for tasks in menu.values() for t in tasks]:
+            ok2, d = fetch_args(OAS_SERVER, aid, task)
+            if ok2 and isinstance(d, dict):
+                args[task] = d
+        return build_form_schema(args, menu, load_i18n(I18N_XML)), ""
+
+    sc, err = await asyncio.to_thread(build)
     if sc is None:
         raise HTTPException(status_code=503, detail={
-            "code": "SCHEMA_UNAVAILABLE",
-            "message": "读不到 OAS 的 args.json（需要设置 OAS_ROOT）",
-            "hint": "OAS_ROOT=<OAS 仓库> 启动 gateway",
+            "code": "OAS_UNREACHABLE",
+            "message": f"读不到 OAS 的配置模型：{err}", "hint": "",
         })
-    return sc
+    # rev 用配置文件本身：PUT 的乐观锁比的就是它
+    path = _account_config_path(aid)
+    rev = ""
+    if path.exists():
+        st = path.stat()
+        rev = f"{int(st.st_mtime)}-{int(st.st_size)}"
+    return {**sc, "rev": rev, "source": "oas"}
+
+
+def _find_arg(task_args: dict, group: str, arg: str) -> dict | None:
+    for it in task_args.get(group) or []:
+        if isinstance(it, dict) and it.get("name") == arg:
+            return it
+    return None
+
+
+def _set_path(node: dict, tri: tuple[str, str, str], value) -> None:
+    """把 task.group.字段 写进配置 JSON —— key 本身就是文件路径，不需要改名表。"""
+    task, group, arg = tri
+    cur = node.setdefault(task, {})
+    if not isinstance(cur, dict):
+        raise ValueError(f"{task} 不是对象")
+    cur = cur.setdefault(group, {})
+    if not isinstance(cur, dict):
+        raise ValueError(f"{task}.{group} 不是对象")
+    cur[arg] = value
 
 
 # OAS 的用户配置目录（每个账号一个 json）
@@ -774,88 +875,84 @@ async def put_account_config(aid: str, payload: dict = Body(...)):
             "server_rev": cur_rev,
         })
 
-    # 校验：schema 里有的 key 才允许写，数值型要能转
-    sc = load_schema() or {"groups": []}
-    known = flatten_schema(sc)
-    applied, rejected = [], {}
-    def apply(node, keypath):
-        k = keypath.split(".")
-        # values 用扁平 key（组.字段）？OAS 配置是嵌套的，需要写回嵌套结构
-        cur = node
-        for part in k[:-1]:
-            cur = cur.setdefault(part, {}) if isinstance(cur, dict) else {}
-            if not isinstance(cur, dict):
-                return
-        cur[k[-1]] = values[keypath]
-
-    merged = json.loads(json.dumps(cur_values)) if cur_values else {}
+    # key 就是 OAS 的命名空间：task.group.字段，同时也是配置文件里的 JSON 路径
+    applied: list[str] = []
+    rejected: dict[str, str] = {}
     hotload: dict[str, str] = {}
-    for k, v in values.items():
-        if known and k not in known:
-            rejected[k] = "未知配置项"
-            continue
-        it = known.get(k) if known else None
-        if it and it.get("type") == "number" and not isinstance(v, (int, float)):
-            rejected[k] = "需要数字"
-            continue
-        try:
-            apply(merged, k if len(k.split(".")) > 1 else k)
+
+    if OAS_SERVER:
+        task_args: dict[str, dict] = {}
+        for k, v in values.items():
+            tri = split_key(k)
+            if tri is None:
+                rejected[k] = "key 必须是 任务.分组.字段"
+                continue
+            task, group, arg = tri
+            if task not in task_args:
+                ok, d = fetch_args(OAS_SERVER, aid, task)
+                task_args[task] = d if ok and isinstance(d, dict) else {}
+            item = _find_arg(task_args[task], group, arg)
+            if item is None:
+                hotload[k] = "OAS 的配置模型里没有这个字段"
+                continue
+            # types 用 OAS 自己的类型名，它会据此做值转换
+            ok, msg = set_arg(OAS_SERVER, aid, task, group, arg, v,
+                              types=item.get("type") or "string")
+            hotload[k] = "oas" if ok else msg
+
+        fails = {k: m for k, m in hotload.items() if m != "oas"}
+        # OAS 在线但拒绝/不认识这些字段：**绝不**降级写文件，
+        # 否则等于往用户配置里写它根本不读的垃圾。
+        if fails and not all(m.startswith("连不上 OAS") for m in fails.values()):
+            raise HTTPException(status_code=422, detail={
+                "code": "HOTLOAD_REJECTED",
+                "message": f"OAS 拒绝了 {len(fails)} 个字段，未写入",
+                "hint": "字段名与 OAS 的配置模型对不上，写进去也无效",
+                "rejected": fails,
+            })
+        applied = [k for k, m in hotload.items() if m == "oas"]
+
+    # 没走成 OAS 的（离线 / OAS 不可达）：直接写文件。
+    # 因为 key 本身就是文件路径，这里不会再写坏结构。
+    need_file = [k for k in values if k not in applied and k not in rejected]
+    if need_file:
+        # 重新读：OAS 可能刚写过盘，用入口时的副本会把它覆盖回去
+        merged = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        wrote = False
+        for k in need_file:
+            tri = split_key(k)
+            if tri is None:
+                rejected[k] = "key 必须是 任务.分组.字段"
+                continue
+            try:
+                _set_path(merged, tri, values[k])
+            except ValueError as e:
+                rejected[k] = str(e)
+                continue
             applied.append(k)
-        except Exception as e:  # noqa: BLE001
-            rejected[k] = str(e)
+            wrote = True
+        if wrote:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
 
     # 全部被拒绝时不落盘：否则会白白改 rev，让别的写入者误判冲突
     if not applied:
         return {"applied": [], "requires_restart": [], "rev": cur_rev,
-                "rejected": rejected, "hotload": {}}
+                "rejected": rejected, "hotload": hotload, "hotloaded": False}
 
-    # ① 先尝试让 OAS 自己改（它会 save() 并触发重载）——契约 §6 决策 3
-    if OAS_SERVER:
-        for k in list(applied):
-            it = known.get(k) if known else None
-            ok, msg = push_to_oas(OAS_SERVER, aid, k, values.get(k),
-                                  types=infer_types(it.get("type") if it else None))
-            hotload[k] = "oas" if ok else f"fallback: {msg}"
-            if not ok:
-                break            # OAS 不可用就不再逐条重试，整体降级
-
-    got_oas = any(v == "oas" for v in hotload.values())
-    # OAS 在线、但明确拒了这些 key（多半是 schema key 与 ConfigModel 命名对不上）。
-    # 这时**绝不能**降级写文件：apply() 会把 "Alas.Emulator.Serial" 当成嵌套路径
-    # 塞进配置，而 OAS 根本不读那种结构 —— 等于往用户配置里写垃圾。
-    # 只有「连不上 OAS」才允许降级（离线场景）。
-    if not got_oas and hotload and not all(
-            str(v).startswith("fallback: 连不上") for v in hotload.values()):
-        raise HTTPException(status_code=422, detail={
-            "code": "HOTLOAD_REJECTED",
-            "message": f"OAS 拒绝了 {len(hotload)} 个字段，未写入配置文件",
-            "hint": "这些字段的 key 与 OAS 的配置命名对不上，写进去也无效",
-            "rejected": hotload,
-        })
-
-    if not got_oas:
-        # ② 降级：直接写文件（离线可用，但引擎需重启才感知）
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+    new_rev = cur_rev
+    if path.exists():
         st = path.stat()
-        new_rev = f"{int(st.st_mtime)}-{st.st_size}"
-    else:
-        # OAS 已落盘，重新读一次拿到真实 rev
-        if path.exists():
-            st = path.stat()
-            new_rev = f"{int(st.st_mtime)}-{st.st_size}"
-        else:
-            new_rev = cur_rev
+        new_rev = f"{int(st.st_mtime)}-{int(st.st_size)}"
 
     evt = _emit_synthetic(aid, "config.changed",
                           {"paths": applied, "by": "user", "requires_restart": [],
                            "values": {k: values[k] for k in applied if k in values}})
     await _publish(aid, evt)
-    _SCHEMA_CACHE["rev"] = None
 
     return {"applied": applied, "requires_restart": [], "rev": new_rev,
             "rejected": rejected, "hotload": hotload,
-            "hotloaded": got_oas}
+            "hotloaded": any(m == "oas" for m in hotload.values())}
 
 
 @app.get("/api/accounts/{aid}/screenshot")
