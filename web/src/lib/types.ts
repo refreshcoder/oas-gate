@@ -1,6 +1,6 @@
 // Design tokens are in app.css
 export type State = 'IDLE'|'QUEUED'|'PREPARING'|'RUNNING'|'WAITING'|'COOLDOWN'|'NEEDS_HUMAN';
-export const STATE_TEXT: Record<State,string> = {IDLE:'空闲',QUEUED:'排队中',PREPARING:'正在准备',RUNNING:'战斗中',WAITING:'等待调度',COOLDOWN:'冷却中',NEEDS_HUMAN:'需处理'};
+export const STATE_TEXT: Record<State,string> = {IDLE:'空闲',QUEUED:'排队中',PREPARING:'正在准备',RUNNING:'运行中',WAITING:'等待调度',COOLDOWN:'冷却中',NEEDS_HUMAN:'需处理'};
 export const STATE_DOT: Record<State,string> = {IDLE:'c-idle',QUEUED:'c-queue',PREPARING:'c-queue',RUNNING:'c-run',WAITING:'c-wait',COOLDOWN:'c-wait',NEEDS_HUMAN:'c-need'};
 
 export interface LogLine { t:string; lv:string; task:string; text:string; rep?:number; }
