@@ -53,6 +53,19 @@ class AiOps:
         if mode in (MODE_REPORT, MODE_AUTO):
             self.mode = mode
 
+    def apply(self, *, api_key=None, model=None, base_url=None, mode=None, daily_limit=None):
+        """面板保存后热更新，不必重启 gateway。"""
+        if api_key is not None:
+            self.api_key = api_key.strip()
+        if model is not None and model.strip():
+            self.model = model.strip()
+        if base_url is not None and base_url.strip():
+            self.base_url = base_url.strip().rstrip("/")
+        if mode is not None:
+            self.set_mode(mode)
+        if daily_limit is not None:
+            self.quota.set_limit(daily_limit)
+
     # ---------- 触发判定 ----------
     def record_failure(self, acc: str, code: str, now: float | None = None) -> int:
         """记录一次错误出现，返回窗口内的累计次数。"""

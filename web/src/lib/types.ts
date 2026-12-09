@@ -24,3 +24,16 @@ export interface Account {
     history_hint?:{text:string; action:string; tried:number; resolved:number; rate:number};
   };
 }
+
+/** AI 托管状态（GET /api/ai）。永远不会包含 API key 明文。 */
+export interface AiStatus {
+  enabled: boolean;
+  mode: 'report' | 'auto';
+  model: string;
+  base_url: string;
+  daily_limit: number;
+  key_set: boolean;
+  key_hint: string;
+  trigger: { threshold: number; window_s: number; cooldown_s: number };
+  accounts: { id: string; used: number; remaining: number }[];
+}

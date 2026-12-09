@@ -61,6 +61,14 @@ class Quota:
         a, d = self._key(acc, now)
         return max(0, self.daily_limit - self._used.get(a, {}).get(d, 0))
 
+    def used(self, acc: str, now: float | None = None) -> int:
+        """今天已用掉多少次（面板展示用）。"""
+        a, d = self._key(acc, now if now is not None else time.time())
+        return self._used.get(a, {}).get(d, 0)
+
+    def set_limit(self, limit: int):
+        self.daily_limit = max(1, int(limit))
+
     def consume(self, acc: str, now: float | None = None) -> bool:
         now = now if now is not None else time.time()
         a, d = self._key(acc, now)
