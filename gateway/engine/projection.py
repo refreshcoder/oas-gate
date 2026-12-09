@@ -23,6 +23,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from engine import attribution, issue_text
+from engine import i18n as _i18n
 from engine.history import daily_stats
 
 
@@ -71,7 +72,7 @@ def project_schedule(d: dict, now=None) -> list[dict]:
         else:
             day = t.strftime("%m-%d")
         out.append({
-            "task": name,
+            "task": _i18n.tr_text(name),
             "s": f"{t.hour:02d}:{t.minute:02d}",
             "st": status,
             "day": day,
@@ -243,7 +244,8 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
         **a,
         "state": a["state"],
         "last_seq": seq,
-        "current": rt["current"],
+        "current": {**rt["current"],
+                    "task": _i18n.tr_text(rt["current"].get("task") or "—")},
         "stats": {
             "done": done,
             "ok": int(totals.get("ok") or 0),

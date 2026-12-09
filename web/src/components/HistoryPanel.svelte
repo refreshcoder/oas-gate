@@ -12,7 +12,7 @@
   let { aid, onpublish }: { aid: string; onpublish: (m: string) => void } = $props();
 
   interface TaskStat {
-    task: string; ok: number; fail: number; skip: number; abort: number; unknown?: number;
+    task: string; label?: string; ok: number; fail: number; skip: number; abort: number; unknown?: number;
     total: number; success_rate: number; avg_duration_s: number | null;
   }
   interface DayStat {
@@ -20,7 +20,7 @@
     skip?: number; abort?: number; unknown?: number;
   }
   interface Run {
-    task: string; result: string; duration_s: number | null; at: string; why?: string;
+    task: string; label?: string; result: string; duration_s: number | null; at: string; why?: string;
   }
 
   let days = $state(7);
@@ -83,7 +83,7 @@
   function exportCsv() {
     const head = '时间,任务,结果,耗时(秒),说明';
     const lines = filtered.map((r) =>
-      [when(r.at), r.task, r.result, r.duration_s ?? '', (r.why ?? '').replace(/,/g, '，')].join(','),
+      [when(r.at), r.label ?? r.task, r.result, r.duration_s ?? '', (r.why ?? '').replace(/,/g, '，')].join(','),
     );
     const blob = new Blob(['\ufeff' + [head, ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
@@ -121,7 +121,7 @@
       <div class="space-y-1.5">
         {#each stats.tasks.slice(0, 12) as t}
           <div class="flex items-center gap-2 text-[12.5px]">
-            <span class="w-[150px] shrink-0 truncate" title={t.task}>{t.task}</span>
+            <span class="w-[150px] shrink-0 truncate" title={t.task}>{t.label ?? t.task}</span>
             <div class="flex-1 min-w-0 h-2.5 rounded-full overflow-hidden bg-[var(--panel2)] flex">
               <div class="bg-[var(--green)]" style="width:{t.total ? (t.ok / t.total) * 100 : 0}%"></div>
               <div class="bg-[var(--red)]" style="width:{t.total ? (t.fail / t.total) * 100 : 0}%"></div>
@@ -194,7 +194,7 @@
         {#each filtered as r}
           <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
             <span class="font-mono text-[11px] text-[var(--dim2)] w-[74px] shrink-0">{when(r.at)}</span>
-            <span class="flex-1 min-w-0 truncate">{r.task}</span>
+            <span class="flex-1 min-w-0 truncate" title={r.task}>{r.label ?? r.task}</span>
             {#if r.why}<span class="text-[10.5px] text-[var(--dim2)] truncate max-w-[120px]">{r.why}</span>{/if}
             <span class="font-mono text-[11px] text-[var(--dim2)] w-14 text-right shrink-0">{dur(r.duration_s)}</span>
             <span class="text-[10.5px] px-1.5 py-0.5 rounded shrink-0

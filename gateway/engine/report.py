@@ -27,6 +27,8 @@ from datetime import date, datetime, timedelta
 
 from engine.history import _parse, _tz, day_start, daily_stats
 from engine.store import DB
+from engine import i18n as _i18n
+from engine import issue_text
 
 #: 日志里的资源快照。FORMAT: `RES_SNAPSHOT gold=112999999 jade=29103 ap=37000`
 SNAPSHOT_RE = re.compile(r"RES_SNAPSHOT\s+(.+)")
@@ -193,9 +195,9 @@ def render_text(reports: list[dict], day: date) -> str:
             lines.append(f"- 任务：{t['total']} 次（成功 {t['ok']} · 失败 {t['fail']} · 成功率 {pct}）")
             if t["avg_duration_s"]:
                 lines.append(f"- 耗时：平均 {_dur(t['avg_duration_s'])}"
-                             + (f"，最久 {r['slowest']['task']} {_dur(r['slowest']['avg_duration_s'])}"
+                             + (f"，最久 {r['slowest'].get('label') or r['slowest']['task']} {_dur(r['slowest']['avg_duration_s'])}"
                                 if r.get("slowest") else ""))
-            broke = [f"{x['task']}×{x['fail']}" for x in r["top_tasks"] if x["fail"]]
+            broke = [f"{x.get('label') or x['task']}×{x['fail']}" for x in r["top_tasks"] if x["fail"]]
             if broke:
                 lines.append("- 失败任务：" + " · ".join(broke[:5]))
         else:
@@ -210,7 +212,7 @@ def render_text(reports: list[dict], day: date) -> str:
             lines.append("- 收益：没有资源快照（OAS 未停在庭院/召唤页，或当天没跑）")
 
         if r["errors"]:
-            lines.append("- 错误：" + " · ".join(f"{e['code']}×{e['count']}" for e in r["errors"][:5]))
+            lines.append("- 错误：" + " · ".join(f"{issue_text.title(e['code'])}×{e['count']}" for e in r["errors"][:5]))
         lines.append("")
 
     return "\n".join(lines).rstrip()

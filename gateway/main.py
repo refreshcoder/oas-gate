@@ -22,6 +22,7 @@ from engine import report as REPORT
 from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
 from engine import ai_ops, ai_config
+from engine import i18n as I18N
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
@@ -145,6 +146,7 @@ PROC = ProcManager(
 OAS_SERVER = _os.environ.get("OAS_SERVER_URL", "")
 # 中文标签（Qt TS）：OAS 换语言文件时按 mtime 自动失效。
 I18N_XML = (_Path(_OAS_ROOT) / "module/config/i18n/zh_CN.xml") if _OAS_ROOT else None
+I18N.set_oas_i18n(I18N_XML)
 
 # AI 托管：默认 report（只给建议不执行）。需 AI_API_KEY + AI_MODE=auto 才自动执行。
 # 初始值来自 gateway/ai-settings.json（没有就用环境变量），面板保存后热更新
@@ -458,6 +460,53 @@ async def put_ai(payload: dict = Body(default={})):
     AI.apply(api_key=cfg["api_key"], model=cfg["model"], base_url=cfg["base_url"],
              mode=cfg["mode"], daily_limit=cfg["daily_limit"])
     return {**ai_config.public(cfg), "saved": True}
+
+
+@app.get("/api/i18n")
+async def get_i18n():
+    """兜底翻译状态：官方词典（OAS zh_CN.xml）+ 术语表 + AI 缓存。"""
+    return {"cache": I18N.cache_size(),
+            "oas_xml": bool(I18N_XML and I18N_XML.is_file())}
+
+
+@app.post("/api/i18n/fill")
+async def fill_i18n(payload: dict = Body(default={})):
+    """把仍为英文的界面标签用 AI 翻一遍并缓存（一次性，之后零成本）。
+
+    - 不传 texts 时自动从 OAS 活模型收集（约 0.4s）；
+    - 已被官方词典/术语表覆盖的不会再送去翻译；
+    - 没配 AI key 时返回 400，已有的确定性兜底不受影响。
+    """
+    cfg = ai_config.load()
+    if not cfg.get("api_key"):
+        raise HTTPException(status_code=400, detail="AI 未配置：先在「AI 托管」里填 API Key")
+
+    texts = [str(t) for t in (payload.get("texts") or []) if str(t).strip()]
+    if not texts:
+        if not OAS_SERVER or not ACCOUNTS:
+            raise HTTPException(status_code=400, detail="没有账号或未接 OAS，无法自动收集待翻译文本")
+        aid = next(iter(ACCOUNTS))
+
+        def collect():
+            ok, menu = fetch_menu(OAS_SERVER)
+            if not ok:
+                return []
+            args = {}
+            for task in [t for tasks in menu.values() for t in tasks]:
+                ok2, d = fetch_args(OAS_SERVER, aid, task)
+                if ok2 and isinstance(d, dict):
+                    args[task] = d
+            return I18N.candidate_labels(build_form_schema(args, menu, load_i18n(I18N_XML)))
+
+        texts = await asyncio.to_thread(collect)
+    # 只翻真正翻不出来的；已是中文/已有译文的别浪费钱
+    texts = [t for t in dict.fromkeys(texts)
+             if I18N.translate(t) is None and all(ord(c) < 128 for c in t)]
+    if not texts:
+        return {"requested": 0, "translated": 0, "cache": I18N.cache_size(), "done": True}
+    got = await asyncio.to_thread(I18N.ai_translate, texts, cfg)
+    return {"requested": len(texts), "translated": len(got),
+            "cache": I18N.cache_size(), "done": len(got) >= max(1, len(texts) * 0.8)}
 
 
 @app.get("/api/env")

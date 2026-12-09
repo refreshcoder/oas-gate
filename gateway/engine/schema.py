@@ -80,12 +80,15 @@ def load_i18n(path) -> tuple[dict, dict]:
 
 
 def tr(i18n, text) -> str:
-    """查译文；查不到就原样返回（宁可显示英文，也不能显示空）。"""
-    exact, lower = i18n if isinstance(i18n, tuple) else (i18n, {})
-    if not text:
-        return ""
-    s = str(text)
-    return exact.get(s) or lower.get(s.lower()) or s
+    """官方词典 -> 术语表/AI 缓存兜底 -> 原文（见 engine/i18n.py）。"""
+    from engine import i18n as _i18n
+    return _i18n.tr(i18n, text)
+
+
+def tr_exact(i18n, text) -> str:
+    """枚举值只查官方词典：ADB / scrcpy 这类不该被拆词翻译。"""
+    from engine import i18n as _i18n
+    return _i18n.tr_exact(i18n, text)
 
 
 def camel(name: str) -> str:
@@ -106,7 +109,7 @@ def _item(task: str, group: str, raw: dict, i18n) -> dict | None:
         "value": raw.get("value", raw.get("default")),
     }
     if kind == "select":
-        item["options"] = [{"value": o, "label": tr(i18n, o)}
+        item["options"] = [{"value": o, "label": tr_exact(i18n, o)}
                            for o in (raw.get("enumEnum") or [])]
     if raw.get("description"):
         item["help"] = tr(i18n, raw["description"])

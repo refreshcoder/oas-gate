@@ -26,6 +26,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from engine.store import DB
+from engine import i18n as _i18n
 
 #: 已知结果。其余（缺失/拼写异常）一律记为 unknown，不能默认成功。
 RESULTS = ("ok", "fail", "skip", "abort")
@@ -137,6 +138,7 @@ def list_runs(acc: str, *, since: datetime | None = None,
 
         out.append({
             "task": task or "—",
+            "label": _i18n.tr_text(task or "—"),
             "result": _result(d),
             "duration_s": dur,
             "at": evt.get("ts"),
@@ -193,7 +195,7 @@ def daily_stats(acc: str, days: int = 7, now: datetime | None = None) -> dict:
     for e in by_task.values():
         denom = e["ok"] + e["fail"]  # skip/abort/unknown 不计入成功率分母
         tasks.append({
-            "task": e["task"], "ok": e["ok"], "fail": e["fail"],
+            "task": e["task"], "label": _i18n.tr_text(e["task"]), "ok": e["ok"], "fail": e["fail"],
             "skip": e["skip"], "abort": e["abort"], "unknown": e["unknown"],
             "total": e["total"],
             "success_rate": round(e["ok"] / denom, 3) if denom else 0.0,

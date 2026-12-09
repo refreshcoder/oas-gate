@@ -102,7 +102,8 @@ def test_label_falls_back_and_ignores_case():
     """模型给 `layer`，XML 里是 `Layer` —— 大小写不一致是常态。"""
     keys = flatten(_schema())
     assert keys["Orochi.orochi_config.layer"]["label"] == "挑战层数"
-    assert keys["Orochi.orochi_config.limit_time"]["label"] == "Limit Time"   # 无译文，原样
+    # 官方词典没有，但兜底术语表能翻（见 engine/i18n.py）
+    assert keys["Orochi.orochi_config.limit_time"]["label"] == "限制时间"
     assert keys["Orochi.scheduler.enable"]["help"] == "把这个任务加入调度器"
 
 

@@ -147,7 +147,8 @@ def test_build_and_render_report():
     assert "OAS 日报 · 2026-12-08" in text
     assert "2 次" in text and "50.0%" in text
     assert "金币 +100" in text and "勾玉 +10" in text
-    assert "GAME_CRASHED" in text
+    from engine import issue_text
+    assert issue_text.title("GAME_CRASHED") in text      # 错误码也走中文兜底
 
 
 def test_build_report_empty_account():
