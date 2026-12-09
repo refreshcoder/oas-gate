@@ -14,9 +14,6 @@
   let model = $state('deepseek-chat');
   let baseUrl = $state('https://api.deepseek.com');
   let limit = $state(20);
-  let i18nCache = $state(0);
-  let filling = $state(false);
-  let fillMsg = $state('');
 
   async function load() {
     err = '';
@@ -28,8 +25,6 @@
       model = st!.model;
       baseUrl = st!.base_url;
       limit = st!.daily_limit;
-      const ir = await fetch(`${API_BASE}/api/i18n`);
-      if (ir.ok) i18nCache = (await ir.json()).cache ?? 0;
     } catch (e: any) {
       err = String(e?.message ?? e);
     }
@@ -66,28 +61,6 @@
       err = String(e?.message ?? e);
     } finally {
       saving = false;
-    }
-  }
-
-  async function fillTranslations() {
-    filling = true;
-    fillMsg = '';
-    try {
-      const r = await fetch(`${API_BASE}/api/i18n/fill`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const j = await r.json();
-      if (!r.ok) { fillMsg = j?.detail ?? '补全失败'; return; }
-      i18nCache = j.cache ?? i18nCache;
-      fillMsg = j.requested === 0
-        ? '没有需要补全的英文标签'
-        : `补全 ${j.translated}/${j.requested} 条，缓存共 ${j.cache} 条（刷新页面生效）`;
-    } catch (e: any) {
-      fillMsg = String(e?.message ?? e);
-    } finally {
-      filling = false;
     }
   }
 
@@ -221,24 +194,6 @@
             {/each}
           </div>
         {/if}
-
-        <div class="rounded-[var(--r)] border border-[var(--line)] p-3">
-          <div class="flex items-center gap-2 mb-1.5">
-            <span class="text-[12px]">界面兜底翻译</span>
-            <span class="text-[10.5px] font-mono text-[var(--dim2)]">已缓存 {i18nCache} 条</span>
-          </div>
-          <div class="text-[10.5px] text-[var(--dim2)] mb-2">
-            OAS 官方词典没覆盖的配置字段名（实测约 400 条）会先用术语表兜底；
-            剩下翻不出来的可以在这里用 AI 一次性补全，结果落盘缓存，之后不再花钱。
-          </div>
-          <button
-            class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--violet)]/50 text-[var(--violet)] disabled:opacity-50"
-            disabled={filling || !st?.key_set}
-            onclick={fillTranslations}
-            title={st?.key_set ? '用当前模型的额度补全一次' : '需要先填 API Key'}
-          >{filling ? '补全中…' : '用 AI 补全未翻译的字段名'}</button>
-          {#if fillMsg}<div class="text-[11px] text-[var(--dim2)] mt-1.5">{fillMsg}</div>{/if}
-        </div>
 
         <div class="text-[10.5px] text-[var(--dim2)]">
           触发条件：同一（账号, 错误码）在 {st.trigger.window_s / 60} 分钟内出现 ≥{st.trigger.threshold} 次；
