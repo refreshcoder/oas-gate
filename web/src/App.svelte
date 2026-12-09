@@ -13,6 +13,8 @@
   import HistoryPanel from './components/HistoryPanel.svelte';
   import ScreenshotViewer from './components/ScreenshotViewer.svelte';
   import DebugPanel from './components/DebugPanel.svelte';
+  import AiPanel from './components/AiPanel.svelte';
+  import type { AiStatus } from './lib/types';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
   import { groupByTask, sortGroups } from './lib/loggroup';
@@ -38,6 +40,12 @@
   window.addEventListener('hashchange', () => { try { routeState = parseHash(location.hash || '#/wall'); } catch {} });
   const r = $derived(route());
   const acc = $derived<Account | undefined>(accounts.find(a => a.id === (r.name === 'account' ? r.id : '')));
+
+  /** 今日成功率：与后端 history.daily_stats 同口径 ok/(ok+fail)，不把 skip 算失败。 */
+  function accStatsRate(a: Account): number | null {
+    const ok = a.stats?.ok ?? 0, fail = a.stats?.fail ?? 0;
+    return ok + fail > 0 ? Math.round((ok / (ok + fail)) * 1000) / 10 : null;
+  }
 
   /** 正在等待服务端确认的账号（按钮 loading 用） */
   let pending = $state<Record<string, string>>({});
@@ -158,6 +166,15 @@
   let shotView = $state<{ aid: string; span: string | null } | null>(null);
   /** 调试面板（⌘⇧D），不进菜单 */
   let debugOpen = $state(false);
+  let aiOpen = $state(false);
+  let aiStatus = $state<AiStatus | null>(null);
+
+  async function refreshAiStatus() {
+    try {
+      const r = await fetch(`${API_BASE}/api/ai`);
+      if (r.ok) aiStatus = await r.json();
+    } catch { /* 离线时保持上一次状态 */ }
+  }
 
   function openScreenshot(aid: string, span: string | null = null) {
     shotView = { aid, span };
@@ -278,6 +295,7 @@
     }
     out.push({ id: 'start-all', label: '启动所有空闲账号', group: '动作', run: startAll });
     out.push({ id: 'open-notif', label: '打开通知中心', group: '动作', run: openNotifications });
+    out.push({ id: 'ai-settings', label: 'AI 托管设置', group: '动作', run: () => { paletteOpen = false; aiOpen = true; } });
     out.push({ id: 'help', label: '查看快捷键', group: '动作', run: () => { paletteOpen = false; notifOpen = false; shortcutsOpen = true; } });
     // 导航
     out.push({ id: 'nav-wall', label: '回到账号墙', group: '导航', run: () => go('#/wall') });
@@ -309,6 +327,7 @@
       if (shortcutsOpen) { shortcutsOpen = false; return; }
       if (notifOpen) { notifOpen = false; return; }
       if (debugOpen) { debugOpen = false; return; }
+      if (aiOpen) { aiOpen = false; return; }
       return;
     }
 
@@ -439,6 +458,7 @@
 
   onMount(() => {
     stream.start();
+    void refreshAiStatus();
     return () => stream.stop();
   });
 
@@ -511,6 +531,9 @@
   {#if debugOpen}
     <DebugPanel events={stream.rawEvents} onclose={() => (debugOpen = false)} />
   {/if}
+  {#if aiOpen}
+    <AiPanel onclose={() => { aiOpen = false; void refreshAiStatus(); }} onchange={refreshAiStatus} />
+  {/if}
   {#if toast}
     <!-- toast 抬高到批次条之上（sticky 条约 44px 高），避免遮挡配置页底栏 -->
     <div class="fixed bottom-[60px] left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-4 py-2 rounded-lg bg-[var(--panel2)] border border-[var(--line2)] text-[13px] shadow-lg">{toast}</div>
@@ -547,7 +570,14 @@
         <span class="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--red)] text-[#2a0b0b] text-[10px] font-mono font-bold leading-4 text-center">{unread}</span>
       {/if}
     </button>
-    <span class="hidden lg:inline text-[11.5px] text-[var(--amber)] border border-[#4a3a1c] bg-[#241d10] px-2 py-1 rounded-md whitespace-nowrap shrink-0">引擎 v1.2.3 · 有新提交</span>
+    <button
+      class="hidden sm:flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-md border whitespace-nowrap shrink-0 {aiStatus?.enabled ? 'border-[var(--violet)]/50 text-[var(--violet)] bg-[var(--violet)]/10' : 'border-[var(--line)] text-[var(--dim2)]'}"
+      title="AI 托管设置"
+      onclick={() => (aiOpen = true)}
+    >
+      <span class="w-1.5 h-1.5 rounded-full {aiStatus?.enabled ? 'bg-[var(--violet)]' : 'bg-[var(--dim2)]'}"></span>
+      AI {aiStatus?.enabled ? (aiStatus.mode === 'auto' ? '自动执行' : '仅建议') : '未启用'}
+    </button>
     <span
       class="text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}"
       title={stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}
@@ -698,7 +728,7 @@
               </button>
             {/if}
           </div>
-          <div class="text-[12px] text-[var(--dim2)]">{acc.emu} · 已运行 2h14m · 今日完成 {acc.stats.done} 项</div>
+          <div class="text-[12px] text-[var(--dim2)]">{acc.emu} · 今日完成 {acc.stats.done} 项{accStatsRate(acc) !== null ? ' · 成功率 ' + accStatsRate(acc) + '%' : ''}</div>
         </div>
 
         <nav class="flex gap-1 mb-4 border-b border-[var(--line)] overflow-x-auto no-scrollbar whitespace-nowrap">

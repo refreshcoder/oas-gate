@@ -130,7 +130,7 @@ def issue_with_hint(aid: str, issue: dict | None) -> dict | None:
     return {**issue, "history_hint": {"text": text, **best}}
 
 
-def health(aid: str, rt: dict) -> list[list[str]]:
+def health(aid: str, rt: dict, stats: dict | None = None) -> list[list[str]]:
     """概览页「健康」卡片，返回 [标签, 值, 状态]，状态 ∈ ok|warn|dim。
 
     **只返回真正算得出的指标**。UI-SPEC 原本列了四行，其中「游戏连接」
@@ -140,21 +140,31 @@ def health(aid: str, rt: dict) -> list[list[str]]:
     """
     rows: list[list[str]] = []
 
-    # 今日成功率（来自已落库的 task.finished）
+    # 「今日」两行都来自同一次统计（调用方可以传入，避免一次快照查两遍库）。
+    # 统计口径是「本地自然日 00:00 起」，不是最近 24 小时 —— 后者会把昨晚的运行
+    # 算进今天，导致概览的成功率和历史页对不上（实测 67.9% vs 67.3%）。
     try:
-        st = daily_stats(aid, days=1)
-        total = sum(t["ok"] + t["fail"] for t in st["tasks"])
-        ok = sum(t["ok"] for t in st["tasks"])
-        if total:
-            pct = round(ok / total * 100, 1)
+        st = stats if stats is not None else daily_stats(aid, days=1)
+        today = st.get("totals") or {}
+    except Exception:  # noqa: BLE001
+        today = None
+        st = None
+
+    if st is None:
+        # 统计不可用（DB 坏了/还没建）时给占位，不拿进程内计数器冒充「今日」
+        rows.append(["今日成功率", "—", "dim"])
+        rows.append(["今日完成", "—", "dim"])
+    else:
+        ok = int(today.get("ok") or 0)
+        fail = int(today.get("fail") or 0)
+        denom = ok + fail  # 与 history.daily_stats 的成功率口径一致
+        if denom:
+            pct = round(ok / denom * 100, 1)
             rows.append(["今日成功率", f"{pct}%", "ok" if pct >= 80 else "warn"])
         else:
             rows.append(["今日成功率", "—", "dim"])
-    except Exception:  # noqa: BLE001
-        rows.append(["今日成功率", "—", "dim"])
-
-    done = int((rt.get("stats") or {}).get("done") or 0)
-    rows.append(["今日完成", f"{done} 项", "ok" if done else "dim"])
+        done = int(today.get("total") or 0)
+        rows.append(["今日完成", f"{done} 项", "ok" if done else "dim"])
 
     # ── 游戏连接 ──
     # 依据 tap 上报的 [Package_name]：前台是桌面 launcher 就说明游戏没在跑。
@@ -207,6 +217,16 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
     `rt` = `_project(aid)` 的结果，`seq` = `SEQ.get(aid, 0)`。
     账号可能是自动发现的、还没有任何事件，所以 seq 用 `.get` 而不是 `[]`。
     """
+    # 今日统计只查一次库：快照里的 stats 和健康卡片共用，避免同一账号查两遍。
+    today = None
+    try:
+        today = daily_stats(aid, days=1)
+    except Exception:  # noqa: BLE001 - 统计失败不能拖垮整个账号投影
+        today = None
+    totals = (today or {}).get("totals") or {}
+    done = int(totals.get("total") or 0)
+    avg = totals.get("avg_duration_s")
+
     le = rt.get("last_error")
     issue = None
     if le:
@@ -224,14 +244,19 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
         "state": a["state"],
         "last_seq": seq,
         "current": rt["current"],
-        "stats": rt["stats"],
+        "stats": {
+            "done": done,
+            "ok": int(totals.get("ok") or 0),
+            "fail": int(totals.get("fail") or 0),
+            "avg": avg if avg else "—",
+        },
         # 实时重算 day：rt 里缓存的那份是「事件到达时」的标签，可能已经过夜。
         # 有 schedule_raw 就用它重算；没有（纯合成数据/测试）则退回缓存值。
         "schedule": (project_schedule(rt["schedule_raw"])
                      if rt.get("schedule_raw") else rt.get("schedule") or []),
         "queue": rt["queue"],
         "issue": issue_with_hint(aid, issue),
-        "health": health(aid, rt),
+        "health": health(aid, rt, stats=today),
         # 状态迁移（最近 5 次，新的在前）
         "transitions": list(reversed((rt.get("transitions") or [])[-5:])),
     }

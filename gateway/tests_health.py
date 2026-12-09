@@ -55,11 +55,33 @@ def test_health_last_error_row():
     assert last[2] == "warn"
 
 
-def test_health_done_count():
-    rows = P.health("x", _rt(stats={"done": 7, "ok": 7, "fail": 0, "avg": "—"}))
+def _today(*, total=0, ok=0, fail=0, skip=0, abort=0, unknown=0):
+    return {"totals": {"total": total, "ok": ok, "fail": fail, "skip": skip,
+                       "abort": abort, "unknown": unknown,
+                       "success_rate": 0.0, "avg_duration_s": None}}
+
+
+def test_health_done_count_comes_from_today_stats():
+    """「今日完成」必须来自按天统计，不能用进程内计数器（重启清零/跨天不清零）。"""
+    rows = P.health("x", _rt(stats={"done": 999, "ok": 999, "fail": 0, "avg": "—"}),
+                    stats=_today(total=7, ok=7))
     done = [r for r in rows if r[0] == "今日完成"][0]
-    assert "7" in done[1]
+    assert "7" in done[1], done
     assert done[2] == "ok"
+
+
+def test_health_success_rate_excludes_skip_and_abort():
+    """成功率 = ok/(ok+fail)，与 history.daily_stats 同口径。"""
+    rows = P.health("x", _rt(), stats=_today(total=10, ok=3, fail=1, skip=6))
+    rate = [r for r in rows if r[0] == "今日成功率"][0]
+    assert rate[1] == "75.0%", rate
+    assert rate[2] == "warn"
+
+
+def test_health_no_runs_today():
+    rows = P.health("x", _rt(), stats=_today())
+    assert [r for r in rows if r[0] == "今日成功率"][0][1] == "—"
+    assert [r for r in rows if r[0] == "今日完成"][0][1] == "0 项"
 
 
 def test_snapshot_fields():

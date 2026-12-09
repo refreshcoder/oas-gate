@@ -12,15 +12,19 @@
   let { aid, onpublish }: { aid: string; onpublish: (m: string) => void } = $props();
 
   interface TaskStat {
-    task: string; ok: number; fail: number; skip: number; abort: number;
+    task: string; ok: number; fail: number; skip: number; abort: number; unknown?: number;
     total: number; success_rate: number; avg_duration_s: number | null;
+  }
+  interface DayStat {
+    date: string; total: number; ok: number; fail: number;
+    skip?: number; abort?: number; unknown?: number;
   }
   interface Run {
     task: string; result: string; duration_s: number | null; at: string; why?: string;
   }
 
   let days = $state(7);
-  let stats = $state<{ tasks: TaskStat[]; by_day: { date: string; total: number; ok: number; fail: number }[]; total_runs: number } | null>(null);
+  let stats = $state<{ tasks: TaskStat[]; by_day: DayStat[]; total_runs: number } | null>(null);
   let runs = $state<Run[]>([]);
   let loading = $state(true);
   let err = $state<string | null>(null);
@@ -36,6 +40,12 @@
     const m = Math.floor(s / 60);
     if (m < 60) return `${m}m${String(s % 60).padStart(2, '0')}s`;
     return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`;
+  }
+
+  /** 按天成功率：与后端同口径 ok/(ok+fail)，skip/abort/unknown 不进分母。 */
+  function rate(d: DayStat): string {
+    const denom = d.ok + d.fail;
+    return denom ? `${Math.round((d.ok / denom) * 1000) / 10}%` : '—';
   }
 
   function when(at: string): string {
@@ -116,6 +126,8 @@
               <div class="bg-[var(--green)]" style="width:{t.total ? (t.ok / t.total) * 100 : 0}%"></div>
               <div class="bg-[var(--red)]" style="width:{t.total ? (t.fail / t.total) * 100 : 0}%"></div>
               <div class="bg-[var(--amber)]" style="width:{t.total ? (t.skip / t.total) * 100 : 0}%"></div>
+              <div class="bg-[var(--blue)]" style="width:{t.total ? (t.abort / t.total) * 100 : 0}%"></div>
+              <div class="bg-[var(--dim2)]" style="width:{t.total ? ((t.unknown ?? 0) / t.total) * 100 : 0}%"></div>
             </div>
             <span class="w-12 shrink-0 text-right font-mono text-[var(--dim2)]">{Math.round(t.success_rate * 100)}%</span>
             <span class="w-14 shrink-0 text-right font-mono text-[var(--dim2)]">{dur(t.avg_duration_s)}</span>
@@ -127,7 +139,31 @@
         <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--green)] mr-1"></i>成功</span>
         <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--red)] mr-1"></i>失败</span>
         <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--amber)] mr-1"></i>跳过</span>
+        <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--blue)] mr-1"></i>中止</span>
+        <span><i class="inline-block w-2 h-2 rounded-sm bg-[var(--dim2)] mr-1"></i>未知</span>
         <span class="ml-2">右侧：成功率 · 平均耗时 · 次数</span>
+      </div>
+
+      <div class="mt-4 pt-3 border-t border-[var(--line)]">
+        <div class="flex flex-wrap items-baseline gap-2 mb-2">
+          <div class="text-[13px] font-medium">按天</div>
+          <span class="text-[10.5px] text-[var(--dim2)]">自然日 00:00 切分 · 成功率 = 成功 /（成功 + 失败）</span>
+        </div>
+        <div class="space-y-1">
+          {#each [...stats.by_day].reverse() as d}
+            <div class="flex items-center gap-2 text-[12px]">
+              <span class="w-[80px] shrink-0 font-mono text-[11px] text-[var(--dim2)]">{d.date.slice(5)}</span>
+              <div class="flex-1 min-w-0 h-2 rounded-full overflow-hidden bg-[var(--panel2)] flex">
+                <div class="bg-[var(--green)]" style="width:{d.total ? (d.ok / d.total) * 100 : 0}%"></div>
+                <div class="bg-[var(--red)]" style="width:{d.total ? (d.fail / d.total) * 100 : 0}%"></div>
+                <div class="bg-[var(--amber)]" style="width:{d.total ? ((d.skip ?? 0) / d.total) * 100 : 0}%"></div>
+                <div class="bg-[var(--dim2)]" style="width:{d.total ? ((d.unknown ?? 0) / d.total) * 100 : 0}%"></div>
+              </div>
+              <span class="w-12 shrink-0 text-right font-mono text-[11px] text-[var(--dim2)]">{d.total} 次</span>
+              <span class="w-12 shrink-0 text-right font-mono text-[11px] text-[var(--dim2)]">{rate(d)}</span>
+            </div>
+          {/each}
+        </div>
       </div>
     {/if}
   </div>

@@ -2,7 +2,7 @@ import asyncio, json, time, uuid
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pathlib import Path
 
 from engine.store import init_db, append_event, DB, NDJSON_DIR
@@ -14,12 +14,14 @@ from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from engine.schema import build_form_schema, load_i18n
 from engine.hotload import fetch_menu, fetch_args, set_arg, split_key
-from engine.history import list_runs, daily_stats
+from engine.history import list_runs, daily_stats, day_start
 from engine import notifications as NOTIF
 from engine import env_probe
 from engine import issue_text
+from engine import report as REPORT
 from engine import attribution
-from engine.ai_orchestrator import AiOps, build_context
+from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
+from engine import ai_ops, ai_config
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
@@ -57,7 +59,16 @@ def discover_accounts():
         return
     for fp in cfg.glob("*.json"):
         name = fp.stem
-        if name in ("template",) or name.startswith("deploy"):
+        if name in ("template",) or name.startswith(("deploy", "meta_demon_state_")):
+            continue
+        # 不能只看文件名：OAS 会在 config/ 下写运行时状态（如 MetaDemon 的
+        # meta_demon_state_<账号>.json），把它们当账号会在账号墙/日报里凭空多出
+        # 两行「0 次任务」的假账号。真正的账号配置顶层一定有 script。
+        try:
+            conf = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - 坏 JSON 不该让整个发现流程失败
+            continue
+        if not isinstance(conf, dict) or not isinstance(conf.get("script"), dict):
             continue
         ACCOUNTS.setdefault(name, {
             "id": name, "name": name, "emu": getattr(ACCOUNTS.get(name, {}), "emu", "") or "—",
@@ -136,12 +147,14 @@ OAS_SERVER = _os.environ.get("OAS_SERVER_URL", "")
 I18N_XML = (_Path(_OAS_ROOT) / "module/config/i18n/zh_CN.xml") if _OAS_ROOT else None
 
 # AI 托管：默认 report（只给建议不执行）。需 AI_API_KEY + AI_MODE=auto 才自动执行。
+# 初始值来自 gateway/ai-settings.json（没有就用环境变量），面板保存后热更新
+_AI_CFG = ai_config.load()
 AI = AiOps(
-    api_key=_os.environ.get("AI_API_KEY", ""),
-    model=_os.environ.get("AI_MODEL", "deepseek-chat"),
-    mode=_os.environ.get("AI_MODE", "report"),
-    daily_limit=int(_os.environ.get("AI_DAILY_LIMIT", "20") or 20),
-    base_url=_os.environ.get("AI_BASE_URL", "https://api.deepseek.com"),
+    api_key=_AI_CFG["api_key"],
+    model=_AI_CFG["model"],
+    mode=_AI_CFG["mode"],
+    daily_limit=_AI_CFG["daily_limit"],
+    base_url=_AI_CFG["base_url"],
 )
 
 
@@ -278,7 +291,7 @@ async def on_tap_event(acc: str, evt: dict):
                          "progress": d.get("progress", rt["current"].get("progress", 0.0))}
         await _mark_running(acc, "任务进行中")
     elif t == "task.finished":
-        _count_finished(rt, d)
+        _count_finished(rt, d)  # 仅用于重放兜底；界面展示已改为 history.daily_stats
         # 任务结束了就得回到「空闲」。以前这里只加计数、不清 current，
         # 结果引擎早就闲在庭院了，界面还一直挂着最后一个任务（Restart / 收获）。
         rt["current"] = {"task": "—", "step": "空闲 · 等待下一次调度", "progress": 0.0}
@@ -409,6 +422,42 @@ async def _ensure_needs_human(acc: str, reason: str):
                          {"from": cur, "to": "NEEDS_HUMAN", "by": "ai", "reason": reason})
     ACCOUNTS[acc]["state"] = "NEEDS_HUMAN"
     await _publish(acc, ev)
+
+
+@app.get("/api/ai")
+async def get_ai():
+    """AI 托管状态：是否启用、模式、额度、触发条件。
+
+    以前只能靠环境变量开启、界面里没有任何入口 —— 这个接口就是面板的入口数据源。
+    """
+    cfg = ai_config.load()
+    limit = cfg.get("daily_limit") or 1
+    accounts = []
+    for aid in ACCOUNTS:
+        used = AI.quota.used(aid)
+        accounts.append({"id": aid, "used": used,
+                         "remaining": max(0, limit - used)})
+    return {
+        **ai_config.public(cfg),
+        "trigger": {
+            "threshold": ai_ops.SELF_HEAL_THRESHOLD,
+            "window_s": int(ai_ops.SELF_HEAL_WINDOW),
+            "cooldown_s": int(AI_COOLDOWN),
+        },
+        "accounts": accounts,
+    }
+
+
+@app.put("/api/ai")
+async def put_ai(payload: dict = Body(default={})):
+    """保存 AI 托管配置（落盘 0600），并热更新到运行中的编排器。"""
+    try:
+        cfg = ai_config.save(payload)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    AI.apply(api_key=cfg["api_key"], model=cfg["model"], base_url=cfg["base_url"],
+             mode=cfg["mode"], daily_limit=cfg["daily_limit"])
+    return {**ai_config.public(cfg), "saved": True}
 
 
 @app.get("/api/env")
@@ -1071,8 +1120,9 @@ async def get_routines(aid: str | None = None):
 async def get_runs(aid: str, result: str | None = None, days: int = 30, limit: int = 200):
     """历史运行记录（契约 §5）。数据来自真实 task.started/finished 配对。"""
     _acc_or_404(aid)
-    from datetime import datetime as _dt, timedelta as _td
-    since = (_dt.now().astimezone() - _td(days=days)) if days else None
+    from datetime import timedelta as _td
+    # 与 /stats 用同一个窗口：含今天在内的 N 个自然日（不是滚动 N×24 小时）
+    since = (day_start() - _td(days=max(0, days - 1))) if days else None
     return list_runs(aid, since=since, result=result, limit=limit)
 
 
@@ -1081,6 +1131,29 @@ async def get_stats(aid: str, days: int = 7):
     """近 N 天按任务的成功率与平均耗时。"""
     _acc_or_404(aid)
     return daily_stats(aid, days=days)
+
+
+@app.get("/api/report/daily")
+async def get_daily_report(date: str | None = None, aid: str | None = None, format: str = "json"):
+    """按自然日汇总任务次数 / 失败 / 资源收益，默认昨天。
+
+    - format=text：直接返回可发 Server 酱的 markdown，宿主 cron 不用再解析 JSON
+    - aid：只报一个账号；不传则报所有已发现账号
+    - 数据全部来自 events 表（task.finished + RES_SNAPSHOT 日志），口径与历史页一致
+    """
+    from datetime import date as _date
+    if aid:
+        _acc_or_404(aid)
+    day = None
+    if date:
+        try:
+            day = _date.fromisoformat(date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="date 需要 YYYY-MM-DD")
+    rep = REPORT.build_report(day, [aid] if aid else list(ACCOUNTS))
+    if format == "text":
+        return PlainTextResponse(rep["text"])
+    return rep
 
 
 @app.get("/api/accounts/{aid}/events")
