@@ -111,6 +111,14 @@ WORDS = {
     "member": "成员", "fast": "快速", "full": "全部", "open": "开启",
     "close": "关闭", "send": "发送", "receive": "接收", "cost": "消耗",
     "energy": "体力", "gold": "金币", "jade": "勾玉", "ticket": "蓝票",
+    "schedule": "调度", "rule": "规则", "character": "角色", "usage": "用法",
+    "search": "搜索", "cooperation": "协作", "unwanted": "不想要", "names": "名称",
+    "greed": "贪吃鬼", "maneki": "招财猫", "kirin": "麒麟", "goryou": "御灵",
+    "bondling": "契灵", "shinkirou": "蜃气楼", "tsuchigumo": "土蜘蛛",
+    "gashadokuro": "饿鬼", "namazu": "鲶鱼", "oboroguruma": "胧车",
+    "utahime": "歌姬", "aramitama": "荒魂", "onmyoji": "阴阳师",
+    "iou": "重叠度", "conf": "置信度", "harvest": "收获", "collect": "收取",
+    "box": "盒子", "layer": "层", "stone": "石头", "orochi": "八岐大蛇",
 }
 
 #: 任务名兜底（OAS i18n 加载不到时也能显示中文）
