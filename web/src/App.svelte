@@ -146,9 +146,8 @@
     else runStart(acc.id, acc.name);
   }
 
-  function reconnectAccount() {
-    if (!acc) return;
-    runAction(acc.id, acc.name, 'reconnect', '重连');
+  function reconnectAccount(id: string, name: string) {
+    runAction(id, name, 'reconnect', '重连');
   }
 
   function skipAccount() {
@@ -544,17 +543,6 @@
       <span class="w-[9px] h-[9px] rounded-full bg-[var(--green)] shadow-[0_0_0_4px_rgba(61,220,132,.12)]"></span>
       OAS Cockpit <small class="text-[var(--dim2)] font-medium text-[11px]">v2</small>
     </button>
-    <div class="hidden md:flex gap-1.5 shrink-0">
-      <button class="flex items-center gap-1.5 text-[12.5px] text-[var(--dim)] px-2 py-1 rounded-lg whitespace-nowrap hover:bg-[var(--panel)] hover:text-[var(--text)]" onclick={() => filter='run'}>
-        ● <b class="text-[var(--text)] font-semibold font-mono">{running}</b> 运行中
-      </button>
-      <button class="flex items-center gap-1.5 text-[12.5px] text-[var(--dim)] px-2 py-1 rounded-lg whitespace-nowrap hover:bg-[var(--panel)] hover:text-[var(--text)]" onclick={() => filter='all'}>
-        ◐ <b class="text-[var(--text)] font-semibold font-mono">{queued}</b> 排队
-      </button>
-      <button class="flex items-center gap-1.5 text-[12.5px] text-[var(--dim)] px-2 py-1 rounded-lg whitespace-nowrap hover:bg-[var(--panel)] hover:text-[var(--text)]" onclick={() => filter='need'}>
-        ▲ <b class="text-[var(--text)] font-semibold font-mono">{need}</b> 需要你处理
-      </button>
-    </div>
     <div class="flex-1 min-w-4"></div>
     <button class="ghost shrink-0" onclick={openPalette} title="命令面板">
       <span class="kbd hidden sm:inline">{modKey()}K</span> 命令
@@ -585,7 +573,6 @@
       <span class="hidden sm:inline">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}</span>
       <span class="sm:hidden" aria-hidden="true">{stream.conn==='online'?'●':stream.conn==='connecting'?'◐':'▲'}</span>
     </span>
-    <span class="hidden sm:inline text-[12.5px] font-mono text-[var(--dim2)] min-w-[64px] text-right">{new Date().toLocaleTimeString('zh-CN',{hour12:false})}</span>
   </header>
 
   <div class="flex flex-1 min-h-0 min-w-0 {r.name === 'account' ? 'pt-[42px] md:pt-0' : ''}">
@@ -670,42 +657,46 @@
             {/if}
           </div>
         {/if}
-        <div class="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]">
+        <div class="grid gap-[var(--grid-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]">
           {#each filtered as a}
-            <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4 flex flex-col gap-2">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full {a.state==='RUNNING'?'bg-[var(--green)]':a.state==='NEEDS_HUMAN'?'bg-[var(--red)]':a.state==='QUEUED'?'bg-[var(--amber)]':'bg-[var(--dim2)]'}"></span>
-                  <span class="font-semibold text-[15px]">{a.name}</span>
-                  <span class="text-[12px] text-[var(--dim)]">{STATE_TEXT[a.state]}</span>
+            <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-[var(--card-pad)] flex flex-col gap-[var(--card-gap)]">
+              <div class="flex items-center justify-between gap-2 min-w-0">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2 h-2 rounded-full shrink-0 {dotClass(a.state)}"></span>
+                  <span class="font-semibold text-[15px] truncate">{a.name}</span>
+                  <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--panel2)] text-[var(--dim)] shrink-0">{STATE_TEXT[a.state]}</span>
                 </div>
-                <button class="text-[12px] px-2.5 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium" onclick={() => { console.log('open clicked', a.id); go('#/a/'+a.id+'/overview'); showToast('已打开 '+a.name); }}>
-                  打开
-                </button>
+                <button class="text-[11.5px] text-[var(--dim2)] hover:text-[var(--text)] shrink-0" onclick={() => go('#/a/'+a.id+'/overview')}>打开 →</button>
               </div>
-              <div class="text-[12px] text-[var(--dim2)]">{a.emu}</div>
-              <div class="text-[13px] font-medium">{a.current.task}</div>
-              <div class="text-[12px] text-[var(--dim)]">{a.current.step}</div>
-              <div class="h-1.5 rounded bg-[var(--panel2)] overflow-hidden">
-                <div class="h-full bg-[var(--blue)]" style="width:{Math.round(a.current.progress*100)}%"></div>
+              <div class="min-w-0">
+                <div class="flex items-baseline gap-2 min-w-0">
+                  <span class="text-[14px] font-medium truncate">{a.current.task}</span>
+                  <span class="text-[11px] text-[var(--dim2)] truncate">{a.current.step}</span>
+                  <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(a.current.progress*100)}%</span>
+                </div>
+                <div class="mt-1 h-1 rounded bg-[var(--panel2)] overflow-hidden" role="progressbar"
+                  aria-valuenow={Math.round(a.current.progress*100)} aria-valuemin="0" aria-valuemax="100">
+                  <div class="h-full bg-[var(--blue)]" style="width:{Math.round(a.current.progress*100)}%"></div>
+                </div>
               </div>
-              <div class="text-[11px] font-mono text-[var(--dim2)]">下次 {a.next.task} · {a.next.at}</div>
+              <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--dim2)] min-w-0">
+                <span class="truncate">下一步 {a.next.task} · {a.next.at}</span>
+                <span class="shrink-0">今日 {a.stats.done}{accStatsRate(a) !== null ? ' · ' + accStatsRate(a) + '%' : ''}</span>
+              </div>
               {#if a.issue}
-                <div class="mt-1 p-2 rounded-lg border border-[var(--red)]/40 bg-[rgba(248,113,113,.06)] text-[12px]">
-                  <div class="font-medium text-[var(--red)]">{a.issue.title}</div>
-                  <div class="text-[var(--dim)]">{a.issue.desc}</div>
-                  <div class="mt-1.5 flex gap-1.5">
+                <div class="px-2.5 py-2 rounded-lg border border-[var(--red)]/40 bg-[rgba(248,113,113,.06)]">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="font-medium text-[12px] text-[var(--red)] truncate">{a.issue.title}</span>
+                    <div class="flex-1"></div>
                     {#if stream.canControl}
-                      <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--green)] text-[#0b2a1a] font-medium" disabled={!stream.writable || !!isPending(acc?.id ?? '')} onclick={reconnectAccount}>{isPending(acc?.id ?? '') === '重连…' ? '重连中…' : '重连模拟器'}</button>
-                      <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]">跳过该实例</button>
+                      <button class="text-[11px] px-2 py-0.5 rounded bg-[var(--green)] text-[#0b2a1a] font-medium shrink-0"
+                        disabled={!stream.writable || !!isPending(a.id)}
+                        onclick={() => reconnectAccount(a.id, a.name)}>{isPending(a.id) === '重连…' ? '重连中…' : '重连'}</button>
                     {/if}
                     {#if stream.canScreenshot}
-                      <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)]"
-                        onclick={() => openScreenshot(acc.id)}>看截图</button>
+                      <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--line)] text-[var(--dim)] shrink-0"
+                        onclick={() => openScreenshot(a.id)}>看截图</button>
                     {/if}
-                    <button class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--panel2)] border border-[var(--line)] text-[var(--dim)]"
-                      title="只清掉这张卡片，不影响任务"
-                      onclick={() => dismissIssue(a.id)}>忽略</button>
                   </div>
                 </div>
               {/if}
@@ -787,6 +778,7 @@
                   </div>
                 </div>
               {/if}
+              {#if acc.queue.length}
               <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
                 <div class="text-[12px] text-[var(--dim2)] mb-2">接下来做什么</div>
                 <div class="flex flex-wrap gap-2">
@@ -796,14 +788,13 @@
                   {#if acc.queue.length===0}<span class="text-[12px] text-[var(--dim2)]">暂无</span>{/if}
                 </div>
               </div>
+              {/if}
             </div>
             <aside class="space-y-4">
+              {#if acc.health.some(h => h[2] !== 'dim')}
               <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
                 <div class="text-[12px] text-[var(--dim2)] mb-2">健康</div>
-                {#if acc.health.length === 0}
-                  <div class="text-[12px] text-[var(--dim2)]">还没有运行记录</div>
-                {/if}
-                {#each acc.health as h}
+                {#each acc.health.filter(h => h[2] !== 'dim') as h}
                   <div class="flex items-center justify-between text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
                     <span class="text-[var(--dim)]">{h[0]}</span>
                     <span class="font-mono {h[2]==='ok' ? 'text-[var(--green)]'
@@ -812,6 +803,7 @@
                   </div>
                 {/each}
               </div>
+              {/if}
               {#if stream.aiDecisions.filter((d) => d.acc === acc.id).length}
                 {@const myAi = stream.aiDecisions.filter((d) => d.acc === acc.id).slice(0, 3)}
                 <div class="rounded-[var(--r)] border border-[var(--violet)]/40 bg-[var(--violet)]/5 p-4">
@@ -842,6 +834,7 @@
                   {/each}
                 </div>
               {/if}
+              {#if acc.transitions.length}
               <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
                 <div class="text-[12px] text-[var(--dim2)] mb-2">状态迁移（最近 5 次）</div>
                 {#each acc.transitions as tr}
@@ -854,6 +847,7 @@
                   </div>
                 {/each}
               </div>
+              {/if}
             </aside>
           </div>
         {:else if r.tab === 'timeline'}

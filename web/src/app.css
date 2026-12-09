@@ -6,7 +6,13 @@
   --text:#e6edf3; --dim:#94a3b6; --dim2:#66788e;
   --green:#3ddc84; --amber:#f5b445; --red:#f87171; --blue:#5ea9ff; --violet:#a78bfa;
   --r:12px;
+
+  /* 密度档位：默认 compact（桌面一屏尽量多）；窄屏逐级放宽。
+     一处 token，页面里只引用 var，不写第二套布局。 */
+  --card-pad:12px; --card-gap:6px; --grid-gap:12px;
 }
+@media (max-width:1279px){ :root{--card-pad:14px; --card-gap:8px; --grid-gap:14px} }
+@media (max-width:819px){ :root{--card-pad:14px; --card-gap:8px; --grid-gap:12px} }
 html,body{height:100%}
 /* 移动端滚动修复：
    1. `overflow:hidden` 在 body 上一旦生效，iOS/Android 的触摸滚动会被完全吃掉；
@@ -20,7 +26,7 @@ body{margin:0;background:radial-gradient(1200px 600px at 80% -10%, #16202c 0%, v
   body{overflow:auto;-webkit-overflow-scrolling:touch}
 }
 /* 触摸滚动容器统一放开惯性滚动 */
-main,[data-scroll]{-webkit-overflow-scrolling:touch}`
+main,[data-scroll]{-webkit-overflow-scrolling:touch}
 .mono{font-family:ui-monospace,monospace}
 
 /* 横向滚动的 chips 条：隐藏滚动条但保留滚动能力（移动端用） */
