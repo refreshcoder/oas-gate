@@ -1,0 +1,26 @@
+[Unit]
+Description=OAS daily upstream sync (merge → verify → deploy → push)
+Documentation=file:/root/oas-gate/oas-cockpit/docs/DAILY-SYNC.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# 仓库属于哪个用户就用哪个用户；需要能访问 docker（在 docker 组里）
+User=root
+Group=root
+WorkingDirectory=/root/oas-gate
+Environment=OAS_SYNC_CONFIG=/etc/oas-gate/daily-sync.env
+ExecStart=/root/oas-gate/scripts/daily-sync.sh
+# 同步是「合并 + 重启容器」而不是后台服务，失败要留痕而不是无限重试
+Restart=no
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=oas-daily-sync
+
+[Install]
+WantedBy=multi-user.target

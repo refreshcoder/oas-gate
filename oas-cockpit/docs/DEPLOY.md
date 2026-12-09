@@ -381,7 +381,16 @@ tap 靠固定日志文本识别事件。上游如果改了格式，**合并能�
 
 ### 自动化（可选）
 
-想完全不用管上游，加一个 GitHub Actions 定时任务跑
+**推荐：宿主侧 systemd timer**，一条流水线做完「合并 → 校验 → 部署 → 回滚 → 通知」：
+
+```bash
+sudo cp deploy/systemd/oas-daily-sync.* /etc/systemd/system/
+sudo systemctl enable --now oas-daily-sync.timer
+```
+
+完整说明（配置项、冲突处理、失败语义）见 [`DAILY-SYNC.md`](DAILY-SYNC.md)。
+
+只想要「合并 + 推送」、部署另走 CI 的话，也可以加一个 GitHub Actions 定时任务跑
 `./scripts/sync-upstream.sh --push`。建议先手动跑几次、确认锚点校验没误报再上 CI。
 
 ### 同步脚本的自测

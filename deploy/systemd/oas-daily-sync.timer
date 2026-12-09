@@ -1,0 +1,15 @@
+[Unit]
+Description=Trigger OAS daily upstream sync at 05:20 (Asia/Shanghai)
+
+[Timer]
+# 05:20 在「07:05 Restart 任务」和「08:00 早间任务」之前，
+# 且 sync 自己还会再确认一遍所有账号都空闲。
+OnCalendar=*-*-* 05:20:00
+# 机器重启/休眠错过时间点后补跑一次
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=0
+Unit=oas-daily-sync.service
+
+[Install]
+WantedBy=timers.target

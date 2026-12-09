@@ -22,8 +22,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OAS="$ROOT/vendor/oas"
-UPSTREAM_URL="https://github.com/nearaura/OnmyojiAutoScript.git"
-UPSTREAM_BRANCH="master"      # 发布轨；dev 是开发轨，master 是它的合并快照
+UPSTREAM_URL="${UPSTREAM_URL:-https://github.com/nearaura/OnmyojiAutoScript.git}"
+UPSTREAM_BRANCH="${UPSTREAM_BRANCH:-master}"   # 发布轨；dev 是开发轨，master 是它的合并快照
 CUSTOM_BRANCH="local-patches"
 
 CHECK_ONLY=0
@@ -77,8 +77,15 @@ git fetch upstream "$UPSTREAM_BRANCH" --quiet
 UP_HEAD="$(git rev-parse "upstream/$UPSTREAM_BRANCH")"
 BEHIND="$(git rev-list --count "master..$UP_HEAD")"
 
+# 上游没新提交，不代表本地定制分支已经包含 master：
+# 上次合并可能中途失败/被 abort，master 已快进而 local-patches 没跟上。
+PENDING_MERGE=0
+git merge-base --is-ancestor master "$CUSTOM_BRANCH" 2>/dev/null || PENDING_MERGE=1
+
 if [ "$BEHIND" = "0" ]; then
   say "master 已是最新（$UP_HEAD 之前无新提交）"
+  [ "$PENDING_MERGE" = "1" ] \
+    && say "$CUSTOM_BRANCH 尚未包含 master —— 上次合并可能没完成，本次重试"
 else
   say "上游有新提交：$BEHIND 个"
   # 不用 `| head`：它会让 git 收到 SIGPIPE，在 set -e 下把脚本打成 141
@@ -91,7 +98,7 @@ if [ "$CHECK_ONLY" = "1" ]; then
   exit 0
 fi
 
-[ "$BEHIND" = "0" ] && { say "无需同步"; exit 0; }
+[ "$BEHIND" = "0" ] && [ "$PENDING_MERGE" = "0" ] && { say "无需同步"; exit 0; }
 
 # ── 3. master 快进（必须成功，失败即中止）──
 say "master 快进到 upstream/$UPSTREAM_BRANCH"
@@ -110,9 +117,16 @@ if git merge-base --is-ancestor master HEAD; then
   say "$CUSTOM_BRANCH 已包含最新 master，无需合并"
 else
   if ! git merge --no-edit master >/tmp/merge.log 2>&1; then
+    CONFLICTS="$(git diff --name-only --diff-filter=U)"
+    if [ -z "$CONFLICTS" ]; then
+      # 没有冲突文件 = 合并根本没开始（多半是 git 身份缺失、权限、仓库状态异常）
+      echo
+      tail -20 /tmp/merge.log | sed 's/^/    /'
+      die "合并失败（不是冲突，见上面的 git 输出），已停在 $CUSTOM_BRANCH 上"
+    fi
     echo
     echo "合并冲突的文件："
-    git diff --name-only --diff-filter=U | sed 's/^/    /'
+    printf '%s\n' "$CONFLICTS" | sed 's/^/    /'
     echo
     echo "处理建议："
     echo "  - 双方各修了同一问题（ipatch vs 上游）→ 两个都保留"

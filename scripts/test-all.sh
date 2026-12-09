@@ -98,7 +98,7 @@ run_web() {
 # ── scripts：仓库自身防护脚本 ──
 run_scripts() {
   hr "scripts"
-  for s in tests-submodule-ignore tests-sync-upstream; do
+  for s in tests-submodule-ignore tests-sync-upstream tests-daily-sync; do
     if [ -x "$ROOT/scripts/$s.sh" ]; then
       if "$ROOT/scripts/$s.sh" >/tmp/t_$s.log 2>&1; then
         ok "$s"
