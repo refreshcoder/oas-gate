@@ -436,6 +436,10 @@ export interface HourBar {
   h: number;
   lane: number;
   lanes: number;
+  /** 右侧注释行的 top（和条对齐，重叠时向下让位） */
+  labelTop: number;
+  /** 注释放不下（超过本格高度） */
+  hidden?: boolean;
 }
 
 export interface HourRow {
@@ -486,8 +490,8 @@ export function layoutHours(
     const hour = Math.max(0, Math.min(23, Math.floor(b.start / 60)));
     const row = rows[hour];
     const top = Math.max(0, Math.min(hourH - 2, b.start - hour * 60));
-    const h = Math.max(2, Math.min(hourH - top, b.end - b.start));
-    row.bars.push({ bar: b, top, h, lane: 0, lanes: 1 });
+    const h = Math.max(4, Math.min(hourH - top, b.end - b.start));
+    row.bars.push({ bar: b, top, h, lane: 0, lanes: 1, labelTop: top });
   }
 
   // 同小时内的重叠：最多 3 条泳道并排，放不下的共用最后一条
@@ -505,6 +509,16 @@ export function layoutHours(
     }
     const count = Math.max(1, lanes.length);
     for (const it of row.bars) it.lanes = count;
+
+    // 注释行与条对齐，冲突时依次下移；放不下就标 hidden（显示 +N）
+    const labelH = 13;
+    let next = -labelH;
+    for (const it of [...row.bars].sort((x, y) => x.top - y.top)) {
+      const lt = Math.max(it.top, next + labelH);
+      if (lt > hourH - labelH) { it.hidden = true; it.labelTop = hourH - labelH; }
+      else { it.labelTop = lt; }
+      next = it.labelTop;
+    }
   }
 
   return { rows, totalH: 24 * hourH, nowY: Math.max(0, Math.min(24 * hourH, nowMin)), summary };

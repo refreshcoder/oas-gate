@@ -45,8 +45,8 @@
   const frameH = $derived(expanded ? lay.totalH : Math.min(640, Math.max(360, vh * 0.56)));
   const view = $derived(frameRows(lay, expanded ? 0 : frameH));
 
-  const RAIL = 52;
-  const TRACK = 96;  // 3 条泳道
+  const RAIL = 50;
+  const TRACK = 54;  // 3 条泳道，窄条更像时间轴而不是横线
 
   const stColor: Record<BarState, string> = {
     ok: 'bg-[var(--green)]',
@@ -160,18 +160,29 @@
               ></button>
             {/each}
 
-            <div class="absolute flex flex-col justify-center gap-[2px] overflow-hidden"
-              style="left:{RAIL + TRACK + 8}px;right:0;top:2px;bottom:2px">
-              {#each r.bars.slice(0, 3) as b}
-                <button class="self-start max-w-full truncate rounded border border-[var(--line)] border-l-2 bg-[var(--panel2)] px-1.5 text-[10.5px] leading-[14px] {chipL[b.bar.st]}"
+            <div class="absolute" style="left:{RAIL + TRACK + 8}px;right:0;top:2px;bottom:2px">
+              {#each r.bars.filter((b) => !b.hidden) as b}
+                <button class="absolute left-0 right-0 flex items-center gap-1 min-w-0 text-left text-[10.5px] leading-[13px] hover:text-[var(--text)]"
+                  style="top:{b.labelTop}px;height:13px"
                   title={`${b.bar.label} · ${stName[b.bar.st]} · ${hhmm(b.bar.start)}–${hhmm(b.bar.end)}`}
                   onclick={() => onopenlog(b.bar.raw)}>
-                  {b.bar.label}{#if b.bar.st === 'plan' || b.bar.st === 'missing'} · {stName[b.bar.st]} {:else}<span class="text-[var(--dim2)]"> {durText(b.bar.end - b.bar.start)}</span>{/if}
+                  <span class="font-mono text-[9.5px] text-[var(--dim2)] shrink-0">{hhmm(b.bar.start)}</span>
+                  <span class="w-1.5 h-1.5 rounded-full shrink-0 {b.bar.st === 'ok' ? 'bg-[var(--green)]'
+                    : b.bar.st === 'fail' ? 'bg-[var(--red)]'
+                    : b.bar.st === 'abort' || b.bar.st === 'missing' ? 'bg-[var(--amber)]'
+                    : b.bar.st === 'run' ? 'bg-[var(--blue)]'
+                    : 'bg-[var(--dim2)]'}"></span>
+                  <span class="truncate">{b.bar.label}</span>
+                  <span class="text-[var(--dim2)] shrink-0">{b.bar.st === 'plan' || b.bar.st === 'missing'
+                    ? stName[b.bar.st] : durText(b.bar.end - b.bar.start)}</span>
                 </button>
               {/each}
-              {#if r.bars.length > 3}
-                <button class="self-start text-[10px] text-[var(--dim2)] hover:text-[var(--text)]"
-                  onclick={() => onopenlog(r.bars[3].bar.raw)}>+{r.bars.length - 3} 个</button>
+              {#if r.bars.some((b) => b.hidden)}
+                <button class="absolute right-0 text-[10px] text-[var(--dim2)] hover:text-[var(--text)]"
+                  style="top:{r.h - 14}px"
+                  onclick={() => onopenlog(r.bars.find((b) => b.hidden)!.bar.raw)}>
+                  +{r.bars.filter((b) => b.hidden).length} 个
+                </button>
               {/if}
             </div>
           </div>
