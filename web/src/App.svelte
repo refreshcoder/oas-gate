@@ -438,6 +438,10 @@
   });
 
   const liveLines = $derived(stream.logLines.filter(l => l.acc === (r.name === 'account' ? r.id : '')));
+  /** 日志抽屉的唯一过滤入口：级别 + 搜索（文本或任务名） */
+  const logFiltered = $derived(liveLines.filter(l =>
+    (logLv === 'ALL' || l.lv.toUpperCase() === logLv)
+    && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ))));
 
   const SHEET_TABS = ['logs', 'history', 'config'] as const;
   type SheetTab = typeof SHEET_TABS[number];
@@ -620,8 +624,7 @@
             </div>
             {#if logView === 'task'}
               <!-- 按任务分组：先看"哪个任务有问题"，再展开细节 -->
-              {@const filteredLogs = liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ)))}
-              {@const groups = sortGroups(groupByTask(filteredLogs))}
+              {@const groups = sortGroups(groupByTask(logFiltered))}
               <div class="space-y-1 ">
                 {#if groups.length === 0}
                   <div class="text-[12px] text-[var(--dim2)] py-4 text-center">没有匹配的日志</div>
@@ -668,7 +671,10 @@
                   还没有日志。引擎运行时这里会实时显示。
                 </div>
               {/if}
-              {#each liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ))) as l}
+              {#if logFiltered.length === 0}
+                <div class="text-[12px] text-[var(--dim2)] py-4 text-center">没有匹配的日志</div>
+              {/if}
+              {#each logFiltered as l}
                 <!-- 小屏隐藏任务列（改为行内第二行），见 UI-SPEC §7 -->
                 <div class="flex flex-wrap gap-x-2 gap-y-0 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
                   <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
