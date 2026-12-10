@@ -66,6 +66,20 @@ def load_i18n(path) -> tuple[dict, dict]:
         return {}, {}
     if _i18n_cache["key"] != key:
         exact = {}
+        # zh-CN.json 比 zh_CN.xml 新（含 nemu_ipc 等新词条），任务名也更准
+        # （地域鬼王/逢魔之时 vs XML 的地狱鬼王/封魔之时），所以 JSON 优先，
+        # XML 只用来补 JSON 缺的条目（尤其是部分较长的 help 文本）。
+        try:
+            import json
+            data = json.loads(js.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(k, str) and isinstance(v, str) and v:
+                        if v.strip().lower() == k.strip().lower():
+                            continue  # broker->broker 这类占位
+                        exact.setdefault(k, v)
+        except Exception:  # noqa: BLE001
+            pass
         try:
             text = p.read_text(encoding="utf-8")
         except OSError:
@@ -75,21 +89,6 @@ def load_i18n(path) -> tuple[dict, dict]:
             tr = html.unescape(tr).strip()
             if src and tr:
                 exact.setdefault(src, tr)
-        # XML 缺大量 *_help 条目（配置页会裸显示 adb_restart_help），
-        # 同目录的 zh-CN.json 更全，合并进来；XML 优先。
-        try:
-            import json
-            data = json.loads(js.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                for k, v in data.items():
-                    if isinstance(k, str) and isinstance(v, str) and v:
-                        # JSON 里有 broker->broker 这类「原样占位」，不能当译文，
-                        # 否则会把字段名锁死成英文、绕过术语表兜底。
-                        if v.strip().lower() == k.strip().lower():
-                            continue
-                        exact.setdefault(k, v)
-        except Exception:  # noqa: BLE001
-            pass
         _i18n_cache.update(key=key, exact=exact,
                            lower={k.lower(): v for k, v in exact.items()})
     return _i18n_cache["exact"], _i18n_cache["lower"]

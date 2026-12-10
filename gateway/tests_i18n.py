@@ -124,7 +124,7 @@ def test_task_names():
     assert i18n.TASKS["Orochi"] == "八岐大蛇"
     assert i18n.TASKS["KekkaiUtilize"] == "结界蹭卡"
     assert i18n.TASKS["TalismanPass"] == "花合战"
-    assert i18n.TASKS["AreaBoss"] == "地狱鬼王"
+    assert i18n.TASKS["AreaBoss"] == "地域鬼王"
     assert i18n.TASKS["Hunt"] == "狩猎战"
     assert i18n.TASKS["AbyssShadows"] == "狭间暗域"
 

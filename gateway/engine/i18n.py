@@ -275,8 +275,8 @@ WORDS = {
 TASKS = {
     "WantedQuests": "悬赏封印", "DailyTrifles": "每日琐事", "KekkaiUtilize": "结界蹭卡",
     "Delegation": "式神委派", "TalismanPass": "花合战", "ExperienceYoukai": "经验妖怪",
-    "GoldYoukai": "金币妖怪", "Nian": "年兽", "AreaBoss": "地狱鬼王", "RealmRaid": "个人突破",
-    "Orochi": "八岐大蛇", "Hunt": "狩猎战", "DemonEncounter": "封魔之时", "Restart": "重启",
+    "GoldYoukai": "金币妖怪", "Nian": "年兽", "AreaBoss": "地域鬼王", "RealmRaid": "个人突破",
+    "Orochi": "八岐大蛇", "Hunt": "狩猎战", "DemonEncounter": "逢魔之时", "Restart": "重启",
     "RyouToppa": "寮突破", "Exploration": "探索", "Hyakkiyakou": "百鬼夜行",
     "MetaDemon": "超鬼王", "AbyssShadows": "狭间暗域", "GuildBanquet": "寮宴会",
     "Duel": "斗技", "EvoZone": "觉醒副本", "Dokan": "道馆", "SixRealms": "六道之门",
