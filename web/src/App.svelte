@@ -180,6 +180,7 @@
   let debugOpen = $state(false);
   let aiOpen = $state(false);
   let aiStatus = $state<AiStatus | null>(null);
+  let learningUi = $state<string | null>(null);
 
   async function refreshAiStatus() {
     try {
@@ -502,6 +503,23 @@
       showToast('读取运行详情失败');
     } finally {
       detailLoading = false;
+    }
+  }
+
+  /** 让 AI 从未知界面截图里学一个关闭按钮模板（方案 B，不点击） */
+  async function learnUi(id: string) {
+    learningUi = id;
+    try {
+      const r = await fetch(`${API_BASE}/api/accounts/${encodeURIComponent(id)}/ui/learn`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      });
+      const d = await r.json().catch(() => ({}));
+      if (d.ok) showToast(`已学习模板「${d.label || d.template}」，下次遇到会自动尝试关闭`);
+      else showToast(`学习失败：${d.error || ('HTTP ' + r.status)}`);
+    } catch (e: any) {
+      showToast(`学习失败：${e?.message ?? e}`);
+    } finally {
+      learningUi = null;
     }
   }
 
@@ -1044,6 +1062,15 @@
                         disabled={!stream.canControl || !stream.writable}
                         onclick={() => runAction(acc.id, acc.name, acc.issue!.history_hint!.action, '按历史建议处置')}
                       >{acc.issue.history_hint.text}</button>
+                    {/if}
+
+                    {#if acc.issue.code === 'UNKNOWN_SCREEN' && aiStatus?.enabled}
+                      <button
+                        title="让 AI 从出错截图里框出安全的关闭按钮，写入 OAS learned 模板；不用给 AI 点击权限"
+                        class="text-[12px] px-3 py-1.5 rounded-md border border-dashed border-[var(--violet)]/50 text-[var(--violet)] disabled:opacity-40"
+                        disabled={learningUi === acc.id}
+                        onclick={() => learnUi(acc.id)}
+                      >{learningUi === acc.id ? '学习中…' : '学习此弹窗'}</button>
                     {/if}
 
                     <button

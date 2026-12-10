@@ -22,6 +22,7 @@ from engine import report as REPORT
 from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
 from engine import ai_ops, ai_config
+from engine import ui_learn as UI_LEARN
 from engine import i18n as I18N
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
@@ -269,7 +270,14 @@ async def on_tap_event(acc: str, evt: dict):
         # AI 托管：先记账，再判断是否值得惊动模型（自恢复失败才触发）
         repeat = AI.record_failure(acc, code)
         should, why = AI.should_trigger(acc, code)
-        if should:
+        if code == "UNKNOWN_SCREEN" and repeat >= ai_ops.SELF_HEAL_THRESHOLD and AI.enabled:
+            # 未知界面优先「学模板」：学成了 OAS 自己就能关，比让 AI skip 更好。
+            if _ui_learn_due(acc, code):
+                asyncio.create_task(_learn_ui_then_ai(acc, code, d, repeat, should))
+            elif should:
+                AI.mark_triggered(acc, code)
+                asyncio.create_task(_ai_takeover(acc, code, d, repeat))
+        elif should:
             AI.mark_triggered(acc, code)
             asyncio.create_task(_ai_takeover(acc, code, d, repeat))
     elif t == "log":
@@ -389,6 +397,45 @@ async def _state_sync_loop():
             await _sync_states_once()
         except Exception:  # noqa: BLE001
             pass
+
+
+_UI_LEARN_AT: dict[tuple[str, str], float] = {}
+
+
+def _ui_learn_due(acc: str, code: str, cooldown: float = 600.0) -> bool:
+    """同一 (账号, 错误码) 10 分钟内只自动学一次，避免反复调模型。"""
+    now = time.time()
+    last = _UI_LEARN_AT.get((acc, code), 0.0)
+    if now - last < cooldown:
+        return False
+    _UI_LEARN_AT[(acc, code)] = now
+    return True
+
+
+async def _learn_ui_then_ai(acc: str, code: str, evt_data: dict, repeat: int, should_ai: bool):
+    """先尝试从截图学一个关闭按钮模板；失败才退回原来的 AI 决策。"""
+    if not _OAS_ROOT or not AI.api_key:
+        return
+    try:
+        res = await asyncio.to_thread(
+            UI_LEARN.learn, acc, _OAS_ROOT,
+            api_key=AI.api_key, model=AI.model, base_url=AI.base_url,
+            screen_dir=(evt_data or {}).get("screen_dir"),
+        )
+    except Exception as e:  # noqa: BLE001
+        res = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    ev = _emit_synthetic(acc, "ui.learned", {
+        "ok": bool(res.get("ok")),
+        "auto": True,
+        "template": res.get("template"),
+        "label": res.get("label"),
+        "confidence": res.get("confidence"),
+        "error": res.get("error"),
+    })
+    await _publish(acc, ev)
+    if not res.get("ok") and should_ai:
+        AI.mark_triggered(acc, code)
+        await _ai_takeover(acc, code, evt_data, repeat)
 
 
 async def _mark_running(acc: str, reason: str):
@@ -1252,6 +1299,37 @@ async def get_run_detail(aid: str, rid: str):
     if not d:
         raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND", "id": rid})
     return d
+
+
+@app.post("/api/accounts/{aid}/ui/learn")
+async def learn_ui_template(aid: str, payload: dict = Body(default={})):
+    """从未知界面截图学习关闭按钮模板（写 OAS learned 目录，navigator 动态加载）。"""
+    _acc_or_404(aid)
+    if not _OAS_ROOT:
+        raise HTTPException(status_code=409, detail={"code": "NO_OAS_ROOT"})
+    if not AI.api_key:
+        raise HTTPException(status_code=409, detail={"code": "AI_DISABLED"})
+    res = await asyncio.to_thread(
+        UI_LEARN.learn, aid, _OAS_ROOT,
+        api_key=AI.api_key, model=AI.model, base_url=AI.base_url,
+        label_hint=str(payload.get("hint") or ""),
+    )
+    ev = _emit_synthetic(aid, "ui.learned", {
+        "ok": bool(res.get("ok")), "auto": False,
+        "template": res.get("template"), "label": res.get("label"),
+        "confidence": res.get("confidence"), "error": res.get("error"),
+    })
+    await _publish(aid, ev)
+    return res
+
+
+@app.get("/api/accounts/{aid}/ui/learned")
+async def list_learned_templates(aid: str):
+    """已学习的弹窗模板列表（按账号过滤）。"""
+    _acc_or_404(aid)
+    if not _OAS_ROOT:
+        return []
+    return [x for x in UI_LEARN.list_learned(_OAS_ROOT) if x.get("acc") == aid]
 
 
 @app.get("/api/accounts/{aid}/stats")

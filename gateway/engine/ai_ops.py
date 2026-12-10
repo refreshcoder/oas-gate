@@ -228,17 +228,19 @@ def build_user_content(prompt: str, images: list[tuple[str, str]] | None) -> str
 def call_model(api_key: str, model: str, prompt: str, *,
                images: list[tuple[str, str]] | None = None,
                base_url: str = "https://api.deepseek.com",
-               timeout: float = DEFAULT_TIMEOUT) -> str:
+               timeout: float = DEFAULT_TIMEOUT,
+               system: str | None = None,
+               max_tokens: int = 1200) -> str:
     """调用 OpenAI 兼容的 /chat/completions。异常由调用方处理。"""
     url = base_url.rstrip("/") + "/chat/completions"
     body = json.dumps({
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system or SYSTEM_PROMPT},
             {"role": "user", "content": build_user_content(prompt, images)},
         ],
         "temperature": 0.2,
-        "max_tokens": 300,
+        "max_tokens": max_tokens,
     }).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST", headers={
         "Content-Type": "application/json",
