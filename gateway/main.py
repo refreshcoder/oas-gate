@@ -1403,7 +1403,10 @@ async def oas_pull(payload: dict = Body(default={})):
 
 @app.post("/api/oas/action", dependencies=[Depends(_require_service_token)])
 async def oas_action(payload: dict = Body(default={})):
-    return await asyncio.to_thread(OAS_SVC.docker_action, OAS_SVC.load(), str(payload.get("action") or "restart"))
+    action = str(payload.get("action") or "restart")
+    if action in ("restart", "stop") and not _accounts_idle() and not bool(payload.get("force")):
+        return {"ok": False, "error": "账号正在运行任务，拒绝重启/停止（可勾选强制）"}
+    return await asyncio.to_thread(OAS_SVC.docker_action, OAS_SVC.load(), action)
 
 
 @app.get("/api/oas/logs", dependencies=[Depends(_require_service_token)])

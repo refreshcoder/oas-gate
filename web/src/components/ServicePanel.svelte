@@ -115,7 +115,7 @@
 
   async function doAction(action: string) {
     await run(action, async () => {
-      const d = await call('/api/oas/action', { method: 'POST', body: JSON.stringify({ action }) });
+      const d = await call('/api/oas/action', { method: 'POST', body: JSON.stringify({ action, force }) });
       onmessage(d.ok ? `已执行：${action}` : `${action} 失败：${d.error}`);
       await load();
     });
