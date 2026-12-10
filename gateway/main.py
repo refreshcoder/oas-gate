@@ -550,6 +550,86 @@ async def _ensure_needs_human(acc: str, reason: str):
     await _publish(acc, ev)
 
 
+@app.get("/api/health")
+async def health():
+    """机器可读健康检查（agent/doctor 用，不需要 token，不含密钥）。"""
+    import shutil as _shutil
+    import subprocess as _sub
+    import urllib.request as _req
+    from datetime import datetime as _dt
+
+    checks: dict[str, dict] = {}
+
+    # 数据库
+    try:
+        con = sqlite3.connect(DB)
+        con.execute("SELECT 1 FROM events LIMIT 1").fetchone()
+        con.close()
+        checks["db"] = {"ok": True, "path": DB}
+    except Exception as e:  # noqa: BLE001
+        checks["db"] = {"ok": False, "error": f"{type(e).__name__}: {e}", "path": DB}
+
+    # OAS HTTP
+    if OAS_SERVER:
+        try:
+            with _req.urlopen(OAS_SERVER.rstrip("/") + "/script_menu", timeout=3) as r:
+                r.read(2048)
+            checks["oas_server"] = {"ok": True, "url": OAS_SERVER}
+        except Exception as e:  # noqa: BLE001
+            checks["oas_server"] = {"ok": False, "url": OAS_SERVER, "error": str(e)[:200]}
+    else:
+        checks["oas_server"] = {"ok": None, "error": "OAS_SERVER_URL 未设置"}
+
+    # 容器（没有 docker 时 ok=None）
+    try:
+        r = _sub.run(["docker", "inspect", OAS_SVC.load().get("container", "oas"),
+                      "--format", "{{.State.Status}}|{{.Config.Image}}"],
+                     capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            status, _, image = r.stdout.strip().partition("|")
+            checks["oas_container"] = {"ok": status == "running", "status": status, "image": image}
+        else:
+            checks["oas_container"] = {"ok": None, "error": (r.stderr or "docker inspect 失败")[-200:]}
+    except Exception as e:  # noqa: BLE001
+        checks["oas_container"] = {"ok": None, "error": f"{type(e).__name__}: {e}"}
+
+    # 事件目录
+    if EVENT_ROOT:
+        checks["event_root"] = {"ok": EVENT_ROOT.is_dir(), "path": str(EVENT_ROOT)}
+    else:
+        checks["event_root"] = {"ok": False, "error": "OAS_EVENT_ROOT 未设置"}
+
+    # 服务 token 文件
+    try:
+        checks["service_token"] = {"ok": bool(OAS_SVC.load().get("token")),
+                                   "path": str(OAS_SVC.settings_path())}
+    except Exception as e:  # noqa: BLE001
+        checks["service_token"] = {"ok": False, "error": str(e)[:200]}
+
+    # 磁盘
+    try:
+        du = _shutil.disk_usage(str(EVENT_ROOT or "."))
+        checks["disk"] = {"ok": du.free > 2 * 1024**3, "free_gb": round(du.free / 1024**3, 1)}
+    except Exception as e:  # noqa: BLE001
+        checks["disk"] = {"ok": None, "error": str(e)[:200]}
+
+    running = sum(1 for a in ACCOUNTS.values() if a.get("state") in ("RUNNING", "PREPARING"))
+    hard_fail = any(c.get("ok") is False for k, c in checks.items()
+                    if k in ("db", "event_root"))
+    some_fail = any(c.get("ok") is False for c in checks.values())
+    status = "error" if hard_fail else ("degraded" if some_fail else "ok")
+    return {
+        "status": status,
+        "checked_at": _dt.now().astimezone().isoformat(timespec="seconds"),
+        "gateway": {"version": app.version, "proc_mode": "managed" if PROC else "external",
+                    "port": 8765, "oas_server": OAS_SERVER or ""},
+        "accounts": {"total": len(ACCOUNTS), "running": running,
+                     "by_state": {s: sum(1 for a in ACCOUNTS.values() if a.get("state") == s)
+                                  for s in ("IDLE", "RUNNING", "PREPARING", "NEEDS_HUMAN")}},
+        "checks": checks,
+    }
+
+
 @app.get("/api/ai")
 async def get_ai():
     """AI 托管状态：是否启用、模式、额度、触发条件。

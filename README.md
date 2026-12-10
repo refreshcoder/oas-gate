@@ -17,6 +17,12 @@ OAS 本身很能打，但它的 WebUI 把**内部数据结构**直接摊在你�
 
 ---
 
+## 给第三方 agent 的入口
+
+- [AGENTS.md](AGENTS.md)：操作契约、安全红线、完成标准
+- [docs/agent/manifest.json](docs/agent/manifest.json)：机器可读清单（组件/端口/环境/健康检查）
+- `./scripts/doctor.sh --json` / `status.sh --json` / `smoke.sh --json`：自检、状态、只读验收
+
 ## 现在是什么状态
 
 **已完成并在真实 OAS 上跑通**（Docker + Python 3.10）：

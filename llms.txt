@@ -1,0 +1,47 @@
+# OAS Cockpit
+
+> OnmyojiAutoScript 的替代 WebUI / 控制面：FastAPI gateway + Svelte Web + Docker 里的 OAS 引擎。
+> 面向第三方 agent：先跑 `scripts/doctor.sh --json`、`scripts/status.sh --json`、`scripts/smoke.sh --json`。
+
+## 快速事实
+
+- gateway：宿主进程，HTTP/WS `:8765`，OpenAPI `GET /openapi.json`
+- OAS：Docker 容器 `oas`，Python 3.10，代码目录由 `OAS_ROOT` 指定
+- 控制面鉴权：`/api/oas/*` 需要 `X-OAS-Token`，值在 `gateway/oas-service.json`
+- 机械可读清单：`docs/agent/manifest.json`
+
+## Agent 文档
+
+- [AGENTS.md](AGENTS.md): 入口契约、安全红线、常用任务、完成标准
+- [docs/agent/install.md](docs/agent/install.md): 安装、配置、首次验收
+- [docs/agent/operate.md](docs/agent/operate.md): 日常启停、配置、日志、备份
+- [docs/agent/troubleshoot.md](docs/agent/troubleshoot.md): doctor 错误码与 API 错误码处置
+- [docs/agent/upgrade.md](docs/agent/upgrade.md): gateway/OAS 升级、回滚、分叉处理
+- [docs/agent/uninstall.md](docs/agent/uninstall.md): 卸载与数据保留
+
+## 命令
+
+- `./scripts/doctor.sh --json` — 环境/依赖/服务/磁盘/token 自检
+- `./scripts/status.sh --json` — gateway、账号、OAS 容器、代码版本
+- `./scripts/smoke.sh --json` — 只读冒烟验收
+- `./scripts/bootstrap.sh` — 初始化 venv / web 依赖 / submodule
+- `./scripts/gateway.sh` — 启动 gateway
+- `./scripts/test-all.sh` — 网关 + 前端测试
+
+## API 入口
+
+- `GET /api/health` — 结构化健康（无鉴权）
+- `GET /api/accounts` — 账号快照
+- `GET /api/accounts/{aid}/schema` — 配置 schema（带 rev）
+- `GET /api/accounts/{aid}/runs` — 运行历史
+- `GET /api/accounts/{aid}/runs/{rid}` — 单次任务详情
+- `GET /api/report/daily?format=json` — 日报
+- `POST /api/oas/action` / `POST /api/oas/update` — OAS 启停/更新（token）
+- `WS /api/stream` — 实时事件流
+
+## 禁止
+
+- 不操作 `vaultwarden`、`redroid*`、`dsh`
+- 不在 OAS 任务运行时重启/更新（除非用户明确 force）
+- 不设置 `OAS_PROC_MODE=1`（容器模式会双跑 OAS）
+- 不把 8765 暴露到公网（除 `/api/oas/*` 外无鉴权）

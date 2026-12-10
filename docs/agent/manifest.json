@@ -1,0 +1,112 @@
+{
+  "schema": "oas-cockpit/agent-manifest/1",
+  "name": "OAS Cockpit",
+  "description": "OnmyojiAutoScript 的替代 WebUI：gateway 负责事件投影/配置/控制面，OAS 引擎跑在 Docker。",
+  "version": "0.1.0",
+  "repository": "https://github.com/refreshcoder/oas-gate",
+  "updated_at": "2026-12-10",
+  "components": {
+    "gateway": {
+      "kind": "host-process",
+      "language": "python",
+      "min_version": "3.11",
+      "port": 8765,
+      "start": "./scripts/gateway.sh",
+      "health": "GET /api/health",
+      "openapi": "GET /openapi.json",
+      "logs": "/tmp/gateway.log（默认启动方式）"
+    },
+    "web": {
+      "kind": "static",
+      "build": "cd web && npx vite build",
+      "dev": "cd web && npx vite dev（:3999）",
+      "served_by": "gateway (dist)"
+    },
+    "oas": {
+      "kind": "docker-container",
+      "default_container": "oas",
+      "image": "yys-oas:local",
+      "python": "3.10",
+      "command": ["python", "server.py", "--run", "LEVEL", "MAVEL"],
+      "code_mount": "/mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript",
+      "http": "http://172.31.99.2:22267（当前部署；见 OAS_SERVER_URL）",
+      "restart": "面板「服务」或 POST /api/oas/action {action:'restart'}"
+    }
+  },
+  "prerequisites": {
+    "os": "Linux（当前实机为 Unraid）",
+    "commands": ["git", "python3>=3.11", "node>=18", "docker", "curl"],
+    "optional": ["adb（宿主机，用于模拟器排查）"],
+    "disk_free_gb": 2
+  },
+  "ports": {
+    "8765": "gateway HTTP/WS（0.0.0.0）",
+    "3999": "vite 开发服务器（仅开发）",
+    "22267": "OAS HTTP（容器内，经 yys-gate 内部桥访问）"
+  },
+  "paths": {
+    "repo": "/root/oas-gate（当前实机）",
+    "gateway_db": "gateway/engine/cockpit.db",
+    "gateway_settings": "gateway/ai-settings.json",
+    "oas_service_settings": "gateway/oas-service.json（含访问 token，0600）",
+    "event_root": "<OAS_ROOT>/log/events",
+    "learned_templates": "<OAS_ROOT>/tasks/GameUi/additional/learned/"
+  },
+  "env": {
+    "OAS_ROOT": "OAS 代码目录（默认 /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript）",
+    "OAS_EVENT_ROOT": "tap 事件目录（默认 <OAS_ROOT>/log/events）",
+    "OAS_SERVER_URL": "OAS HTTP 地址（默认 http://172.31.99.2:22267）",
+    "OAS_SERVICE_TOKEN": "可选，覆盖 gateway/oas-service.json 里的服务 token",
+    "OAS_CONTAINER": "可选，OAS 容器名（默认 oas）",
+    "OAS_PROC_MODE": "设为 1 才由 gateway 直接拉起 OAS 进程（容器模式不要设）",
+    "OAS_RETENTION_DAYS": "事件保留天数（默认 30）"
+  },
+  "health": {
+    "gateway": "GET /api/health → {status: ok|degraded|error, checks}",
+    "doctor": "./scripts/doctor.sh --json",
+    "status": "./scripts/status.sh --json",
+    "smoke": "./scripts/smoke.sh --json"
+  },
+  "commands": {
+    "doctor": "./scripts/doctor.sh --json",
+    "status": "./scripts/status.sh --json",
+    "smoke": "./scripts/smoke.sh --json",
+    "bootstrap": "./scripts/bootstrap.sh",
+    "gateway_start": "./scripts/gateway.sh",
+    "gateway_restart": "pkill -f '[u]vicorn.run'; sleep 2; setsid ./scripts/gateway.sh </dev/null >/tmp/gateway.log 2>&1 &",
+    "oas_restart": "POST /api/oas/action（X-OAS-Token）；或面板「服务 → 重启 OAS」",
+    "oas_update": "POST /api/oas/update（X-OAS-Token）；只做 fast-forward",
+    "tests": "./scripts/test-all.sh"
+  },
+  "capabilities": {
+    "read": ["账号快照", "事件/日志", "运行历史", "任务详情", "配置 schema", "日报", "OAS 服务状态"],
+    "control": ["开始/停止账号（外部模式经 OAS API）", "处方动作（skip/stop_today/retry/resume/reconnect）", "AI 托管开关"],
+    "admin": ["重启/停止 OAS 容器", "OAS 仓库 fetch/切换分支/快进更新"],
+    "not_available": ["任意 shell", "任意文件读写", "容器内 adb 注入", "restart_game/restart_emulator/open_emulator（容器模式无对应 API）"]
+  },
+  "auth": {
+    "oas_control": "X-OAS-Token，值见 gateway/oas-service.json",
+    "other_api": "当前无鉴权（0.0.0.0:8765，建议只在内网）"
+  },
+  "safety": {
+    "destructive": ["OAS 容器重启/停止", "OAS 代码更新", "配置写入", "账号停止"],
+    "require_idle": ["OAS 重启/停止", "OAS 更新"],
+    "forbidden": ["操作 vaultwarden", "操作 redroid* 容器", "重启/修改 dsh 自身", "向公网暴露 8765"],
+    "verification": "任何写操作后必须跑 smoke + doctor，并报告 JSON 结果"
+  },
+  "known_limitations": [
+    "OAS 更新只支持 fast-forward，分叉需人工合并",
+    "改 requirements.txt 不会自动重建镜像",
+    "除 /api/oas/* 外其余 API 没有鉴权",
+    "WebSocket 事件流不是 MCP 资源，第三方 agent 需轮询 HTTP",
+    "容器模式不支持 restart_game / restart_emulator / open_emulator"
+  ],
+  "docs": {
+    "agents": "AGENTS.md",
+    "install": "docs/agent/install.md",
+    "operate": "docs/agent/operate.md",
+    "troubleshoot": "docs/agent/troubleshoot.md",
+    "upgrade": "docs/agent/upgrade.md",
+    "uninstall": "docs/agent/uninstall.md"
+  }
+}
