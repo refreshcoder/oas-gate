@@ -270,7 +270,7 @@
     </div>
 
     {#if showRaw}
-      <pre class="text-[11px] font-mono bg-[var(--panel2)] rounded-lg p-3 max-h-[40vh] overflow-auto mb-3">{JSON.stringify(baseline, null, 2)}</pre>
+      <pre class="text-[11px] font-mono bg-[var(--panel2)] rounded-lg p-3 mb-3 whitespace-pre-wrap break-all">{JSON.stringify(baseline, null, 2)}</pre>
     {/if}
 
     <!-- 分组 -->

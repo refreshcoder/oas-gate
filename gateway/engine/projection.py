@@ -72,7 +72,8 @@ def project_schedule(d: dict, now=None) -> list[dict]:
         else:
             day = t.strftime("%m-%d")
         out.append({
-            "task": _i18n.tr_text(name),
+            "task": name,
+            "label": _i18n.tr_text(name),
             "s": f"{t.hour:02d}:{t.minute:02d}",
             "st": status,
             "day": day,
@@ -245,7 +246,8 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
         "state": a["state"],
         "last_seq": seq,
         "current": {**rt["current"],
-                    "task": _i18n.tr_text(rt["current"].get("task") or "—")},
+                    "task": rt["current"].get("task") or "—",
+                    "task_label": _i18n.tr_text(rt["current"].get("task") or "—")},
         "stats": {
             "done": done,
             "ok": int(totals.get("ok") or 0),

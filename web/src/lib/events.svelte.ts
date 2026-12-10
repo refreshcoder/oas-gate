@@ -98,7 +98,17 @@ export function createStream() {
         patchAcc(acc, a => ({ ...a, state: d.to as State }));
         break;
       case 'task.started':
-        patchAcc(acc, a => ({ ...a, current: { ...a.current, task: d.task, progress: 0, startedAt: 0 } }));
+        // startedAt 必须是真实起点，否则时间轴画不出"运行中"的条。
+        // 优先事件自身 ts（tap 带的 OAS 时间），退回本地接收时刻。
+        patchAcc(acc, a => ({
+          ...a,
+          current: {
+            ...a.current,
+            task: d.task,
+            progress: 0,
+            startedAt: Date.parse(String(evt.ts || '')) || Date.now(),
+          },
+        }));
         break;
       case 'task.step': {
         // tap 的 step 不带 progress（OAS 日志无法可靠推导），保留原进度
@@ -129,6 +139,7 @@ export function createStream() {
             s: hh(mins),
             st,
             day: sameDay ? '今天' : tomorrow ? '明日' : `${t.getMonth() + 1}-${t.getDate()}`,
+            next_run: String(it.next_run),
           });
         };
         push(raw.running, 'running');

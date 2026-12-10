@@ -190,7 +190,7 @@
     {:else if filtered.length === 0}
       <div class="text-[12.5px] text-[var(--dim2)]">没有符合条件的记录。</div>
     {:else}
-      <div class="max-h-[46vh] overflow-y-auto">
+      <div>
         {#each filtered as r}
           <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
             <span class="font-mono text-[11px] text-[var(--dim2)] w-[74px] shrink-0">{when(r.at)}</span>

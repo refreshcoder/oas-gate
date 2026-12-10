@@ -3,8 +3,6 @@
   import type { Account } from './lib/types';
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
-  import { windowFor, classify, pct, inWindow, toMin, fmt, statusText, statusClass, runsToBlocks } from './lib/timeline';
-  import { layoutTicks, axisTicks, stepFor, gapPctFor, compactFor } from './lib/timeline.points';
   import { onMount } from 'svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
@@ -14,6 +12,8 @@
   import ScreenshotViewer from './components/ScreenshotViewer.svelte';
   import DebugPanel from './components/DebugPanel.svelte';
   import AiPanel from './components/AiPanel.svelte';
+  import StatusIcon from './components/StatusIcon.svelte';
+  import TimelineWaterfall from './components/TimelineWaterfall.svelte';
   import type { AiStatus } from './lib/types';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
@@ -299,7 +299,8 @@
     // 导航
     out.push({ id: 'nav-wall', label: '回到账号墙', group: '导航', run: () => go('#/wall') });
     for (const a of accounts) {
-      for (const [tab, label] of [['overview', '概览'], ['timeline', '时间轴'], ['logs', '日志'], ['config', '配置'], ['history', '历史']] as const) {
+      out.push({ id: `nav:${a.id}:overview`, label: `打开 ${a.name}`, group: '导航', run: () => go(`#/a/${a.id}/overview`) });
+      for (const [tab, label] of [['logs', '日志'], ['history', '历史'], ['config', '配置']] as const) {
         out.push({ id: `nav:${a.id}:${tab}`, label: `打开 ${a.name} 的${label}`, group: '导航', run: () => go(`#/a/${a.id}/${tab}`) });
       }
     }
@@ -322,6 +323,7 @@
 
     // Esc：永远是"退一层"
     if (e.key === 'Escape') {
+      if (sheet) { closeSheet(); return; }
       if (paletteOpen) { paletteOpen = false; restoreFocusTo?.focus?.(); return; }
       if (shortcutsOpen) { shortcutsOpen = false; return; }
       if (notifOpen) { notifOpen = false; return; }
@@ -365,12 +367,12 @@
       return;
     }
 
-    // 1–5 切标签
-    if (acc && e.key >= '1' && e.key <= '5') {
-      const tabs = ['overview', 'timeline', 'logs', 'config', 'history'] as const;
-      const t = tabs[Number(e.key) - 1];
-      if (t) { e.preventDefault(); go(`#/a/${acc.id}/${t}`); }
-      return;
+    // L / H / C：日志、历史、配置抽屉
+    if (acc) {
+      const k = e.key.toLowerCase();
+      if (k === 'l') { e.preventDefault(); openSheet('logs'); return; }
+      if (k === 'h') { e.preventDefault(); openSheet('history'); return; }
+      if (k === 'c') { e.preventDefault(); openSheet('config'); return; }
     }
 
     // s 启停当前账号
@@ -392,24 +394,6 @@
   }
 
   /** 聚合标记的代表色：一个桶里有失败就红，其次进行中 / 完成 / 计划 */
-  function worstSt(list: { st: string }[]): string {
-    if (list.some((b) => b.st === 'fail')) return 'fail';
-    if (list.some((b) => b.st === 'running')) return 'running';
-    if (list.some((b) => b.st === 'ok')) return 'ok';
-    if (list.some((b) => b.st === 'queued' || b.st === 'waiting')) return 'waiting';
-    return 'planned';
-  }
-
-  /** hover 展开聚合内容 —— 轴上合并、明细表逐条，信息不丢 */
-  function tickTitle(tk: { block: { task: string; s: string; st: string }; count?: number; until?: string; merged?: { s: string; task: string; st: string }[] }): string {
-    if (!tk.count || tk.count <= 1) {
-      return `${tk.block.task} · ${tk.block.s} · ${statusText(tk.block.st)}`;
-    }
-    const lines = (tk.merged ?? []).slice(0, 8).map((b) => `${b.s} ${b.task} ${statusText(b.st)}`);
-    if (tk.count > lines.length) lines.push(`…共 ${tk.count} 项`);
-    return `${tk.block.s}–${tk.until} 共 ${tk.count} 项\n` + lines.join('\n');
-  }
-
   // action.result 到达后清 pending 并提示真实结论
   $effect(() => {
     const list = stream.actionResults;
@@ -429,21 +413,55 @@
 
   const liveLines = $derived(stream.logLines.filter(l => l.acc === (r.name === 'account' ? r.id : '')));
 
-  /**
-   * 时间轴上的「已执行」点。
-   *
-   * `acc.schedule` 只有引擎上报的**下次计划时刻**，跑过的任务一个都不在里面，
-   * 所以只靠 schedule 的时间轴永远只有未来点。「今天跑了什么」只能去 /runs 拿。
-   */
-  let tlRuns = $state<any[]>([]);
+  const SHEET_TABS = ['logs', 'history', 'config'] as const;
+  type SheetTab = typeof SHEET_TABS[number];
+  let sheet = $state<SheetTab | null>(null);
+
+  function openSheet(t: SheetTab) {
+    if (!acc) return;
+    go('#/a/' + acc.id + '/' + t);
+  }
+
+  function closeSheet() {
+    sheet = null;
+    if (acc) go('#/a/' + acc.id + '/overview');
+  }
+
+  // 深链兼容：/logs /history /config 自动打开抽屉；/overview /timeline 落在主页面
+  $effect(() => {
+    const t = r.name === 'account' ? (r.tab || 'overview') : '';
+    if (t && (SHEET_TABS as readonly string[]).includes(t)) sheet = t as SheetTab;
+    else sheet = null;
+  });
+
+  /** 当日运行记录（时间轴用）：空档折叠后条高=真实时长 */
+  let dayRuns = $state<any[]>([]);
+  /** 7 天均值（计划条估算时长）—— 每个账号缓存 5 分钟 */
+  let weekStats = $state<any[]>([]);
+  let statCache: Record<string, { at: number; tasks: any[] }> = {};
+
   $effect(() => {
     const id = r.name === 'account' ? r.id : '';
-    if (!id || r.tab !== 'timeline') return;
+    if (!id) return;
     let alive = true;
     fetch(`${API_BASE}/api/accounts/${id}/runs?days=1&limit=300`)
       .then((x) => (x.ok ? x.json() : []))
-      .then((list) => { if (alive) tlRuns = Array.isArray(list) ? list : []; })
-      .catch(() => { if (alive) tlRuns = []; });
+      .then((list) => { if (alive) dayRuns = Array.isArray(list) ? list : []; })
+      .catch(() => { if (alive) dayRuns = []; });
+
+    const cached = statCache[id];
+    if (cached && Date.now() - cached.at < 300_000) {
+      weekStats = cached.tasks;
+    } else {
+      fetch(`${API_BASE}/api/accounts/${id}/stats?days=7`)
+        .then((x) => (x.ok ? x.json() : null))
+        .then((d) => {
+          if (!alive || !d) return;
+          weekStats = Array.isArray(d.tasks) ? d.tasks : [];
+          statCache[id] = { at: Date.now(), tasks: weekStats };
+        })
+        .catch(() => { if (alive) weekStats = []; });
+    }
     return () => { alive = false; };
   });
 
@@ -478,14 +496,6 @@
   const need = $derived(accounts.filter(a => a.state === 'NEEDS_HUMAN').length);
 
   let filter = $state<'all'|'run'|'need'>('all');
-  let tlSpan = $state(18);
-  /** 时间轴轨道实际像素宽度（用于自适应分行与刻度密度） */
-  let trackW = $state(0);
-  const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
-  function scrollToGroup(id: string) {
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
   const filtered = $derived(accounts.filter(a => filter === 'all' ? true : filter === 'run' ? a.state === 'RUNNING' : a.state === 'NEEDS_HUMAN'));
 
   // log state
@@ -497,7 +507,6 @@
   /** 分组视图里展开了哪些任务 */
   let openGroups = $state<Set<string>>(new Set());
 
-  const tabs = ['overview','timeline','logs','config','history'] as const;
 </script>
 
 <div class="h-full flex flex-col app-shell">
@@ -532,6 +541,116 @@
   {/if}
   {#if aiOpen}
     <AiPanel onclose={() => { aiOpen = false; void refreshAiStatus(); }} onchange={refreshAiStatus} />
+  {/if}
+  {#if sheet && acc}
+    <div class="fixed inset-0 z-[54] bg-black/40" role="presentation" onclick={closeSheet}></div>
+    <div
+      class="fixed top-0 right-0 bottom-0 z-[55] w-[min(760px,100vw)] bg-[var(--panel)] border-l border-[var(--line2)] shadow-2xl flex flex-col"
+      role="dialog"
+      aria-label={sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : '配置'}
+    >
+      <header class="flex items-center gap-2 px-4 h-[52px] border-b border-[var(--line)] shrink-0">
+        <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : '配置'}</span>
+        <span class="text-[11.5px] text-[var(--dim2)]">{acc.name}</span>
+        <div class="flex-1"></div>
+        <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
+      </header>
+      <div class="flex-1 min-h-0 overflow-y-auto p-4">
+            <div class="flex items-center gap-2 mb-3 flex-wrap">
+              <!-- 视图切换：segmented control（规格要求，不用下拉） -->
+              <div class="flex rounded-lg border border-[var(--line)] overflow-hidden shrink-0">
+                {#each [['time','按时间'],['task','按任务']] as [v, label]}
+                  <button class="text-[12px] px-2.5 py-1.5 {logView === v
+                    ? 'bg-[var(--panel2)] text-[var(--text)]'
+                    : 'text-[var(--dim2)] hover:text-[var(--dim)]'}"
+                    onclick={() => (logView = v)}
+                    aria-pressed={logView === v}
+                  >{label}</button>
+                {/each}
+              </div>
+              <input class="flex-1 min-w-[140px] text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] outline-none focus:border-[var(--blue)]" placeholder="搜索日志…" bind:value={logQ} />
+              <select class="text-[12.5px] px-2 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)]" bind:value={logLv}>
+                {#each ['ALL','INFO','WARN','ERROR','DEBUG'] as lv}<option>{lv}</option>{/each}
+              </select>
+              <button class="text-[12px] px-2.5 py-1.5 rounded-lg border border-[var(--line)] {logFollow?'bg-[var(--panel2)]':'text-[var(--dim2)]'}" onclick={() => logFollow = !logFollow}>跟随</button>
+            </div>
+            {#if liveLines.length}
+              <div class="mb-2 text-[11px] text-[var(--dim2)]">引擎实时事件（来自 gateway）：{liveLines.length} 条</div>
+              <div class="font-mono text-[12px] space-y-0.5 mb-3 border border-[var(--line)] rounded-lg p-2">
+                {#each liveLines as l}
+                  <div class="flex gap-2 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
+                    <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
+                    <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':'text-[var(--green)]'}">{l.lv}</span>
+                    <span class="flex-1 break-all">{l.text}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+            {#if logView === 'task'}
+              <!-- 按任务分组：先看"哪个任务有问题"，再展开细节 -->
+              {@const filteredLogs = liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ)))}
+              {@const groups = sortGroups(groupByTask(filteredLogs))}
+              <div class="space-y-1 ">
+                {#if groups.length === 0}
+                  <div class="text-[12px] text-[var(--dim2)] py-4 text-center">没有匹配的日志</div>
+                {/if}
+                {#each groups as g}
+                  {@const open = openGroups.has(g.task)}
+                  <div class="rounded-lg border border-[var(--line)] overflow-hidden">
+                    <button class="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--panel2)]"
+                      onclick={() => {
+                        const next = new Set(openGroups);
+                        if (open) next.delete(g.task); else next.add(g.task);
+                        openGroups = next;
+                      }}
+                      aria-expanded={open}>
+                      <span class="text-[var(--dim2)] text-[10px] w-3 shrink-0">{open ? '▾' : '▸'}</span>
+                      <span class="text-[12px] flex-1 min-w-0 truncate">{g.task}</span>
+                      {#if g.errors}
+                        <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--red)]/20 text-[var(--red)] shrink-0">{g.errors} 错</span>
+                      {/if}
+                      {#if g.warns}
+                        <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--amber)]/20 text-[var(--amber)] shrink-0">{g.warns} 警</span>
+                      {/if}
+                      <span class="text-[11px] font-mono text-[var(--dim2)] shrink-0">×{g.count}</span>
+                      <span class="text-[10.5px] font-mono text-[var(--dim2)] shrink-0 hidden sm:inline">{g.first}–{g.last}</span>
+                    </button>
+                    {#if open}
+                      <div class="border-t border-[var(--line)] px-2 py-1 space-y-0.5 bg-[var(--bg)]/40">
+                        {#each g.lines as l}
+                          <div class="flex flex-wrap gap-x-2 py-0.5">
+                            <span class="text-[11px] font-mono text-[var(--dim2)] w-14 shrink-0">{l.t}</span>
+                            <span class="w-10 shrink-0 text-[10.5px] {l.lv==='error'||l.lv==='critical'?'text-[var(--red)]':l.lv==='warn'||l.lv==='warning'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
+                            <span class="flex-1 min-w-0 text-[11.5px] font-mono break-words">{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}</span>
+                          </div>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            {:else}
+            <div class="font-mono text-[12px] space-y-0.5 ">
+              {#if liveLines.length === 0}
+                <div class="text-[12px] text-[var(--dim2)] py-4 text-center">
+                  还没有日志。引擎运行时这里会实时显示。
+                </div>
+              {/if}
+              {#each liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ))) as l}
+                <!-- 小屏隐藏任务列（改为行内第二行），见 UI-SPEC §7 -->
+                <div class="flex flex-wrap gap-x-2 gap-y-0 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
+                  <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
+                  <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
+                  <span class="hidden sm:inline text-[var(--blue)] w-28 shrink-0 truncate">{l.task}</span>
+                  <span class="flex-1 min-w-0 break-words">
+                    <span class="sm:hidden text-[var(--blue)] mr-1.5">[{l.task}]</span>{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}
+                  </span>
+                </div>
+              {/each}
+            </div>
+            {/if}
+      </div>
+    </div>
   {/if}
   {#if toast}
     <!-- toast 抬高到批次条之上（sticky 条约 44px 高），避免遮挡配置页底栏 -->
@@ -591,7 +710,7 @@
               <span class="w-2 h-2 rounded-full {dotClass(a.state)}"></span>
               <span class="font-medium">{a.name}</span>
             </div>
-            <div class="text-[11px] text-[var(--dim2)] ml-4 truncate">{STATE_TEXT[a.state]}</div>
+            <div class="text-[11px] text-[var(--dim2)] ml-4 truncate"><StatusIcon state={a.state} size={10} /></div>
           </button>
         {/each}
       </div>
@@ -664,13 +783,13 @@
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="w-2 h-2 rounded-full shrink-0 {dotClass(a.state)}"></span>
                   <span class="font-semibold text-[15px] truncate">{a.name}</span>
-                  <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--panel2)] text-[var(--dim)] shrink-0">{STATE_TEXT[a.state]}</span>
+                  <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0"><StatusIcon state={a.state} size={11} /></span>
                 </div>
                 <button class="text-[11.5px] text-[var(--dim2)] hover:text-[var(--text)] shrink-0" onclick={() => go('#/a/'+a.id+'/overview')}>打开 →</button>
               </div>
               <div class="min-w-0">
                 <div class="flex items-baseline gap-2 min-w-0">
-                  <span class="text-[14px] font-medium truncate">{a.current.task}</span>
+                  <span class="text-[14px] font-medium truncate">{a.current.task_label ?? a.current.task}</span>
                   <span class="text-[11px] text-[var(--dim2)] truncate">{a.current.step}</span>
                   <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(a.current.progress*100)}%</span>
                 </div>
@@ -705,43 +824,49 @@
         </div>
       {:else if r.name === 'account' && acc}
         <div class="mb-3">
-          <div class="flex items-center gap-3 mb-1">
+          <div class="flex items-center gap-3 mb-1 flex-wrap">
             <h1 class="text-[22px] font-semibold">{acc.name}</h1>
-            <span class="flex items-center gap-1.5 text-[13px] text-[var(--dim)]">
-              <span class="w-2 h-2 rounded-full {acc.state==='RUNNING'?'bg-[var(--green)]':acc.state==='NEEDS_HUMAN'?'bg-[var(--red)]':acc.state==='QUEUED'?'bg-[var(--amber)]':'bg-[var(--dim2)]'}"></span>
-              {STATE_TEXT[acc.state]}
-            </span>
+            <StatusIcon state={acc.state} withText={true} size={13} />
             <div class="flex-1 min-w-4"></div>
             {#if stream.canControl}
               <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
                 disabled={!stream.writable || !!isPending(acc.id)} onclick={toggleAccount}>
-                {isPending(acc.id) ?? (acc?.state === 'RUNNING' || acc?.state === 'PREPARING' || acc?.state === 'QUEUED' ? '暂停' : '开始')}
+                {isPending(acc.id) ?? (acc.state === 'RUNNING' || acc.state === 'PREPARING' || acc.state === 'QUEUED' ? '暂停' : '开始')}
               </button>
             {/if}
+            <div class="flex items-center gap-1 shrink-0">
+              <button class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" onclick={() => openSheet('logs')}>日志</button>
+              <button class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="历史（H）" onclick={() => openSheet('history')}>历史</button>
+              <button class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" onclick={() => openSheet('config')}>配置</button>
+            </div>
           </div>
-          <div class="text-[12px] text-[var(--dim2)]">{acc.emu} · 今日完成 {acc.stats.done} 项{accStatsRate(acc) !== null ? ' · 成功率 ' + accStatsRate(acc) + '%' : ''}</div>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--dim2)]">
+            <span>{acc.emu}</span>
+            <span>今日 <b class="text-[var(--text)]">{acc.stats.done}</b> 项</span>
+            {#if accStatsRate(acc) !== null}<span>成功率 <b class="text-[var(--text)]">{accStatsRate(acc)}%</b></span>{/if}
+            <span>均 {acc.stats.avg ?? '—'}</span>
+            {#if acc.next?.task && acc.next.task !== '—'}<span>下次 {acc.next.task} · {acc.next.at}</span>{/if}
+          </div>
         </div>
 
-        <nav class="flex gap-1 mb-4 border-b border-[var(--line)] overflow-x-auto no-scrollbar whitespace-nowrap">
-          {#each tabs as t}
-            <button class="shrink-0 px-3 py-2 text-[13px] border-b-2 {r.tab===t?'border-[var(--blue)] text-[var(--text)]':'border-transparent text-[var(--dim)]'}" onclick={() => go('#/a/'+acc.id+'/'+t)}>
-              {t==='overview'?'概览':t==='timeline'?'时间轴':t==='logs'?'日志':t==='config'?'配置':'历史'}
-            </button>
-          {/each}
-        </nav>
+        {#if stream.aiDecisions.some((d) => d.acc === acc.id)}
+          {@const ai = stream.aiDecisions.filter((d) => d.acc === acc.id)[0]}
+          <div class="mb-2 text-[11.5px] text-[var(--violet)]">
+            AI：{ai.ok ? ai.action : '未能判定'} · {Math.round(ai.confidence * 100)}% · {ai.reason || ai.error}
+          </div>
+        {/if}
+        <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-4 py-3 mb-3">
+          <div class="flex items-baseline gap-2 min-w-0">
+            <span class="text-[18px] font-semibold truncate">{acc.current.task_label ?? acc.current.task}</span>
+            <span class="text-[12px] text-[var(--dim)] truncate">{acc.current.step}</span>
+            <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(acc.current.progress*100)}%</span>
+          </div>
+          <div class="mt-2 h-1.5 rounded bg-[var(--panel2)] overflow-hidden" role="progressbar"
+            aria-valuenow={Math.round(acc.current.progress*100)} aria-valuemin="0" aria-valuemax="100">
+            <div class="h-full bg-[var(--blue)] transition-all" style="width:{Math.round(acc.current.progress*100)}%"></div>
+          </div>
+        </div>
 
-        {#if r.tab === 'overview'}
-          <div class="grid gap-4 grid-cols-1 xl:grid-cols-[1fr_320px]">
-            <div class="space-y-4 min-w-0">
-              <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-5">
-                <div class="text-[12px] text-[var(--dim2)] mb-1">现在在做什么</div>
-                <div class="text-[26px] font-semibold leading-tight">{acc.current.task}</div>
-                <div class="text-[13px] text-[var(--dim)] mt-1">{acc.current.step}</div>
-                <div class="mt-3 h-2 rounded bg-[var(--panel2)] overflow-hidden">
-                  <div class="h-full bg-[var(--blue)] transition-all" style="width:{Math.round(acc.current.progress*100)}%"></div>
-                </div>
-                <div class="mt-1 text-[11px] font-mono text-[var(--dim2)]">{Math.round(acc.current.progress*100)}%</div>
-              </div>
               {#if acc.issue}
                 <div class="rounded-[var(--r)] border border-[var(--red)] bg-[rgba(248,113,113,.06)] p-4">
                   <div class="font-semibold text-[var(--red)] mb-1">! {acc.issue.title}</div>
@@ -778,333 +903,39 @@
                   </div>
                 </div>
               {/if}
-              {#if acc.queue.length}
-              <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-                <div class="text-[12px] text-[var(--dim2)] mb-2">接下来做什么</div>
-                <div class="flex flex-wrap gap-2">
-                  {#each acc.queue as q}
-                    <span class="text-[12px] px-2.5 py-1 rounded-md bg-[var(--panel2)] border border-[var(--line)]">{q.task} <span class="text-[var(--dim2)]">· {q.eta}</span></span>
-                  {/each}
-                  {#if acc.queue.length===0}<span class="text-[12px] text-[var(--dim2)]">暂无</span>{/if}
-                </div>
-              </div>
-              {/if}
-            </div>
-            <aside class="space-y-4">
-              {#if acc.health.some(h => h[2] !== 'dim')}
-              <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-                <div class="text-[12px] text-[var(--dim2)] mb-2">健康</div>
-                {#each acc.health.filter(h => h[2] !== 'dim') as h}
-                  <div class="flex items-center justify-between text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
-                    <span class="text-[var(--dim)]">{h[0]}</span>
-                    <span class="font-mono {h[2]==='ok' ? 'text-[var(--green)]'
-                      : h[2]==='dim' ? 'text-[var(--dim2)]'
-                      : 'text-[var(--amber)]'}">{h[1]}</span>
-                  </div>
-                {/each}
-              </div>
-              {/if}
-              {#if stream.aiDecisions.filter((d) => d.acc === acc.id).length}
-                {@const myAi = stream.aiDecisions.filter((d) => d.acc === acc.id).slice(0, 3)}
-                <div class="rounded-[var(--r)] border border-[var(--violet)]/40 bg-[var(--violet)]/5 p-4">
-                  <div class="flex items-center gap-1.5 mb-2">
-                    <span class="text-[12px] text-[var(--violet)]">AI 托管</span>
-                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--violet)]/20 text-[var(--violet)]">
-                      {myAi[0].mode === 'auto' ? '自动执行' : '仅建议'}
-                    </span>
-                  </div>
-                  {#each myAi as d}
-                    <div class="text-[11.5px] py-1.5 border-b border-[var(--line)] last:border-0">
-                      <div class="flex items-center gap-1.5">
-                        {#if d.ok}
-                          <span class="text-[var(--green)]">建议：{d.action}</span>
-                          <span class="font-mono text-[10px] text-[var(--dim2)]">{Math.round(d.confidence * 100)}%</span>
-                        {:else}
-                          <span class="text-[var(--amber)]">未能判定</span>
-                        {/if}
-                        <span class="font-mono text-[10px] text-[var(--dim2)]">{d.code}</span>
-                        {#if d.images}
-                          <span class="text-[10px] text-[var(--dim2)]">· 截图 {d.images} 张</span>
-                        {/if}
-                      </div>
-                      <div class="text-[10.5px] text-[var(--dim2)] mt-0.5 break-words">
-                        {d.reason || d.error}
-                      </div>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-              {#if acc.transitions.length}
-              <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-                <div class="text-[12px] text-[var(--dim2)] mb-2">状态迁移（最近 5 次）</div>
-                {#each acc.transitions as tr}
-                  <div class="text-[11.5px] py-1.5 border-b border-[var(--line)] last:border-0">
-                    <div class="flex items-center gap-1.5">
-                      <span class="font-mono text-[var(--dim2)]">{tr.t}</span>
-                      <span class="text-[var(--dim)]">{tr.from} → {tr.to}</span>
-                    </div>
-                    <div class="text-[var(--dim2)] mt-0.5">by {tr.by} · {tr.why}</div>
-                  </div>
-                {/each}
-              </div>
-              {/if}
-            </aside>
+
+        <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+          <div class="flex items-center gap-2 mb-3 flex-wrap">
+            <h2 class="text-[13px] font-medium">今日时间轴</h2>
+            <span class="text-[11px] text-[var(--dim2)]">时间从上往下 · 条高=时长 · 空档折叠</span>
           </div>
-        {:else if r.tab === 'timeline'}
-          {@const win = windowFor(tlSpan, nowMin())}
-          {@const executed = runsToBlocks(tlRuns)}
-          {@const g = classify([...executed, ...(acc.schedule as any)], win)}
-          {@const gap = gapPctFor(trackW)}
-          {@const compact = compactFor(trackW)}
-          {@const lay = layoutTicks(g.inWindow as any, win, gap, 85)}
-          {@const step = stepFor(win)}
-          {@const axis = axisTicks(win, step).filter((t, i) => compact ? i % 2 === 0 : true)}
-          <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="flex items-center gap-2 mb-3 flex-wrap">
-              <div class="text-[13px] font-medium">今天 · {fmt(win[0])} – {fmt(win[1])}</div>
-              {#if executed.length}
-                <span class="text-[11px] text-[var(--dim2)]">已执行 {executed.length} 项</span>
-              {/if}
-              {#if g.pastEarly.length}
-                <button class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--panel2)] text-[var(--dim)] hover:text-[var(--text)]"
-                  onclick={() => scrollToGroup('grp-early')}>→ 今日凌晨 {g.pastEarly.length} 项</button>
-              {/if}
-              {#if g.future.length}
-                <button class="text-[11px] px-1.5 py-0.5 rounded bg-[var(--panel2)] text-[var(--dim)] hover:text-[var(--text)]"
-                  onclick={() => scrollToGroup('grp-future')}>→ 之后 {g.future.reduce((n, x) => n + x.blocks.length, 0)} 项</button>
-              {/if}
-              <div class="flex-1"></div>
-              <div class="flex gap-1 items-center">
-                <!-- now 出窗时给一条回程路，否则用户看不到"现在"在哪 -->
-                {#if !inWindow(nowMin(), win)}
-                  <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--red)]/50 text-[var(--red)] hover:bg-[var(--red)]/10"
-                    onclick={() => { tlSpan = 6; }}
-                    title="当前时刻不在这个窗口内，切到 6 小时窗口（以现在为中心）"
-                  >→ 回到当前</button>
-                {/if}
-                {#each [6, 12, 18] as sp}
-                  <button class="text-[11.5px] px-2 py-0.5 rounded border border-[var(--line)] {tlSpan === sp ? 'bg-[var(--panel2)] text-[var(--text)]' : 'text-[var(--dim)]'}"
-                    onclick={() => tlSpan = sp}>{sp}h</button>
-                {/each}
-              </div>
-            </div>
+          <TimelineWaterfall
+            runs={dayRuns}
+            schedule={acc.schedule ?? []}
+            stats={weekStats}
+            current={acc.current}
+            onopenlog={(task: string) => { logQ = task; logLv = 'ALL'; logView = 'time'; openSheet('logs'); }}
+          />
+        </div>
 
-            <div
-              bind:clientWidth={trackW}
-              class="relative bg-[var(--panel2)] rounded px-1 py-1 overflow-x-auto overflow-y-hidden no-scrollbar"
-              style="height:{(28 + lay.lanes * 20)}px;min-width:0">
-              <!-- 时刻网格 -->
-              {#each axis as t}
-                <div class="absolute top-0 bottom-4 w-px bg-[var(--line)]/60" style="left:{t.x}%"></div>
-                <div class="absolute bottom-0 text-[9.5px] font-mono text-[var(--dim2)]"
-                  style="left:{t.x}%;{t.x < 3 ? '' : t.x > 97 ? 'transform:translateX(-100%)' : 'transform:translateX(-50%)'}">{fmt(t.min)}</div>
-              {/each}
-
-              <!-- 当前时刻线：now 在窗口外时不画线（画了会贴边误导），
-                   改为右上角出现「回到当前」按钮 -->
-              {#if inWindow(nowMin(), win)}
-                <div class="absolute top-0 bottom-4 w-px bg-[var(--red)]" style="left:{pct(nowMin(), win)}%"></div>
-                <div class="absolute top-0 text-[9px] font-mono text-[var(--red)]"
-                  style="left:{pct(nowMin(), win)}%;{pct(nowMin(), win) > 90 ? 'transform:translateX(-100%)' : 'transform:translateX(2px)'}">now</div>
-              {/if}
-
-              <!-- 时刻标记：不做宽度，只标位置 -->
-              {#each lay.ticks as tk}
-                <div class="absolute flex items-center gap-1 whitespace-nowrap text-[10.5px] leading-none"
-                  style="left:{tk.x}%;top:{(4 + tk.lane * 20)}px;{tk.flip ? 'transform:translateX(-100%)' : ''}"
-                  title={tickTitle(tk)}>
-                  <span class="w-1.5 h-1.5 rounded-full shrink-0 {dotClass(worstSt(tk.merged))}"></span>
-                  <span class="font-mono text-[var(--dim2)]">{tk.block.s}{tk.until ? `–${tk.until}` : ''}</span>
-                  {#if tk.count > 1}
-                    <span class="text-[var(--dim)]">×{tk.count}</span>
-                  {:else if !compact}
-                    <span class="text-[var(--dim)] max-w-[150px] truncate">{tk.block.task}</span>
-                  {/if}
-                </div>
-              {/each}
-            </div>
-            <div class="mt-2 flex flex-wrap gap-3 text-[11px] text-[var(--dim2)]">
-              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--green)] mr-1"></i>完成</span>
-              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--red)] mr-1"></i>失败</span>
-              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--blue)] mr-1"></i>进行中</span>
-              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--amber)] mr-1"></i>排队</span>
-              <span><i class="inline-block w-2 h-2 rounded-full bg-[var(--dim2)] mr-1"></i>计划</span>
-              <span><i class="inline-block w-px h-2 bg-[var(--red)] mr-1"></i>当前时刻</span>
-            </div>
-            <div class="mt-1 text-[11.5px] text-[var(--dim2)]">
-              点击任一行可在日志中定位该任务 · 轴上 <span class="font-mono">×N</span> 表示这段时间内执行了 N 次（逐条见下方明细）
-            </div>
+        <div class="mt-3 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-[12px] text-[var(--dim2)]">最近日志</span>
+            <div class="flex-1"></div>
+            <button class="text-[11.5px] text-[var(--dim)] hover:text-[var(--text)]" onclick={() => openSheet('logs')}>打开日志 →</button>
           </div>
-
-          <div class="mt-3 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mb-2">
-              <div class="text-[13px] font-medium shrink-0">计划明细</div>
-              <div class="text-[11px] text-[var(--dim2)]">时刻为引擎上报的计划开始时间；引擎不提供时长，故不显示区间</div>
-            </div>
-
-            {#if g.undetermined.length}
-              <div class="mb-3">
-                <div class="text-[11.5px] text-[var(--amber)] mb-1">未定（排队中，还没有下发时刻）</div>
-                {#each g.undetermined as b}
-                  <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
-                    <span class="flex-1">{b.task}</span>
-                    <span class="font-mono text-[var(--dim2)]">{b.eta || b.s || '—'}</span>
-                    <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
-                  </div>
-                {/each}
+          {#if liveLines.length === 0}
+            <div class="text-[12px] text-[var(--dim2)]">还没有日志；引擎跑起来后这里实时显示。</div>
+          {:else}
+            {#each liveLines.slice(0, 3) as l}
+              <div class="flex gap-2 py-0.5 font-mono text-[11.5px] min-w-0">
+                <span class="text-[var(--dim2)] shrink-0 w-16">{l.t}</span>
+                <span class="text-[var(--blue)] shrink-0 max-w-[120px] truncate">{l.task || '系统'}</span>
+                <span class="flex-1 min-w-0 truncate text-[var(--dim)]">{l.text}</span>
               </div>
-            {/if}
-
-            {#if g.pastEarly.length}
-              <div id="grp-early" class="mb-3">
-                <div class="text-[11.5px] text-[var(--dim2)] mb-1">今日凌晨（窗口前）</div>
-                {#each g.pastEarly as b}
-                  <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
-                    <span class="flex-1">{b.task}</span>
-                    <span class="font-mono text-[var(--dim2)]">{b.s}</span>
-                    <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
-
-            {#if g.inWindow.length}
-              <div class="mb-3">
-                <div class="text-[11.5px] text-[var(--dim2)] mb-1">今日窗口内</div>
-                {#each g.inWindow as b}
-                  <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
-                    <span class="flex-1">{b.task}</span>
-                    <span class="font-mono text-[var(--dim2)]">{b.s}</span>
-                    <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
-
-            {#if g.future.length}
-              <div id="grp-future">
-                {#each g.future as f}
-                  <div class="mb-3">
-                    <div class="text-[11.5px] text-[var(--dim2)] mb-1">{f.day}</div>
-                    {#each f.blocks as b}
-                      <div class="flex items-center gap-3 text-[12.5px] py-1 border-b border-[var(--line)] last:border-0">
-                        <span class="flex-1">{b.task}</span>
-                        <span class="font-mono text-[var(--dim2)]">{b.s}</span>
-                        <span class="text-[11px] px-1.5 py-0.5 rounded {statusClass(b.st)}">{statusText(b.st)}</span>
-                      </div>
-                    {/each}
-                  </div>
-                {/each}
-              </div>
-            {/if}
-
-            {#if !g.undetermined.length && !g.pastEarly.length && !g.inWindow.length && !g.future.length}
-              <div class="text-[12px] text-[var(--dim2)]">今天还没有排程。开启调度后，计划会出现在这里。</div>
-            {/if}
-          </div>
-        {:else if r.tab === 'logs'}
-          <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-            <div class="flex items-center gap-2 mb-3 flex-wrap">
-              <!-- 视图切换：segmented control（规格要求，不用下拉） -->
-              <div class="flex rounded-lg border border-[var(--line)] overflow-hidden shrink-0">
-                {#each [['time','按时间'],['task','按任务']] as [v, label]}
-                  <button class="text-[12px] px-2.5 py-1.5 {logView === v
-                    ? 'bg-[var(--panel2)] text-[var(--text)]'
-                    : 'text-[var(--dim2)] hover:text-[var(--dim)]'}"
-                    onclick={() => (logView = v)}
-                    aria-pressed={logView === v}
-                  >{label}</button>
-                {/each}
-              </div>
-              <input class="flex-1 min-w-[140px] text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] outline-none focus:border-[var(--blue)]" placeholder="搜索日志…" bind:value={logQ} />
-              <select class="text-[12.5px] px-2 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)]" bind:value={logLv}>
-                {#each ['ALL','INFO','WARN','ERROR','DEBUG'] as lv}<option>{lv}</option>{/each}
-              </select>
-              <button class="text-[12px] px-2.5 py-1.5 rounded-lg border border-[var(--line)] {logFollow?'bg-[var(--panel2)]':'text-[var(--dim2)]'}" onclick={() => logFollow = !logFollow}>跟随</button>
-            </div>
-            {#if liveLines.length}
-              <div class="mb-2 text-[11px] text-[var(--dim2)]">引擎实时事件（来自 gateway）：{liveLines.length} 条</div>
-              <div class="font-mono text-[12px] space-y-0.5 max-h-[35vh] overflow-y-auto mb-3 border border-[var(--line)] rounded-lg p-2">
-                {#each liveLines as l}
-                  <div class="flex gap-2 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
-                    <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
-                    <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':'text-[var(--green)]'}">{l.lv}</span>
-                    <span class="flex-1 break-all">{l.text}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
-            {#if logView === 'task'}
-              <!-- 按任务分组：先看"哪个任务有问题"，再展开细节 -->
-              {@const filteredLogs = liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ)))}
-              {@const groups = sortGroups(groupByTask(filteredLogs))}
-              <div class="space-y-1 max-h-[60vh] overflow-y-auto">
-                {#if groups.length === 0}
-                  <div class="text-[12px] text-[var(--dim2)] py-4 text-center">没有匹配的日志</div>
-                {/if}
-                {#each groups as g}
-                  {@const open = openGroups.has(g.task)}
-                  <div class="rounded-lg border border-[var(--line)] overflow-hidden">
-                    <button class="w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-[var(--panel2)]"
-                      onclick={() => {
-                        const next = new Set(openGroups);
-                        if (open) next.delete(g.task); else next.add(g.task);
-                        openGroups = next;
-                      }}
-                      aria-expanded={open}>
-                      <span class="text-[var(--dim2)] text-[10px] w-3 shrink-0">{open ? '▾' : '▸'}</span>
-                      <span class="text-[12px] flex-1 min-w-0 truncate">{g.task}</span>
-                      {#if g.errors}
-                        <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--red)]/20 text-[var(--red)] shrink-0">{g.errors} 错</span>
-                      {/if}
-                      {#if g.warns}
-                        <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--amber)]/20 text-[var(--amber)] shrink-0">{g.warns} 警</span>
-                      {/if}
-                      <span class="text-[11px] font-mono text-[var(--dim2)] shrink-0">×{g.count}</span>
-                      <span class="text-[10.5px] font-mono text-[var(--dim2)] shrink-0 hidden sm:inline">{g.first}–{g.last}</span>
-                    </button>
-                    {#if open}
-                      <div class="border-t border-[var(--line)] px-2 py-1 space-y-0.5 bg-[var(--bg)]/40">
-                        {#each g.lines as l}
-                          <div class="flex flex-wrap gap-x-2 py-0.5">
-                            <span class="text-[11px] font-mono text-[var(--dim2)] w-14 shrink-0">{l.t}</span>
-                            <span class="w-10 shrink-0 text-[10.5px] {l.lv==='error'||l.lv==='critical'?'text-[var(--red)]':l.lv==='warn'||l.lv==='warning'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
-                            <span class="flex-1 min-w-0 text-[11.5px] font-mono break-words">{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}</span>
-                          </div>
-                        {/each}
-                      </div>
-                    {/if}
-                  </div>
-                {/each}
-              </div>
-            {:else}
-            <div class="font-mono text-[12px] space-y-0.5 max-h-[60vh] overflow-y-auto">
-              {#if liveLines.length === 0}
-                <div class="text-[12px] text-[var(--dim2)] py-4 text-center">
-                  还没有日志。引擎运行时这里会实时显示。
-                </div>
-              {/if}
-              {#each liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ))) as l}
-                <!-- 小屏隐藏任务列（改为行内第二行），见 UI-SPEC §7 -->
-                <div class="flex flex-wrap gap-x-2 gap-y-0 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
-                  <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
-                  <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
-                  <span class="hidden sm:inline text-[var(--blue)] w-28 shrink-0 truncate">{l.task}</span>
-                  <span class="flex-1 min-w-0 break-words">
-                    <span class="sm:hidden text-[var(--blue)] mr-1.5">[{l.task}]</span>{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}
-                  </span>
-                </div>
-              {/each}
-            </div>
-            {/if}
-          </div>
-        {:else if r.tab === 'config'}
-          <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast}
-            canWrite={stream.canWriteConfig} canHotload={stream.canHotload}
-            writeReason={stream.envChecks?.config_write?.reason ?? ''} />
-        {:else if r.tab === 'history'}
-          <HistoryPanel aid={acc.id} onpublish={showToast} />
-        {/if}
+            {/each}
+          {/if}
+        </div>
       {:else if r.name === 'wizard'}
         <Wizard
           canCreate={stream.canCreateAccount}

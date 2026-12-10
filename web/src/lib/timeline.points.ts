@@ -1,6 +1,6 @@
 /** 时间轴轨道排布：把「某时刻的任务」分配到上下几行，避免文字互相压叠。 */
 
-import { toMin, pct, type Block } from './timeline';
+import { toMin, pct, type Block } from './timeline.ts';
 
 export interface Tick {
   block: Block;

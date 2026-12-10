@@ -1,0 +1,111 @@
+/**
+ * 垂直时间轴布局的纯函数测试（含跨午夜、缺时长、空闲折叠）。
+ *
+ * 目标行为：
+ *   - 已执行任务画真实起止（at − duration_s），不是点；
+ *   - 计划任务虚线，时刻已过且没跑过标「未执行」；
+ *   - 间隔 ≥12 分钟折叠成空闲行，活动段等比；
+ *   - 跨午夜 clamp 到 00:00；
+ *   - 运行中从 startedAt 画到 now。
+ */
+import { toBars, layoutVertical, fmtGap, hhmm } from '../src/lib/waterfall.ts';
+
+let failed = 0;
+function eq(name, got, want) {
+  const g = JSON.stringify(got), w = JSON.stringify(want);
+  if (g !== w) { failed++; console.log(`✗ ${name}\n   got  ${g}\n   want ${w}`); }
+  else console.log(`✓ ${name}`);
+}
+function ok(name, cond) { eq(name, !!cond, true); }
+
+const now = new Date(2026, 11, 10, 12, 0, 0);
+const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
+
+// 1) toBars：运行记录 -> 真实区间
+{
+  const bars = toBars(
+    [
+      { task: 'Orochi', label: '御魂', result: 'ok', at: at(9, 10), duration_s: 600 },
+      { task: 'Orochi', label: '御魂', result: 'fail', at: at(9, 25), duration_s: 300 },
+    ],
+    [{ task: 'Hunt', label: '狩猎', s: '13:00', day: '今天' }],
+    { task: 'Hunt', task_label: '狩猎', startedAt: new Date(2026, 11, 10, 11, 50).getTime() },
+    [{ task: 'Hunt', avg_duration_s: 450 }],
+    now,
+  );
+  ok('bars 数量 = 4（2 run + 1 plan + 1 running）', bars.length === 4);
+  const first = bars.filter((b) => b.st === 'ok')[0];
+  eq('已完成起点 = at - duration', [hhmm(first.start), hhmm(first.end)], ['09:00', '09:10']);
+  const fail = bars.filter((b) => b.st === 'fail')[0];
+  eq('失败区间', [hhmm(fail.start), hhmm(fail.end)], ['09:20', '09:25']);
+  const run = bars.find((b) => b.st === 'run');
+  eq('运行中画到 now', [hhmm(run.start), hhmm(run.end)], ['11:50', '12:00']);
+  // 运行中 11:50–12:00，计划 13:00 在之后 -> 两条都应保留
+  ok('运行中不吞掉之后的计划点', bars.some((b) => b.st === 'plan'));
+}
+
+// 2) 计划 / 未执行
+{
+  const bars = toBars(
+    [],
+    [
+      { task: 'PlanA', label: '计划A', s: '13:00', day: '今天' },
+      { task: 'OldB', label: '旧任务B', s: '08:00', day: '今天' },
+    ],
+    undefined,
+    [{ task: 'PlanA', avg_duration_s: 600 }],
+    now,
+  );
+  const plan = bars.find((b) => b.label === '计划A');
+  eq('计划条用均值估时', [plan.st, hhmm(plan.start), hhmm(plan.end)], ['plan', '13:00', '13:10']);
+  const missing = bars.find((b) => b.label === '旧任务B');
+  eq('计划已过且无记录 = 未执行', missing?.st, 'missing');
+}
+
+// 3) layout：空闲折叠 + 现在线
+{
+  const bars = toBars(
+    [
+      { task: 'A', label: 'A', result: 'ok', at: at(9, 10), duration_s: 600 },
+      { task: 'B', label: 'B', result: 'ok', at: at(9, 25), duration_s: 300 },
+      { task: 'C', label: 'C', result: 'ok', at: at(11, 30), duration_s: 1800 },
+    ],
+    [], undefined, [], now,
+  );
+  const lay = layoutVertical(bars, 12 * 60, { pxPerMin: 1.5, gapPx: 22, gapMin: 12 });
+  const idles = lay.segs.filter((s) => s.kind === 'idle');
+  ok('存在空闲段（含开盘前 9h）', idles.length >= 2);
+  const act = lay.segs.filter((s) => s.kind === 'active');
+  eq('活动段 2 个（9 点一组、11 点一个）', act.length, 2);
+  eq('活动段 1 起点', hhmm(act[0].start), '09:00');
+  eq('活动段 2 终点（at=完成时刻）', hhmm(act[1].end), '11:30');
+  ok('now 落在最后一根条内（有时间线）', lay.nowY !== null);
+  eq('汇总 ok=3', lay.summary.ok, 3);
+}
+
+// 4) 跨午夜 clamp
+{
+  const bars = toBars(
+    [{ task: 'Mid', label: '午夜', result: 'ok', at: at(0, 10), duration_s: 1800 }],
+    [], undefined, [], now,
+  );
+  eq('起点 clamp 到 00:00', hhmm(bars[0].start), '00:00');
+  eq('终点仍是真实完成时刻', hhmm(bars[0].end), '00:10');
+}
+
+// 5) 缺时长 -> 零宽条（渲染层给最小高度）
+{
+  const bars = toBars(
+    [{ task: 'NoDur', label: '无时长', result: 'fail', at: at(10, 0), duration_s: null }],
+    [], undefined, [], now,
+  );
+  eq('缺时长起点=终点', bars[0].start, bars[0].end);
+  eq('结果仍是失败', bars[0].st, 'fail');
+}
+
+// 6) 空闲文案
+eq('fmtGap 2h13m', fmtGap(0, 133), '2h13m');
+eq('fmtGap 45m', fmtGap(0, 45), '45m');
+
+if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
+console.log('\n全部通过');

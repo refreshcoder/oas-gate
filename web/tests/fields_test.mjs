@@ -107,8 +107,12 @@ check(!/patchAcc\(/.test(snapBlock), 'WS snapshot 不再手写 patchAcc 合并�
 // ── 没有死字段：接口里的每个字段都必须在前端被用到 ──
 const app = readFileSync(join(root, 'src/App.svelte'), 'utf8')
   + readFileSync(join(root, 'src/components/ConfigPanel.svelte'), 'utf8');
+// P1 去掉右侧栏：queue/health/transitions 仍在 API 契约里（通知、后续任务表会用），
+// 但不在账号主页展示 —— 明确列为保留字段，避免误报死代码。
+const RESERVED = new Set(['queue', 'health', 'transitions']);
 const unused = fields.filter((f) => {
   if (['id', 'name', 'emu', 'state'].includes(f)) return false;  // 基础字段
+  if (RESERVED.has(f)) return false;
   return !new RegExp(`\\.${f}\\b`).test(app) && !new RegExp(`\\b${f}\\b`).test(app);
 });
 check(unused.length === 0, '无未使用字段', `未用: ${unused}`);
