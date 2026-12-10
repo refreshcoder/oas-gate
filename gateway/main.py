@@ -177,6 +177,12 @@ async def startup():
     print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
     restore_seq()
     restore_runtime()
+    # 进程状态对账：重启后 tap 不会重发 state.changed，先查一次 OAS 再定期同步
+    asyncio.create_task(_state_sync_loop())
+    try:
+        await _sync_states_once()
+    except Exception:  # noqa: BLE001
+        pass
     if EVENT_ROOT is not None:
         print(f"[tap] tailing {EVENT_ROOT}", flush=True)
         asyncio.create_task(tail_loop(EVENT_ROOT, on_tap_event))
@@ -334,6 +340,55 @@ def _count_finished(rt: dict, d: dict) -> None:
         rt["stats"]["ok"] = rt["stats"].get("ok", 0) + 1
     elif d.get("result") == "fail":
         rt["stats"]["fail"] = rt["stats"].get("fail", 0) + 1
+
+
+async def _oas_state(acc: str) -> str | None:
+    """向 OAS 的 /ws/{acc} 询问进程状态（0=INACTIVE, 1=RUNNING, 2=WARNING, 3=UPDATING）。
+
+    tap 的 state.changed 是边沿事件：网关重启后 OAS 不会重发，所有账号就会停在
+    默认的 IDLE。LEVEL 明明进程在跑、只是等下一次调度，却被显示成「空闲」，
+    和 MAVEL 的「待命」对不上。这里主动查一次，之后每分钟对账。
+    """
+    if not OAS_SERVER:
+        return None
+    try:
+        import websockets
+        base = OAS_SERVER.rstrip("/")
+        url = base.replace("http://", "ws://").replace("https://", "wss://") + f"/ws/{acc}"
+        async with websockets.connect(url, open_timeout=3, close_timeout=1) as ws:
+            raw = await asyncio.wait_for(ws.recv(), timeout=3)
+        st = json.loads(raw).get("state")
+        if st == 0:
+            return "IDLE"
+        if st in (1, 2, 3):
+            return "RUNNING"
+        return None
+    except Exception:  # noqa: BLE001 - OAS 不在线/账号不存在都不影响主流程
+        return None
+
+
+async def _sync_states_once():
+    for aid in list(ACCOUNTS):
+        st = await _oas_state(aid)
+        if not st:
+            continue
+        cur = ACCOUNTS[aid].get("state") or "IDLE"
+        # NEEDS_HUMAN / QUEUED 由事件驱动，别被进程状态覆盖
+        if cur in ("IDLE", "RUNNING") and st != cur:
+            ACCOUNTS[aid]["state"] = st
+            ev = _emit_synthetic(aid, "state.changed",
+                                 {"from": cur, "to": st, "by": "gateway",
+                                  "reason": "OAS 进程状态同步"})
+            await _publish(aid, ev)
+
+
+async def _state_sync_loop():
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await _sync_states_once()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 async def _mark_running(acc: str, reason: str):
