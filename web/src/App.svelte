@@ -823,7 +823,10 @@
                   <span class="font-semibold text-[15px] truncate">{a.name}</span>
                   <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0"><StatusIcon state={a.state} size={11} /></span>
                 </div>
-                <button class="text-[11.5px] text-[var(--dim2)] hover:text-[var(--text)] shrink-0" onclick={() => go('#/a/'+a.id+'/overview')}>打开 →</button>
+                <button class="text-[var(--dim2)] hover:text-[var(--text)] shrink-0 p-0.5" title={`打开 ${a.name}`} aria-label={`打开 ${a.name}`}
+                  onclick={() => go('#/a/'+a.id+'/overview')}>
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h8M9 5l3 3-3 3"/></svg>
+                </button>
               </div>
               <div class="min-w-0">
                 <div class="flex items-baseline gap-2 min-w-0">
@@ -837,7 +840,7 @@
                 </div>
               </div>
               <div class="flex items-center justify-between gap-2 text-[11px] font-mono text-[var(--dim2)] min-w-0">
-                <span class="truncate">下一步 {a.next.task} · {a.next.at}</span>
+                <span class="truncate">{a.next && a.next.task !== '—' ? `下一步 ${a.next.label ?? a.next.task} · ${a.next.at}` : '下一步：无'}</span>
                 <span class="shrink-0">今日 {a.stats.done}{accStatsRate(a) !== null ? ' · ' + accStatsRate(a) + '%' : ''}</span>
               </div>
               {#if a.issue}
@@ -864,7 +867,7 @@
         <div class="mb-3">
           <div class="flex items-center gap-3 mb-1 flex-wrap">
             <h1 class="text-[22px] font-semibold">{acc.name}</h1>
-            <StatusIcon state={acc.state} withText={true} size={13} />
+            <StatusIcon state={acc.state} size={14} />
             <div class="flex-1 min-w-4"></div>
             {#if stream.canControl}
               <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
@@ -873,20 +876,35 @@
               </button>
             {/if}
             <div class="flex items-center gap-1 shrink-0">
-              <button class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" onclick={() => openSheet('logs')}>日志</button>
-              <button class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="历史（H）" onclick={() => openSheet('history')}>历史</button>
-              <button class="text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" onclick={() => openSheet('config')}>配置</button>
+              <button class="px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" aria-label="日志" onclick={() => openSheet('logs')}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
+              </button>
+              <button class="px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="历史（H）" aria-label="历史" onclick={() => openSheet('history')}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.2l2 1.2"/></svg>
+              </button>
+              <button class="px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" aria-label="配置" onclick={() => openSheet('config')}>
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.6"/><circle cx="10" cy="11" r="1.6"/></svg>
+              </button>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--dim2)]">
             <span>{acc.emu}</span>
-            {#each (acc.health ?? []).slice(0, 2) as h}
-              {#if h[2] !== 'dim'}<span class="text-[var(--green)]">✓ {h[0]}</span>{/if}
+            {#each (acc.health ?? []).slice(0, 2) as h, i}
+              {#if h[2] !== 'dim'}
+                <span class="inline-flex items-center {h[2] === 'ok' ? 'text-[var(--green)]' : 'text-[var(--amber)]'}"
+                  title={`${h[0]}：${h[1]}`} aria-label={`${h[0]}：${h[1]}`}>
+                  {#if i === 0}
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5a3 3 0 0 1 0-4l1.5-1.5a3 3 0 0 1 4 4l-1 1"/><path d="M9.5 6.5a3 3 0 0 1 0 4L8 12a3 3 0 0 1-4-4l1-1"/></svg>
+                  {:else}
+                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg>
+                  {/if}
+                </span>
+              {/if}
             {/each}
             <span>今日 <b class="text-[var(--text)]">{acc.stats.done}</b> 项</span>
             {#if accStatsRate(acc) !== null}<span>成功率 <b class="text-[var(--text)]">{accStatsRate(acc)}%</b></span>{/if}
             <span>均 {fmtAvg(acc.stats.avg)}</span>
-            {#if acc.next?.task && acc.next.task !== '—'}<span>下次 {acc.next.task} · {acc.next.at}</span>{/if}
+            {#if acc.next?.task && acc.next.task !== '—'}<span>下次 {acc.next.label ?? acc.next.task} · {acc.next.at}</span>{/if}
           </div>
         </div>
 

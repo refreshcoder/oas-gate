@@ -8,7 +8,7 @@ export interface Account {
   id:string; name:string; emu:string; state:State;
   current:{task:string;task_label?:string;step:string;progress:number;startedAt:number};
   queue:{task:string;eta:string}[];
-  next:{task:string;at:string};
+  next:{task:string;label?:string;at:string};
   health:[string,string,string][];
   transitions:{t:string;from:string;to:string;by:string;why:string}[];
   /** 实时日志流（不在快照里，由 store.logLines 提供） */

@@ -20,6 +20,8 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
+
 from datetime import datetime, timedelta, timezone
 
 from engine import attribution, issue_text
@@ -241,6 +243,36 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
             "has_screenshot": bool(le.get("screen_dir")),
             "at": le.get("at"),
         }
+    sched = (project_schedule(rt["schedule_raw"])
+             if rt.get("schedule_raw") else rt.get("schedule") or [])
+
+    def _next_task() -> dict:
+        """墙卡/头部显示的「下一步」：schedule 里第一个未来的非 running 项。"""
+        now = datetime.now().astimezone()
+        best, best_at = None, None
+        for b in sched:
+            if b.get("st") == "running":
+                continue
+            raw = b.get("next_run")
+            if not raw:
+                continue
+            try:
+                t = datetime.fromisoformat(str(raw))
+            except (TypeError, ValueError):
+                continue
+            if t.tzinfo is None:
+                t = t.replace(tzinfo=now.tzinfo)
+            if t <= now:
+                continue
+            if best_at is None or t < best_at:
+                best, best_at = b, t
+        if not best:
+            return {"task": "—", "label": "—", "at": "—"}
+        at = best.get("s") or best_at.strftime("%H:%M")
+        if best_at.date() != now.date():
+            at = f"{best_at.month:02d}-{best_at.day:02d} {best_at.strftime('%H:%M')}"
+        return {"task": best.get("task"), "label": best.get("label"), "at": at}
+
     return {
         **a,
         "state": a["state"],
@@ -256,8 +288,8 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
         },
         # 实时重算 day：rt 里缓存的那份是「事件到达时」的标签，可能已经过夜。
         # 有 schedule_raw 就用它重算；没有（纯合成数据/测试）则退回缓存值。
-        "schedule": (project_schedule(rt["schedule_raw"])
-                     if rt.get("schedule_raw") else rt.get("schedule") or []),
+        "schedule": sched,
+        "next": _next_task(),
         "queue": rt["queue"],
         "issue": issue_with_hint(aid, issue),
         "health": health(aid, rt, stats=today),
