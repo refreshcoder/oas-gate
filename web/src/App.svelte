@@ -555,7 +555,7 @@
         <div class="flex-1"></div>
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
       </header>
-      <div class="flex-1 min-h-0 overflow-y-auto p-4">
+      <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <!-- 视图切换：segmented control（规格要求，不用下拉） -->
               <div class="flex rounded-lg border border-[var(--line)] overflow-hidden shrink-0">
@@ -732,7 +732,7 @@
     </div>
     {/if}
 
-    <main class="flex-1 overflow-y-auto p-3.5 sm:p-5 min-w-0 overflow-x-hidden">
+    <main class="flex-1 overflow-y-auto p-3.5 sm:p-5 min-w-0 overflow-x-hidden {sheet ? 'overflow-hidden' : ''}">
       {#if r.name === 'wall'}
         <div class="mb-4 flex items-center justify-between">
           <h1 class="text-[19px] font-semibold">全部账号 ({filtered.length})</h1>
