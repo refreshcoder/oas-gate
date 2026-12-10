@@ -30,6 +30,8 @@
   let now = $state(Date.now());
   let vh = $state(typeof window !== 'undefined' ? window.innerHeight : 900);
   let expanded = $state(false);
+  /** 0 = 今天；720/180 = 最近 12h / 3h（只看这段时间，统计也跟着变） */
+  let range = $state(0);
 
   $effect(() => {
     const tick = setInterval(() => (now = Date.now()), 30_000);
@@ -40,7 +42,14 @@
 
   const nowDate = $derived(new Date(now));
   const nowMin = $derived(nowDate.getHours() * 60 + nowDate.getMinutes());
-  const bars = $derived(toBars(runs, schedule, current, stats, nowDate));
+  const barsAll = $derived(toBars(runs, schedule, current, stats, nowDate));
+  const bars = $derived.by(() => {
+    if (!range) return barsAll;
+    const lo = nowMin - range, hi = nowMin + range;
+    return barsAll.filter((b) => (b.st === 'plan' || b.st === 'missing')
+      ? b.start >= lo && b.start <= hi
+      : b.end >= lo);
+  });
   const lay = $derived(layoutVertical(bars, nowMin, {}));
 
   const frameH = $derived(expanded ? lay.totalH : Math.min(640, Math.max(360, vh * 0.56)));
@@ -109,11 +118,22 @@
     {#if summary.plan}<span>计划 <b class="text-[var(--dim)] font-mono">{summary.plan}</b></span>{/if}
     {#if summary.missing}<span>未执行 <b class="text-[var(--amber)] font-mono">{summary.missing}</b></span>{/if}
     {#if rate !== null}<span>成功率 <b class="font-mono text-[var(--text)]">{rate}%</b></span>{/if}
+    <span class="ml-auto flex items-center gap-1">
+      {#each [[0, '今天'], [720, '12h'], [180, '3h']] as [v, label]}
+        <button
+          class="text-[10.5px] px-1.5 py-0.5 rounded border {range === v
+            ? 'border-[var(--blue)]/60 text-[var(--text)] bg-[var(--panel2)]'
+            : 'border-[var(--line)] text-[var(--dim2)] hover:text-[var(--dim)]'}"
+          onclick={() => { range = v; expanded = false; }}
+          aria-pressed={range === v}
+        >{label}</button>
+      {/each}
+    </span>
   </div>
 
   {#if bars.length === 0}
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-6 text-center text-[12.5px] text-[var(--dim2)]">
-      今天还没有运行记录。引擎跑起来后，任务会按时间从上往下排在这里。
+      {range ? '这段时间' : '今天'}还没有运行记录。引擎跑起来后，任务会按时间从上往下排在这里。
     </div>
   {:else}
     <div class="flex items-center gap-2 mb-1.5 text-[11px] text-[var(--dim2)] min-h-[18px]">
@@ -142,7 +162,14 @@
               <span class="shrink-0">空闲 {fmtGap(r.from, r.to)} · {hhmm(r.from)}–{hhmm(r.to)}</span>
             </div>
           {:else}
-            <div class="absolute left-0 right-0" style="top:{r.y - view.offset}px;height:{r.h}px">
+            <div
+              class="absolute left-0 right-0 rounded-[3px] cursor-pointer hover:bg-[var(--panel2)]/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--blue)]"
+              style="top:{r.y - view.offset}px;height:{r.h}px"
+              role="button" tabindex="0"
+              aria-label={`${r.bar.label} ${stName[r.bar.st]} ${hhmm(r.bar.start)} 到 ${hhmm(r.bar.end)}`}
+              onclick={(e) => { if (e.target !== e.currentTarget) return; onopenlog(r.bar.raw); }}
+              onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onopenlog(r.bar.raw); } }}
+            >
               <div class="absolute text-[10px] font-mono text-[var(--dim2)] text-right leading-[14px]"
                 style="left:0;width:{RAIL - 10}px;top:0">{hhmm(r.bar.start)}</div>
               <button
@@ -190,7 +217,11 @@
         <summary class="px-4 py-2.5 text-[12px] text-[var(--dim)] cursor-pointer select-none">今日任务（{taskRows.length} 个）</summary>
         <div class="px-4 pb-3">
           {#each taskRows as t}
-            <div class="flex items-center gap-3 text-[12px] py-1.5 border-b border-[var(--line)] last:border-0">
+            <div class="flex items-center gap-3 text-[12px] py-1.5 border-b border-[var(--line)] last:border-0 cursor-pointer hover:bg-[var(--panel2)]/40 rounded px-1 -mx-1"
+              role="button" tabindex="0"
+              title={`在日志中查看 ${t.label}`}
+              onclick={() => onopenlog(t.raw)}
+              onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onopenlog(t.raw); } }}>
               <span class="flex-1 min-w-0 truncate">{t.label}</span>
               <span class="font-mono text-[11px] text-[var(--dim2)]">{t.n} 次</span>
               <span class="font-mono text-[11px] text-[var(--green)]">{t.ok}</span>

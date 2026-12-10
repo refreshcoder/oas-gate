@@ -42,6 +42,16 @@
   const acc = $derived<Account | undefined>(accounts.find(a => a.id === (r.name === 'account' ? r.id : '')));
 
   /** 今日成功率：与后端 history.daily_stats 同口径 ok/(ok+fail)，不把 skip 算失败。 */
+  /** stats.avg 是秒数字符串（如 "154"）；格式化成 2m34s，避免界面出现裸数字。 */
+  function fmtAvg(v?: string | number): string {
+    if (v === undefined || v === null || v === '' || v === '—') return '—';
+    const s = Number(v);
+    if (!Number.isFinite(s)) return String(v);
+    if (s < 60) return `${Math.round(s)}s`;
+    const m = Math.floor(s / 60), r = Math.round(s % 60);
+    return r ? `${m}m${String(r).padStart(2, '0')}s` : `${m}m`;
+  }
+
   function accStatsRate(a: Account): number | null {
     const ok = a.stats?.ok ?? 0, fail = a.stats?.fail ?? 0;
     return ok + fail > 0 ? Math.round((ok / (ok + fail)) * 1000) / 10 : null;
@@ -849,7 +859,7 @@
             <span>{acc.emu}</span>
             <span>今日 <b class="text-[var(--text)]">{acc.stats.done}</b> 项</span>
             {#if accStatsRate(acc) !== null}<span>成功率 <b class="text-[var(--text)]">{accStatsRate(acc)}%</b></span>{/if}
-            <span>均 {acc.stats.avg ?? '—'}</span>
+            <span>均 {fmtAvg(acc.stats.avg)}</span>
             {#if acc.next?.task && acc.next.task !== '—'}<span>下次 {acc.next.task} · {acc.next.at}</span>{/if}
           </div>
         </div>
@@ -914,13 +924,15 @@
             <h2 class="text-[13px] font-medium">今日时间轴</h2>
             <span class="text-[11px] text-[var(--dim2)]">时间从上往下 · 条高=时长 · 空档折叠</span>
           </div>
-          <TimelineWaterfall
-            runs={dayRuns}
-            schedule={acc.schedule ?? []}
-            stats={weekStats}
-            current={acc.current}
-            onopenlog={(task: string) => { logQ = task; logLv = 'ALL'; logView = 'time'; openSheet('logs'); }}
-          />
+          {#key acc.id}
+            <TimelineWaterfall
+              runs={dayRuns}
+              schedule={acc.schedule ?? []}
+              stats={weekStats}
+              current={acc.current}
+              onopenlog={(task: string) => { logQ = task; logLv = 'ALL'; logView = 'time'; openSheet('logs'); }}
+            />
+          {/key}
         </div>
 
         <div class="mt-3 rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">

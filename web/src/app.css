@@ -37,3 +37,9 @@ main,[data-scroll]{-webkit-overflow-scrolling:touch}
    dvh 会随移动端地址栏收起/展开动态变化，vh 不会。 */
 .app-shell{height:100vh}
 @supports (height: 100dvh){ .app-shell{height:100dvh} }
+
+
+/* 尊重系统的减少动画偏好：脉冲条、过渡动画全部停掉 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}
