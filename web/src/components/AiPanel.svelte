@@ -180,9 +180,14 @@
           <input class="w-full bg-[var(--panel2)] border border-[var(--line)] rounded-md px-2 py-1.5 text-[12.5px] font-mono" bind:value={baseUrl} />
         </label>
 
-        {#if st.accounts.length}
+        {#if st.accounts.length || st.ignored_accounts}
           <div class="rounded-[var(--r)] border border-[var(--line)] p-3">
             <div class="text-[12px] mb-2">今日额度（按账号，跨天自动重置）</div>
+            {#if st.ignored_accounts}
+              <div class="text-[10.5px] text-[var(--dim2)] mb-1.5">
+                未启动 {st.ignored_accounts} 个账号（忽略组）不参与 AI 托管，也不显示额度。
+              </div>
+            {/if}
             {#each st.accounts as a}
               <div class="flex items-center gap-2 text-[12px] py-1">
                 <span class="w-[120px] shrink-0 truncate">{a.id}</span>

@@ -29,6 +29,7 @@ export interface Account {
 
 /** AI 托管状态（GET /api/ai）。永远不会包含 API key 明文。 */
 export interface AiStatus {
+  ignored_accounts?: number;
   enabled: boolean;
   mode: 'report' | 'auto';
   model: string;

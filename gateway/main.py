@@ -498,7 +498,12 @@ async def get_ai():
     cfg = ai_config.load()
     limit = cfg.get("daily_limit") or 1
     accounts = []
-    for aid in ACCOUNTS:
+    ignored = 0
+    for aid, a in ACCOUNTS.items():
+        # 未启动（忽略组）的账号不进入托管，也不占额度列表
+        if (a.get("state") or "IDLE") == "IDLE":
+            ignored += 1
+            continue
         used = AI.quota.used(aid)
         accounts.append({"id": aid, "used": used,
                          "remaining": max(0, limit - used)})
@@ -510,6 +515,7 @@ async def get_ai():
             "cooldown_s": int(AI_COOLDOWN),
         },
         "accounts": accounts,
+        "ignored_accounts": ignored,
     }
 
 
