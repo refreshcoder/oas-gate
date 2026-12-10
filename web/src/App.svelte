@@ -539,8 +539,23 @@
   const queued = $derived(accounts.filter(a => a.state === 'QUEUED' || a.state === 'PREPARING').length);
   const need = $derived(accounts.filter(a => a.state === 'NEEDS_HUMAN').length);
 
-  let filter = $state<'all'|'run'|'need'>('all');
-  const filtered = $derived(accounts.filter(a => filter === 'all' ? true : filter === 'run' ? a.state === 'RUNNING' : a.state === 'NEEDS_HUMAN'));
+  const WALL_GROUPS = [
+    { key: 'need', label: '需处理', states: ['NEEDS_HUMAN'] },
+    { key: 'run', label: '运行中', states: ['RUNNING', 'PREPARING', 'QUEUED'] },
+    { key: 'idle', label: '空闲', states: ['IDLE', 'WAITING', 'COOLDOWN'] },
+  ] as const;
+  const wallGroups = $derived(
+    WALL_GROUPS
+      .map((g) => ({ ...g, items: accounts.filter((a) => (g.states as readonly string[]).includes(a.state)) }))
+      .filter((g) => g.items.length > 0),
+  );
+  /** 空闲组默认折叠：首屏先给「要处理的」和「在跑的」 */
+  let collapsed = $state<Set<string>>(new Set(['idle']));
+  function toggleGroup(key: string) {
+    const next = new Set(collapsed);
+    if (next.has(key)) { next.delete(key); } else { next.add(key); }
+    collapsed = next;
+  }
 
   // log state
   let logQ = $state('');
@@ -773,22 +788,29 @@
     <main class="flex-1 overflow-y-auto p-3.5 sm:p-5 min-w-0 overflow-x-hidden {sheet ? 'overflow-hidden' : ''}">
       {#if r.name === 'wall'}
         <div class="mb-4 flex items-center justify-between">
-          <h1 class="text-[19px] font-semibold">全部账号 ({filtered.length})</h1>
-          <div class="flex gap-2">
+          <h1 class="text-[19px] font-semibold">全部账号 ({accounts.length})</h1>
+          <div class="flex gap-1.5">
             {#if stream.canControl}
-              <button class="text-[12.5px] px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)]" disabled={!stream.writable} onclick={startAll}>{Object.values(pending).some(p => p.includes('启动')) ? '启动中…' : '全部开始'}</button>
-              <button class="text-[12.5px] px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)]" disabled={!stream.writable} onclick={pauseAll}>{Object.values(pending).some(p => p.includes('停止')) ? '停止中…' : '全部暂停'}</button>
+              <button class="p-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--dim)] hover:text-[var(--text)] disabled:opacity-40"
+                title="全部开始" aria-label="全部开始" disabled={!stream.writable} onclick={startAll}>
+                {#if Object.values(pending).some((p) => p.includes('启动'))}
+                  <span class="text-[11px] px-0.5">…</span>
+                {:else}
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6L13 8 5 3.2Z"/></svg>
+                {/if}
+              </button>
+              <button class="p-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--dim)] hover:text-[var(--text)] disabled:opacity-40"
+                title="全部暂停" aria-label="全部暂停" disabled={!stream.writable} onclick={pauseAll}>
+                {#if Object.values(pending).some((p) => p.includes('停止'))}
+                  <span class="text-[11px] px-0.5">…</span>
+                {:else}
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="0.8"/><rect x="9" y="3" width="3" height="10" rx="0.8"/></svg>
+                {/if}
+              </button>
             {/if}
-            <div class="flex gap-1 ml-2">
-              {#each (['all','run','need'] as const) as f}
-                <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] {filter===f?'bg-[var(--panel2)] text-[var(--text)]':'text-[var(--dim)]'}" onclick={() => filter=f}>
-                  {f==='all'?'全部':f==='run'?'运行中':'需处理'}
-                </button>
-              {/each}
-            </div>
           </div>
         </div>
-        {#if filtered.length === 0}
+        {#if accounts.length === 0}
           <div class="rounded-[var(--r)] border border-dashed border-[var(--line2)] bg-[var(--panel)]/40 p-10 text-center">
             {#if !stream.loaded}
               <div class="text-[14px] text-[var(--dim)]">还没有连上引擎</div>
@@ -807,15 +829,22 @@
                 <button class="mt-3 text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--green)] text-[#0b2a1a] font-medium"
                   onclick={() => go('#/wizard')}>用向导创建</button>
               {/if}
-            {:else}
-              <div class="text-[14px] text-[var(--dim)]">当前筛选下没有账号</div>
-              <button class="mt-2 text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]"
-                onclick={() => (filter = 'all')}>显示全部</button>
             {/if}
           </div>
         {/if}
         <div class="grid gap-[var(--grid-gap)] grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))]">
-          {#each filtered as a}
+          {#each wallGroups as g}
+            <div class="col-span-full flex items-center gap-2 mt-2 first:mt-0">
+              <button class="flex items-center gap-1.5 text-[12px] text-[var(--dim)] hover:text-[var(--text)]"
+                onclick={() => toggleGroup(g.key)} aria-expanded={!collapsed.has(g.key)}>
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
+                  class="{collapsed.has(g.key) ? '' : 'rotate-90'} transition-transform" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+                <span class="font-medium">{g.label}</span>
+                <span class="font-mono text-[11px] text-[var(--dim2)]">{g.items.length}</span>
+              </button>
+            </div>
+            {#if !collapsed.has(g.key)}
+              {#each g.items as a}
             <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-[var(--card-pad)] flex flex-col gap-[var(--card-gap)]">
               <div class="flex items-center justify-between gap-2 min-w-0">
                 <div class="flex items-center gap-2 min-w-0">
@@ -861,6 +890,8 @@
                 </div>
               {/if}
             </div>
+              {/each}
+            {/if}
           {/each}
         </div>
       {:else if r.name === 'account' && acc}
