@@ -886,6 +886,9 @@
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--dim2)]">
             <span>{acc.emu}</span>
+            {#each (acc.health ?? []).slice(0, 2) as h}
+              {#if h[2] !== 'dim'}<span class="text-[var(--green)]">✓ {h[0]}</span>{/if}
+            {/each}
             <span>今日 <b class="text-[var(--text)]">{acc.stats.done}</b> 项</span>
             {#if accStatsRate(acc) !== null}<span>成功率 <b class="text-[var(--text)]">{accStatsRate(acc)}%</b></span>{/if}
             <span>均 {fmtAvg(acc.stats.avg)}</span>

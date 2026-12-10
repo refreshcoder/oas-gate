@@ -38,6 +38,7 @@
   const shownTasks = $derived(task
     ? (stats?.tasks ?? []).filter((t) => t.task === task || t.label === task)
     : (stats?.tasks ?? []));
+  const taskLabel = $derived(shownTasks[0]?.label ?? task ?? '');
 
   function dur(s: number | null): string {
     if (!s) return '—';
@@ -112,7 +113,7 @@
       {/each}
       <div class="flex-1"></div>
       {#if task}
-        <span class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--violet)]/15 text-[var(--violet)]">任务：{task}</span>
+        <span class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--violet)]/15 text-[var(--violet)]" title={task}>任务：{taskLabel}</span>
       {/if}
       {#if stats}
         <span class="text-[11.5px] text-[var(--dim2)]">共 <b class="font-mono text-[var(--text)]">{task ? taskRuns.length : stats.total_runs}</b> 次运行</span>
