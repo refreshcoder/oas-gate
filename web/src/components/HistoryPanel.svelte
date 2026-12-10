@@ -9,7 +9,7 @@
    */
   import { API_BASE } from '../lib/commands';
 
-  let { aid, onpublish }: { aid: string; onpublish: (m: string) => void } = $props();
+  let { aid, onpublish, task }: { aid: string; onpublish: (m: string) => void; task?: string } = $props();
 
   interface TaskStat {
     task: string; label?: string; ok: number; fail: number; skip: number; abort: number; unknown?: number;
@@ -30,9 +30,14 @@
   let err = $state<string | null>(null);
   let resultFilter = $state<'all' | 'ok' | 'fail'>('all');
 
+  /** 时间轴/日志跳过来时只看该任务（raw 或中文名任一匹配） */
+  const taskRuns = $derived(task ? runs.filter((r) => r.task === task || r.label === task) : runs);
   const filtered = $derived(
-    resultFilter === 'all' ? runs : runs.filter((r) => r.result === resultFilter),
+    resultFilter === 'all' ? taskRuns : taskRuns.filter((r) => r.result === resultFilter),
   );
+  const shownTasks = $derived(task
+    ? (stats?.tasks ?? []).filter((t) => t.task === task || t.label === task)
+    : (stats?.tasks ?? []));
 
   function dur(s: number | null): string {
     if (!s) return '—';
@@ -106,8 +111,11 @@
         >{d} 天</button>
       {/each}
       <div class="flex-1"></div>
+      {#if task}
+        <span class="text-[11.5px] px-2 py-0.5 rounded bg-[var(--violet)]/15 text-[var(--violet)]">任务：{task}</span>
+      {/if}
       {#if stats}
-        <span class="text-[11.5px] text-[var(--dim2)]">共 <b class="font-mono text-[var(--text)]">{stats.total_runs}</b> 次运行</span>
+        <span class="text-[11.5px] text-[var(--dim2)]">共 <b class="font-mono text-[var(--text)]">{task ? taskRuns.length : stats.total_runs}</b> 次运行</span>
       {/if}
     </div>
 
@@ -115,11 +123,11 @@
       <div class="space-y-2">{#each Array(4) as _}<div class="h-7 rounded bg-[var(--panel2)] animate-pulse"></div>{/each}</div>
     {:else if err}
       <div class="text-[12.5px] text-[var(--red)]">读取历史失败：{err}</div>
-    {:else if stats && stats.tasks.length === 0}
+    {:else if stats && shownTasks.length === 0}
       <div class="text-[12.5px] text-[var(--dim2)]">这段时间还没有运行记录。</div>
     {:else if stats}
       <div class="space-y-1.5">
-        {#each stats.tasks.slice(0, 12) as t}
+        {#each shownTasks.slice(0, 12) as t}
           <div class="flex items-center gap-2 text-[12.5px]">
             <span class="w-[150px] shrink-0 truncate" title={t.task}>{t.label ?? t.task}</span>
             <div class="flex-1 min-w-0 h-2.5 rounded-full overflow-hidden bg-[var(--panel2)] flex">

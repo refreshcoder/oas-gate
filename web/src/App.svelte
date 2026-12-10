@@ -426,10 +426,19 @@
   const SHEET_TABS = ['logs', 'history', 'config'] as const;
   type SheetTab = typeof SHEET_TABS[number];
   let sheet = $state<SheetTab | null>(null);
+  /** 从时间轴/日志跳到历史时只看某个任务；普通打开历史则为 null */
+  let historyTask = $state<string | null>(null);
 
   function openSheet(t: SheetTab) {
     if (!acc) return;
+    if (t === 'history') historyTask = null;
     go('#/a/' + acc.id + '/' + t);
+  }
+
+  function openHistory(task: string) {
+    if (!acc) return;
+    historyTask = task;
+    go('#/a/' + acc.id + '/history');
   }
 
   function closeSheet() {
@@ -584,6 +593,10 @@
                 {/each}
               </div>
               <input class="flex-1 min-w-[140px] text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] outline-none focus:border-[var(--blue)]" placeholder="搜索日志…" bind:value={logQ} />
+              {#if logQ.trim()}
+                <button class="text-[11.5px] px-2 py-1.5 rounded-lg border border-[var(--line)] text-[var(--violet)] shrink-0"
+                  onclick={() => openHistory(logQ.trim())}>看该任务历史</button>
+              {/if}
               <select class="text-[12.5px] px-2 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)]" bind:value={logLv}>
                 {#each ['ALL','INFO','WARN','ERROR','DEBUG'] as lv}<option>{lv}</option>{/each}
               </select>
@@ -931,6 +944,7 @@
               stats={weekStats}
               current={acc.current}
               onopenlog={(task: string) => { logQ = task; logLv = 'ALL'; logView = 'time'; openSheet('logs'); }}
+              onopenhistory={(task: string) => openHistory(task)}
             />
           {/key}
         </div>

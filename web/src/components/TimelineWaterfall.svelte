@@ -19,12 +19,14 @@
     stats = [],
     current = undefined,
     onopenlog = (_task: string) => {},
+    onopenhistory = (_task: string) => {},
   }: {
     runs?: RunLike[];
     schedule?: SchedLike[];
     stats?: StatLike[];
     current?: { task?: string; task_label?: string; startedAt?: number };
     onopenlog?: (task: string) => void;
+    onopenhistory?: (task: string) => void;
   } = $props();
 
   let now = $state(Date.now());
@@ -227,6 +229,9 @@
               <span class="font-mono text-[11px] text-[var(--green)]">{t.ok}</span>
               {#if t.fail}<span class="font-mono text-[11px] text-[var(--red)]">{t.fail} 失败</span>{/if}
               <span class="font-mono text-[11px] text-[var(--dim2)]">均 {durText(t.avgMin)}</span>
+              <button class="text-[10.5px] px-1.5 py-0.5 rounded border border-[var(--line)] text-[var(--dim2)] hover:text-[var(--text)] shrink-0"
+                title={`在历史中查看 ${t.label}`}
+                onclick={(e) => { e.stopPropagation(); onopenhistory(t.raw); }}>历史</button>
             </div>
           {/each}
         </div>
