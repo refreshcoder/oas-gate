@@ -267,9 +267,19 @@
     });
   });
 
+  /** 点通知标题：回到账号概览并把处方卡高亮 2.5s（日志在处方卡里一键可达） */
+  let flashAcc = $state<string | null>(null);
+  let flashTimer: any = null;
+  function flashIssue(accId: string) {
+    flashAcc = accId;
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => (flashAcc = null), 2500);
+  }
+
   function openNotifFor(n: Notification) {
     notifOpen = false;
-    go(`#/a/${n.acc}/logs`);
+    go(`#/a/${n.acc}/overview`);
+    flashIssue(n.acc);
   }
 
   async function notifAct(n: Notification, actionId: string) {
@@ -375,6 +385,12 @@
       clearTimeout(gwTimer);
       go('#/wall');
       return;
+    }
+
+    // 1–9：切到第 N 个账号
+    if (e.key >= '1' && e.key <= '9') {
+      const a = accounts[Number(e.key) - 1];
+      if (a) { e.preventDefault(); go(`#/a/${a.id}/overview`); return; }
     }
 
     // L / H / C：日志、历史、配置抽屉
@@ -896,7 +912,7 @@
         </div>
 
               {#if acc.issue}
-                <div class="rounded-[var(--r)] border border-[var(--red)] bg-[rgba(248,113,113,.06)] p-4">
+                <div class="rounded-[var(--r)] border border-[var(--red)] bg-[rgba(248,113,113,.06)] p-4 transition-shadow {flashAcc === acc.id ? 'ring-2 ring-[var(--red)]/70 shadow-[0_0_0_4px_rgba(248,113,113,.12)]' : ''}">
                   <div class="font-semibold text-[var(--red)] mb-1">! {acc.issue.title}</div>
                   <div class="text-[13px] text-[var(--dim)] mb-3">{acc.issue.desc}</div>
                   <div class="flex flex-wrap gap-2">
