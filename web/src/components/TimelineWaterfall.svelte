@@ -147,10 +147,19 @@
             <div
               class="absolute left-0 right-0 flex items-center gap-2 rounded-[3px] px-1 -mx-1 cursor-pointer hover:bg-[var(--panel2)]/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--blue)]"
               style="top:{r.y - view.offset}px;height:{r.h}px"
-              role="button" tabindex="0"
+              role="button" tabindex="0" data-tl-row
               aria-label={`${r.bar.label} ${stName[r.bar.st]} ${hhmm(r.bar.start)} 到 ${hhmm(r.bar.end)}`}
               onclick={(e) => { if (e.target !== e.currentTarget) return; onopenlog(r.bar.raw); }}
-              onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onopenlog(r.bar.raw); } }}
+              onkeydown={(e) => {
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-tl-row]'));
+                  const i = rows.indexOf(e.currentTarget as HTMLElement);
+                  rows[i + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+                  return;
+                }
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onopenlog(r.bar.raw); }
+              }}
             >
               <span class="text-[10px] font-mono text-[var(--dim2)] text-right shrink-0"
                 style="width:{RAIL - 10}px">{hhmm(r.bar.start)}</span>
