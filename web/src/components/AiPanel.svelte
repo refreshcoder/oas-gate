@@ -14,6 +14,7 @@
   let model = $state('deepseek-chat');
   let baseUrl = $state('https://api.deepseek.com');
   let limit = $state(20);
+  let autoLearn = $state(true);
 
   async function load() {
     err = '';
@@ -25,6 +26,7 @@
       model = st!.model;
       baseUrl = st!.base_url;
       limit = st!.daily_limit;
+      autoLearn = st!.auto_learn !== false;
     } catch (e: any) {
       err = String(e?.message ?? e);
     }
@@ -40,7 +42,7 @@
     msg = '';
     try {
       const body: Record<string, unknown> = {
-        mode, model, base_url: baseUrl, daily_limit: Number(limit),
+        mode, model, base_url: baseUrl, daily_limit: Number(limit), auto_learn: autoLearn,
       };
       if (keyInput.trim()) body.api_key = keyInput.trim();
       const r = await fetch(`${API_BASE}/api/ai`, {
@@ -162,6 +164,17 @@
               自动执行会真的调用「重连 / 重启游戏」等动作（与人工点击同一条路径，受额度与冷却限制）。
             </div>
           {/if}
+
+          <label class="flex items-start gap-2 mt-3 cursor-pointer select-none">
+            <input type="checkbox" bind:checked={autoLearn} class="mt-0.5 accent-[var(--violet)]" />
+            <span class="text-[12px] leading-[17px]">
+              未知界面自动学习模板
+              <span class="block text-[10.5px] text-[var(--dim2)]">
+                同一错误码 10 分钟内第 2 次时，先让 AI 从截图框出安全关闭按钮、裁剪成 OAS 模板；
+                学不会才走 AI 决策。关闭后仍可在问题卡手动「学习此弹窗」。
+              </span>
+            </span>
+          </label>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">

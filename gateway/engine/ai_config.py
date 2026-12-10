@@ -23,6 +23,7 @@ DEFAULTS = {
     "base_url": "https://api.deepseek.com",
     "mode": "report",
     "daily_limit": 20,
+    "auto_learn": True,
 }
 
 
@@ -111,6 +112,11 @@ def validate(patch: dict) -> dict:
         out["daily_limit"] = limit
     if "api_key" in patch:
         out["api_key"] = str(patch["api_key"] or "").strip()
+    if "auto_learn" in patch:
+        v = patch["auto_learn"]
+        if isinstance(v, str):
+            v = v.strip().lower() in ("1", "true", "yes", "on")
+        out["auto_learn"] = bool(v)
     return out
 
 
@@ -143,4 +149,5 @@ def public(cfg: dict | None = None) -> dict:
         "daily_limit": cfg.get("daily_limit"),
         "key_set": bool(key),
         "key_hint": f"…{key[-4:]}" if len(key) >= 8 else "",
+        "auto_learn": cfg.get("auto_learn", True),
     }

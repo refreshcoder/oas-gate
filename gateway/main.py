@@ -152,6 +152,7 @@ I18N.set_oas_i18n(I18N_XML)
 # AI 托管：默认 report（只给建议不执行）。需 AI_API_KEY + AI_MODE=auto 才自动执行。
 # 初始值来自 gateway/ai-settings.json（没有就用环境变量），面板保存后热更新
 _AI_CFG = ai_config.load()
+_AUTO_LEARN = bool(_AI_CFG.get("auto_learn", True))
 AI = AiOps(
     api_key=_AI_CFG["api_key"],
     model=_AI_CFG["model"],
@@ -270,7 +271,8 @@ async def on_tap_event(acc: str, evt: dict):
         # AI 托管：先记账，再判断是否值得惊动模型（自恢复失败才触发）
         repeat = AI.record_failure(acc, code)
         should, why = AI.should_trigger(acc, code)
-        if code == "UNKNOWN_SCREEN" and repeat >= ai_ops.SELF_HEAL_THRESHOLD and AI.enabled:
+        if (code == "UNKNOWN_SCREEN" and _AUTO_LEARN
+                and repeat >= ai_ops.SELF_HEAL_THRESHOLD and AI.enabled):
             # 未知界面优先「学模板」：学成了 OAS 自己就能关，比让 AI skip 更好。
             if _ui_learn_due(acc, code):
                 asyncio.create_task(_learn_ui_then_ai(acc, code, d, repeat, should))
@@ -575,6 +577,8 @@ async def put_ai(payload: dict = Body(default={})):
         raise HTTPException(status_code=400, detail=str(e))
     AI.apply(api_key=cfg["api_key"], model=cfg["model"], base_url=cfg["base_url"],
              mode=cfg["mode"], daily_limit=cfg["daily_limit"])
+    global _AUTO_LEARN
+    _AUTO_LEARN = bool(cfg.get("auto_learn", True))
     return {**ai_config.public(cfg), "saved": True}
 
 
