@@ -1,6 +1,8 @@
 <script lang="ts">
   import { STATE_TEXT } from './lib/types';
   import type { Account } from './lib/types';
+  import type { DisplayState } from './lib/types';
+  import { displayState } from './lib/status';
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
   import { onMount } from 'svelte';
@@ -410,13 +412,18 @@
     return () => window.removeEventListener('keydown', onKeydown);
   });
 
-  /** 时间轴标记点的颜色（只承载语义，旁边必有文字） */
-  function dotClass(st: string): string {
-    if (st === 'ok') return 'bg-[var(--green)]';
-    if (st === 'fail') return 'bg-[var(--red)]';
-    if (st === 'running') return 'bg-[var(--blue)]';
-    if (st === 'queued' || st === 'waiting') return 'bg-[var(--amber)]';
+  /** 状态点的颜色：和 StatusIcon 同一套语义（待命=灰，运行=绿，需处理=红） */
+  function dotForState(st: DisplayState): string {
+    if (st === 'RUNNING') return 'bg-[var(--green)]';
+    if (st === 'NEEDS_HUMAN') return 'bg-[var(--red)]';
+    if (st === 'QUEUED' || st === 'PREPARING') return 'bg-[var(--amber)]';
     return 'bg-[var(--dim2)]';
+  }
+
+  /** 顶部/墙卡的任务标题：待命时不显示「—」 */
+  function currentTitle(a: Account): string {
+    if (displayState(a) === 'STANDBY') return '待命';
+    return a.current.task_label ?? a.current.task;
   }
 
   /** 聚合标记的代表色：一个桶里有失败就红，其次进行中 / 完成 / 计划 */
@@ -542,11 +549,12 @@
   const WALL_GROUPS = [
     { key: 'need', label: '需处理', states: ['NEEDS_HUMAN'] },
     { key: 'run', label: '运行中', states: ['RUNNING', 'PREPARING', 'QUEUED'] },
+    { key: 'standby', label: '待命', states: ['STANDBY'] },
     { key: 'idle', label: '空闲', states: ['IDLE', 'WAITING', 'COOLDOWN'] },
   ] as const;
   const wallGroups = $derived(
     WALL_GROUPS
-      .map((g) => ({ ...g, items: accounts.filter((a) => (g.states as readonly string[]).includes(a.state)) }))
+      .map((g) => ({ ...g, items: accounts.filter((a) => (g.states as readonly string[]).includes(displayState(a))) }))
       .filter((g) => g.items.length > 0),
   );
   /** 空闲组默认折叠：首屏先给「要处理的」和「在跑的」 */
@@ -768,10 +776,10 @@
         {#each accounts as a}
           <button class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[var(--panel2)] {a.id === r.id ? 'bg-[var(--panel2)]' : ''}" onclick={() => go('#/a/'+a.id+'/overview')}>
             <div class="flex items-center gap-2 text-[13px]">
-              <span class="w-2 h-2 rounded-full {dotClass(a.state)}"></span>
+              <span class="w-2 h-2 rounded-full {dotForState(displayState(a))}"></span>
               <span class="font-medium">{a.name}</span>
             </div>
-            <div class="text-[11px] text-[var(--dim2)] ml-4 truncate"><StatusIcon state={a.state} size={10} /></div>
+            <div class="text-[11px] text-[var(--dim2)] ml-4 truncate"><StatusIcon state={displayState(a)} size={10} /></div>
           </button>
         {/each}
       </div>
@@ -786,7 +794,7 @@
           <button class="shrink-0 flex items-center gap-1.5 text-[12.5px] px-2.5 py-1 rounded-md border
             {a.id === r.id ? 'border-[var(--blue)] bg-[var(--panel2)]' : 'border-[var(--line)]'}"
             onclick={() => go('#/a/'+a.id+'/overview')}>
-            <span class="w-1.5 h-1.5 rounded-full {dotClass(a.state)}"></span>{a.name}
+            <span class="w-1.5 h-1.5 rounded-full {dotForState(displayState(a))}"></span>{a.name}
           </button>
         {/each}
       </div>
@@ -856,9 +864,9 @@
             <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-[var(--card-pad)] flex flex-col gap-[var(--card-gap)]">
               <div class="flex items-center justify-between gap-2 min-w-0">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-2 h-2 rounded-full shrink-0 {dotClass(a.state)}"></span>
+                  <span class="w-2 h-2 rounded-full shrink-0 {dotForState(displayState(a))}"></span>
                   <span class="font-semibold text-[15px] truncate">{a.name}</span>
-                  <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0"><StatusIcon state={a.state} size={11} /></span>
+                  <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0"><StatusIcon state={displayState(a)} size={11} /></span>
                 </div>
                 <button class="text-[var(--dim2)] hover:text-[var(--text)] shrink-0 p-0.5" title={`打开 ${a.name}`} aria-label={`打开 ${a.name}`}
                   onclick={() => go('#/a/'+a.id+'/overview')}>
@@ -867,7 +875,7 @@
               </div>
               <div class="min-w-0">
                 <div class="flex items-baseline gap-2 min-w-0">
-                  <span class="text-[14px] font-medium truncate">{a.current.task_label ?? a.current.task}</span>
+                  <span class="text-[14px] font-medium truncate">{currentTitle(a)}</span>
                   <span class="text-[11px] text-[var(--dim2)] truncate">{a.current.step}</span>
                   <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(a.current.progress*100)}%</span>
                 </div>
@@ -906,7 +914,7 @@
         <div class="mb-3">
           <div class="flex items-center gap-3 mb-1 flex-wrap">
             <h1 class="text-[22px] font-semibold">{acc.name}</h1>
-            <StatusIcon state={acc.state} size={14} />
+            <StatusIcon state={displayState(acc)} size={14} />
             <div class="flex-1 min-w-4"></div>
             {#if stream.canControl}
               <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
@@ -955,7 +963,7 @@
         {/if}
         <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-4 py-3 mb-3">
           <div class="flex items-baseline gap-2 min-w-0">
-            <span class="text-[18px] font-semibold truncate">{acc.current.task_label ?? acc.current.task}</span>
+            <span class="text-[18px] font-semibold truncate">{currentTitle(acc)}</span>
             <span class="text-[12px] text-[var(--dim)] truncate">{acc.current.step}</span>
             <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(acc.current.progress*100)}%</span>
           </div>

@@ -5,15 +5,15 @@
    * 文本只保留 2 字短词（运行/排队/准备/等待/冷却/空闲/待处理），
    * 密集位置（墙卡 chip、侧栏、时间轴行首）只显示图标 + title/aria。
    */
-  import { STATE_TEXT, type State } from '../lib/types';
+  import { DISPLAY_TEXT, type DisplayState } from '../lib/types';
 
   let {
     state,
     size = 12,
     withText = false,
-  }: { state: State; size?: number; withText?: boolean } = $props();
+  }: { state: DisplayState; size?: number; withText?: boolean } = $props();
 
-  const color: Record<State, string> = {
+  const color: Record<DisplayState, string> = {
     RUNNING: 'text-[var(--green)]',
     QUEUED: 'text-[var(--amber)]',
     PREPARING: 'text-[var(--amber)]',
@@ -21,13 +21,14 @@
     COOLDOWN: 'text-[var(--dim2)]',
     IDLE: 'text-[var(--dim2)]',
     NEEDS_HUMAN: 'text-[var(--red)]',
+    STANDBY: 'text-[var(--dim2)]',
   };
 </script>
 
 <span
   class="inline-flex items-center gap-1 align-middle {color[state]}"
-  title={STATE_TEXT[state]}
-  aria-label={STATE_TEXT[state]}
+  title={DISPLAY_TEXT[state]}
+  aria-label={DISPLAY_TEXT[state]}
   role="img"
 >
   <svg
@@ -41,6 +42,9 @@
       <path d="M3 5h10M3 8h10M3 11h7" />
     {:else if state === 'PREPARING'}
       <circle cx="8" cy="8" r="5.2" stroke-dasharray="3 2.4" />
+    {:else if state === 'STANDBY'}
+      <circle cx="8" cy="8" r="5.2" />
+      <path d="M8 5v3.2l2 1.4" />
     {:else if state === 'WAITING'}
       <circle cx="8" cy="8" r="5.2" />
       <path d="M8 5v3.2l2 1.4" />
@@ -54,5 +58,5 @@
       <circle cx="8" cy="11.4" r="0.9" fill="currentColor" stroke="none" />
     {/if}
   </svg>
-  {#if withText}<span class="text-[11.5px] leading-none">{STATE_TEXT[state]}</span>{/if}
+  {#if withText}<span class="text-[11.5px] leading-none">{DISPLAY_TEXT[state]}</span>{/if}
 </span>
