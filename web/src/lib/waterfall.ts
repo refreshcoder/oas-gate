@@ -4,9 +4,12 @@
  * 为什么是垂直：横向轴按宽度百分比映射，PC 和手机必然两套密度；
  * 垂直轴从上往下，宽度只影响标签放哪，两端共用同一套结构。
  *
- * 为什么折叠空闲：单次任务常见 2–6 分钟，24h 等比（1px/min）下只有 1–3px 高，
- * 等于看不见。这里把 ≥gapMin 的空档压成一行「空闲 2h13m」，
- * 活动段严格等比；展开/缩放留到后续版本。
+ * 为什么不用「绝对时间比例」：单次任务常见 1–6 分钟，24h 等比下只有 1–9px 高，
+ * 标签会叠成一团（v1 实测：12 段塞进 203px）。所以采用「行式瀑布」：
+ *   - 每条任务占一行，行高 = max(16px, 时长×scale)，短任务保底 16px 可读；
+ *   - ≥15 分钟的空档压成一行「空闲 2h13m」，空档以下的间隔按比例最多 24px；
+ *   - 行与行永远不重叠，标签保证每行一个。
+ * 代价是时间轴不是严格线性的（已经用「起止时刻 + 空闲真实时长」标注补偿）。
  */
 
 export const DAY_MIN = 1440;
@@ -51,29 +54,17 @@ export interface Bar {
   why?: string;
 }
 
-export interface BarBox {
+export interface BarRow {
+  kind: 'bar';
   bar: Bar;
-  /** 相对活动段顶部的像素偏移 */
   y: number;
+  /** 行高（保底 16px，保证标签可读） */
   h: number;
-  /** 并排泳道；重叠时 >1 */
-  lane: number;
-  lanes: number;
-  /** 与上一条标签太近时不再画文字（仍可 hover/点击） */
-  showLabel: boolean;
+  /** 条的视觉高度（按时长缩放，短任务最低 3px） */
+  stripH: number;
 }
 
-export interface ActiveSeg {
-  kind: 'active';
-  start: number;
-  end: number;
-  y: number;
-  h: number;
-  bars: BarBox[];
-  ticks: Array<{ y: number; label: string }>;
-}
-
-export interface IdleSeg {
+export interface IdleRow {
   kind: 'idle';
   from: number;
   to: number;
@@ -81,12 +72,11 @@ export interface IdleSeg {
   h: number;
 }
 
-export type Seg = ActiveSeg | IdleSeg;
+export type Row = BarRow | IdleRow;
 
 export interface Layout {
-  segs: Seg[];
+  rows: Row[];
   totalH: number;
-  scale: number;
   nowY: number | null;
   summary: Record<BarState, number>;
 }
@@ -137,11 +127,11 @@ export function estimateMinutes(task: string, stats: StatLike[]): { min: number;
   return { min: 10, estimated: true };
 }
 
-/**
- * 把 runs / schedule / current 统一成时间条。
- *
- * @param now 当天时刻（测试可注入）
- */
+function sameTask(aRaw: string, aLabel: string, bRaw: string, bLabel: string): boolean {
+  return aRaw === bRaw || aLabel === bLabel;
+}
+
+/** 把 runs / schedule / current 统一成时间条。 */
 export function toBars(
   runs: RunLike[],
   schedule: SchedLike[],
@@ -152,7 +142,6 @@ export function toBars(
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const nowMin = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
   const out: Bar[] = [];
-  const labels = new Map<string, string>();
 
   for (const r of runs || []) {
     if (!r || !sameDay(r.at, day)) continue;
@@ -162,7 +151,6 @@ export function toBars(
     const start = Math.max(0, end - durMin);
     const raw = String(r.task || '—');
     const label = String(r.label || raw);
-    labels.set(label, label);
     out.push({
       key: `run-${raw}-${r.at}`,
       raw,
@@ -176,12 +164,10 @@ export function toBars(
 
   const currentRaw = String(current?.task || '');
   const currentLabel = String(current?.task_label || currentRaw);
-  if (currentRaw && currentRaw !== '—') labels.set(currentLabel, currentLabel);
 
   for (const s of schedule || []) {
     if (!s) continue;
-    const day2 = s.day && s.day !== '今天' ? s.day : null;
-    if (day2) continue;
+    if (s.day && s.day !== '今天') continue;
     const iso = s.next_run || '';
     const at = iso ? minuteOf(iso) : NaN;
     const t = Number.isFinite(at) ? at : (() => {
@@ -193,9 +179,8 @@ export function toBars(
 
     const raw = String(s.task || '—');
     const label = String(s.label || raw);
-    labels.set(label, label);
-    // 已经跑过的计划点不再重复画
-    const ran = out.some((b) => b.label === label && b.st !== 'plan' && b.end >= t - 30);
+    // 已经跑过的计划点不再重复画（raw 或中文名任一匹配即可）
+    const ran = out.some((b) => b.st !== 'plan' && sameTask(raw, label, b.raw, b.label) && b.end >= t - 30);
     if (ran) continue;
 
     const est = estimateMinutes(raw, stats);
@@ -214,9 +199,9 @@ export function toBars(
   const started = Number(current?.startedAt ?? 0);
   if (currentRaw && currentRaw !== '—' && started > 0) {
     const d = new Date(started);
-    if (d.getFullYear() === day.getFullYear() && d.getMonth() === day.getMonth() && d.getDate() === day.getDate()) {
+    if (sameDay(d.toISOString(), day)) {
       const start = Math.min(nowMin, Math.max(0, d.getHours() * 60 + d.getMinutes()));
-      if (!out.some((b) => b.st === 'run' && b.label === currentLabel && Math.abs(b.start - start) < 1)) {
+      if (!out.some((b) => b.st === 'run' && sameTask(rawOf(b), labelOf(b), currentRaw, currentLabel) && Math.abs(b.start - start) < 1)) {
         out.push({
           key: `run-current-${started}`,
           raw: currentRaw,
@@ -233,131 +218,77 @@ export function toBars(
   return out;
 }
 
+const rawOf = (b: Bar) => b.raw;
+const labelOf = (b: Bar) => b.label;
+
 interface LayoutOpts {
+  /** 时长的像素比例（1 分钟 = 多少 px） */
   pxPerMin?: number;
-  /** 空闲段固定高度 */
-  gapPx?: number;
-  /** 间隔 ≥ gapMin 分钟才算空闲 */
+  /** 间隔 ≥ gapMin 分钟算「空闲」，压成一行 */
   gapMin?: number;
-  /** 总高上限，超出则等比缩小 */
-  maxHeight?: number;
+  /** 空闲行高度 */
+  idleH?: number;
+  /** 空隙按比例最多占多少 px（不足 gapMin 的小空档） */
+  maxGapPx?: number;
+  /** 行高保底 */
+  minRow?: number;
+  /** 行间距 */
+  rowGap?: number;
 }
 
-/** 把时间条排成「活动段 + 空闲段」的垂直布局。 */
+/** 行式垂直瀑布：每条任务一行，行高按时长（保底可读），空档折叠。 */
 export function layoutVertical(bars: Bar[], nowMin: number, opts: LayoutOpts = {}): Layout {
-  const pxPerMin = opts.pxPerMin ?? 1.5;
-  const gapPx = opts.gapPx ?? 22;
-  const gapMin = opts.gapMin ?? 12;
-  const maxHeight = opts.maxHeight ?? 1600;
+  const scale = opts.pxPerMin ?? 3;
+  const gapMin = opts.gapMin ?? 15;
+  const idleH = opts.idleH ?? 34;
+  const maxGapPx = opts.maxGapPx ?? 24;
+  const minRow = opts.minRow ?? 16;
+  const rowGap = opts.rowGap ?? 3;
 
-  const valid = bars
+  const valid = (bars || [])
     .filter((b) => Number.isFinite(b.start) && Number.isFinite(b.end))
     .map((b) => ({ ...b, end: Math.max(b.end, b.start + 0.2) }))
     .sort((a, b) => a.start - b.start || a.end - b.end);
 
-  const groups: Bar[][] = [];
-  let cur: Bar[] = [];
-  let curEnd = -Infinity;
-  for (const b of valid) {
-    if (!cur.length || b.start - curEnd < gapMin) {
-      cur.push(b);
-      curEnd = Math.max(curEnd, b.end);
-    } else {
-      groups.push(cur);
-      cur = [b];
-      curEnd = b.end;
-    }
-  }
-  if (cur.length) groups.push(cur);
-
   const summary: Record<BarState, number> = { ok: 0, fail: 0, abort: 0, skip: 0, run: 0, plan: 0, missing: 0 };
   for (const b of valid) summary[b.st] += 1;
 
-  const lead = valid.length && valid[0].start >= gapMin ? valid[0].start : 0;
-  const lastGroup = groups.length ? groups[groups.length - 1] : null;
-  const lastEndMin = lastGroup ? lastGroup[lastGroup.length - 1].end : 0;
-  const trailingIdle = lastGroup && nowMin - lastEndMin >= gapMin && nowMin > 0 ? 1 : 0;
-  const activeMin = groups.reduce((n, g) => n + (g[g.length - 1].end - g[0].start), 0);
-  const idleCount = Math.max(0, groups.length - 1) + (lead ? 1 : 0) + trailingIdle;
-  let scale = pxPerMin;
-  const rawTotal = activeMin * scale + idleCount * gapPx;
-  if (rawTotal > maxHeight) scale = Math.max(0.35, (maxHeight - idleCount * gapPx) / Math.max(1, activeMin));
-
-  const segs: Seg[] = [];
+  const rows: Row[] = [];
   let y = 0;
-
-  if (valid.length && lead) {
-    segs.push({ kind: 'idle', from: 0, to: lead, y, h: gapPx });
-    y += gapPx;
-  }
-
-  for (const g of groups) {
-    const start = g[0].start;
-    const end = g[g.length - 1].end;
-    const h = Math.max(10, (end - start) * scale);
-
-    // 泳道：同段内时间重叠的条并排
-    const lanes: Bar[][] = [];
-    for (const b of g) {
-      let placed = false;
-      for (const lane of lanes) {
-        const last = lane[lane.length - 1];
-        if (b.start >= last.end - 0.01) { lane.push(b); placed = true; break; }
-      }
-      if (!placed) lanes.push([b]);
-    }
-    const laneOf = new Map<Bar, number>();
-    lanes.forEach((lane, i) => lane.forEach((b) => laneOf.set(b, i)));
-
-    const boxes: BarBox[] = g.map((b) => ({
-      bar: b,
-      y: Math.max(0, (b.start - start) * scale),
-      h: Math.max(3, (b.end - b.start) * scale),
-      lane: laneOf.get(b) || 0,
-      lanes: lanes.length,
-      showLabel: true,
-    }));
-    // 标签防重叠：相邻 <13px 的只保留第一个（信息不丢，hover/点击照旧）
-    let lastLabelY = -Infinity;
-    for (const box of [...boxes].sort((a, b) => a.y - b.y)) {
-      box.showLabel = box.y - lastLabelY >= 13;
-      if (box.showLabel) lastLabelY = box.y;
-    }
-
-    const ticks: Array<{ y: number; label: string }> = [{ y: 0, label: hhmm(start) }];
-    if (h > 180) {
-      for (let m = Math.ceil(start / 60) * 60; m < end; m += 60) {
-        if (m > start + 1) ticks.push({ y: (m - start) * scale, label: hhmm(m) });
-      }
-    }
-    if (end - start > 30) ticks.push({ y: h, label: hhmm(end) });
-
-    segs.push({ kind: 'active', start, end, y, h, bars: boxes, ticks });
-    y += h;
-  }
-
-  // 尾部空档（到现在）
-  if (valid.length) {
-    const lastEnd = groups[groups.length - 1][groups[groups.length - 1].length - 1].end;
-    if (nowMin - lastEnd >= gapMin) {
-      segs.push({ kind: 'idle', from: lastEnd, to: nowMin, y, h: gapPx });
-      y += gapPx;
-    }
-  }
-
+  let lastEnd = -Infinity;
   let nowY: number | null = null;
-  for (const s of segs) {
-    if (s.kind === 'active' && nowMin >= s.start && nowMin <= s.end) {
-      nowY = s.y + (nowMin - s.start) * scale;
-      break;
+
+  const addIdle = (from: number, to: number) => {
+    if (!(to > from)) return;
+    rows.push({ kind: 'idle', from, to, y, h: idleH });
+    if (nowY === null && nowMin >= from && nowMin <= to) nowY = y + idleH / 2;
+    y += idleH;
+  };
+
+  for (const b of valid) {
+    if (lastEnd === -Infinity) {
+      if (b.start >= gapMin) addIdle(0, b.start);
+    } else {
+      const gap = b.start - lastEnd;
+      if (gap >= gapMin) addIdle(lastEnd, b.start);
+      else if (gap > 0) y += Math.min(maxGapPx, gap * scale);
     }
-    if (s.kind === 'idle' && nowMin >= s.from && nowMin <= s.to) {
-      nowY = s.y + s.h / 2;
-      break;
+
+    const dur = Math.max(0.2, b.end - b.start);
+    const h = Math.max(minRow, Math.min(dur * scale, 240));
+    const stripH = Math.max(3, Math.min(h, dur * scale));
+
+    rows.push({ kind: 'bar', bar: b, y, h, stripH });
+    if (nowY === null && nowMin >= b.start && nowMin <= b.end) {
+      nowY = y + Math.min(h, Math.max(2, (nowMin - b.start) * scale));
     }
+    y += h + rowGap;
+    lastEnd = Math.max(lastEnd, b.end);
   }
 
-  return { segs, totalH: y, scale, nowY, summary };
+  if (lastEnd !== -Infinity && nowMin - lastEnd >= gapMin) addIdle(lastEnd, nowMin);
+
+  return { rows, totalH: y, nowY, summary };
 }
 
 export function fmtGap(from: number, to: number): string {

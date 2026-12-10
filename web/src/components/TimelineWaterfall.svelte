@@ -2,8 +2,8 @@
   /**
    * 垂直时间轴（waterfall），见 docs/UX-PLAN v3 §2。
    *
-   * 时间从上往下；条高 ∝ 时长；≥12 分钟的空档折叠成一行（带真实时长）。
-   * 同段内时间重叠的条并排两条泳道；点击条 = 打开日志并按任务过滤。
+   * 行式布局：每条任务一行（行高保底 16px），≥15 分钟空档折叠成空闲行；
+   * 条高按时长缩放。点击条 = 打开日志并按任务过滤。
    */
   import {
     layoutVertical, toBars, hhmm, fmtGap,
@@ -35,8 +35,8 @@
   const bars = $derived(toBars(runs, schedule, current, stats, nowDate));
   const lay = $derived(layoutVertical(bars, nowMin, {}));
 
-  const RAIL = 46;   // 左侧时刻导轨宽
-  const TRACK = 58;  // 条形轨道宽
+  const RAIL = 50;   // 左侧时刻导轨宽
+  const TRACK = 64;  // 条形轨道宽
 
   const stColor: Record<BarState, string> = {
     ok: 'bg-[var(--green)]',
@@ -44,7 +44,7 @@
     abort: 'bg-[var(--amber)]',
     skip: 'bg-[var(--dim2)]',
     run: 'bg-[var(--blue)] animate-pulse',
-    plan: 'border border-dashed border-[var(--dim2)] bg-transparent',
+    plan: 'border border-dashed border-[var(--dim2)] bg-[var(--panel2)]/40',
     missing: 'border border-dashed border-[var(--amber)] bg-[var(--amber)]/10',
   };
 
@@ -102,44 +102,37 @@
       今天还没有运行记录。引擎跑起来后，任务会按时间从上往下排在这里。
     </div>
   {:else}
-    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-2 py-3">
-      <div class="relative" style="height:{lay.totalH}px;max-width:{RAIL + TRACK + 420}px">
-        <!-- 泳道底 -->
-        <div class="absolute top-0 bottom-0 border-l border-[var(--line)]/60" style="left:{RAIL - 8}px"></div>
-
-        {#each lay.segs as s}
-          {#if s.kind === 'idle'}
-            <div class="absolute left-0 right-0 flex items-center gap-2 px-2 text-[10.5px] font-mono text-[var(--dim2)]"
-              style="top:{s.y}px;height:{s.h}px">
-              <span class="w-[40px] shrink-0 text-right">{hhmm(s.from)}</span>
+    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-3 py-3">
+      <div class="relative" style="height:{lay.totalH}px;max-width:{RAIL + TRACK + 460}px">
+        {#each lay.rows as r}
+          {#if r.kind === 'idle'}
+            <div class="absolute left-0 right-0 flex items-center gap-2 px-1 text-[10.5px] font-mono text-[var(--dim2)]"
+              style="top:{r.y}px;height:{r.h}px">
+              <span class="w-[40px] shrink-0 text-right">{hhmm(r.from)}</span>
               <span class="flex-1 border-t border-dashed border-[var(--line2)]"></span>
-              <span class="shrink-0">空闲 {fmtGap(s.from, s.to)} · {hhmm(s.from)}–{hhmm(s.to)}</span>
+              <span class="shrink-0">空闲 {fmtGap(r.from, r.to)} · {hhmm(r.from)}–{hhmm(r.to)}</span>
             </div>
           {:else}
-            <div class="absolute left-0 right-0" style="top:{s.y}px;height:{s.h}px">
-              {#each s.ticks as t}
-                <div class="absolute text-[10px] font-mono text-[var(--dim2)] -translate-y-1/2 text-right"
-                  style="top:{t.y}px;width:{RAIL - 10}px;left:0">{t.label}</div>
-              {/each}
-              {#each s.bars as b}
-                {@const laneW = TRACK / b.lanes}
-                <button
-                  class="absolute rounded-[3px] {stColor[b.bar.st]} disabled:opacity-100"
-                  style="top:{b.y}px;height:{Math.max(3, b.h)}px;left:{RAIL + b.lane * laneW}px;width:{laneW - 3}px"
-                  title={`${b.bar.label} · ${stName[b.bar.st]} · ${hhmm(b.bar.start)}–${hhmm(b.bar.end)} · ${durText(b.bar.end - b.bar.start)}${b.bar.why ? ' · ' + b.bar.why : ''}`}
-                  aria-label={`${b.bar.label} ${stName[b.bar.st]} ${hhmm(b.bar.start)} 到 ${hhmm(b.bar.end)}`}
-                  onclick={() => onopenlog(b.bar.raw)}
-                ></button>
-                {#if b.showLabel}
-                <button
-                  class="absolute left-0 text-left text-[11px] leading-[14px] break-all text-[var(--dim)] hover:text-[var(--text)]"
-                  style="top:{Math.max(0, b.y - 1)}px;left:{RAIL + TRACK + 8}px;right:0"
-                  onclick={() => onopenlog(b.bar.raw)}
-                >{b.bar.label}
-                  <span class="text-[10px] font-mono text-[var(--dim2)]">· {b.bar.st === 'plan' || b.bar.st === 'missing' ? stName[b.bar.st] + ' ' + hhmm(b.bar.start) : durText(b.bar.end - b.bar.start)}</span>
-                </button>
-                {/if}
-              {/each}
+            <div class="absolute left-0 right-0" style="top:{r.y}px;height:{r.h}px">
+              <div class="absolute text-[10px] font-mono text-[var(--dim2)] text-right leading-[14px]"
+                style="left:0;width:{RAIL - 10}px;top:0">{hhmm(r.bar.start)}</div>
+              <button
+                class="absolute rounded-[3px] {stColor[r.bar.st]}"
+                style="left:{RAIL}px;width:{TRACK}px;top:0;height:{r.stripH}px"
+                title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)} · ${durText(r.bar.end - r.bar.start)}${r.bar.why ? ' · ' + r.bar.why : ''}`}
+                aria-label={`${r.bar.label} ${stName[r.bar.st]} ${hhmm(r.bar.start)} 到 ${hhmm(r.bar.end)}`}
+                onclick={() => onopenlog(r.bar.raw)}
+              ></button>
+              <button
+                class="absolute left-0 text-left text-[11.5px] leading-[15px] truncate text-[var(--dim)] hover:text-[var(--text)]"
+                style="left:{RAIL + TRACK + 8}px;right:0;top:0"
+                title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}
+                onclick={() => onopenlog(r.bar.raw)}
+              >{r.bar.label}
+                <span class="text-[10px] font-mono text-[var(--dim2)]">· {r.bar.st === 'plan' || r.bar.st === 'missing'
+                  ? `${stName[r.bar.st]} ${hhmm(r.bar.start)}`
+                  : `${durText(r.bar.end - r.bar.start)} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}</span>
+              </button>
             </div>
           {/if}
         {/each}

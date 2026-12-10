@@ -62,7 +62,7 @@ const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
   eq('计划已过且无记录 = 未执行', missing?.st, 'missing');
 }
 
-// 3) layout：空闲折叠 + 现在线
+// 3) 行式布局：每任务一行、保底高度、空闲折叠、现在线
 {
   const bars = toBars(
     [
@@ -72,15 +72,16 @@ const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
     ],
     [], undefined, [], now,
   );
-  const lay = layoutVertical(bars, 12 * 60, { pxPerMin: 1.5, gapPx: 22, gapMin: 12 });
-  const idles = lay.segs.filter((s) => s.kind === 'idle');
-  ok('存在空闲段（含开盘前 9h）', idles.length >= 2);
-  const act = lay.segs.filter((s) => s.kind === 'active');
-  eq('活动段 2 个（9 点一组、11 点一个）', act.length, 2);
-  eq('活动段 1 起点', hhmm(act[0].start), '09:00');
-  eq('活动段 2 终点（at=完成时刻）', hhmm(act[1].end), '11:30');
-  ok('now 落在最后一根条内（有时间线）', lay.nowY !== null);
+  const lay = layoutVertical(bars, 12 * 60, {});
+  const barRows = lay.rows.filter((r) => r.kind === 'bar');
+  eq('3 条任务 = 3 行', barRows.length, 3);
+  eq('行序：空闲 / A / B / 空闲 / C / 空闲', lay.rows.map((r) => r.kind),
+    ['idle', 'bar', 'bar', 'idle', 'bar', 'idle']);
+  ok('总高 >= 250（不再挤成 203px）', lay.totalH >= 250);
+  ok('每行保底 16px，标签不会叠在一起', barRows.every((r) => r.h >= 16));
+  ok('now 落在尾部空闲行（有时间线）', lay.nowY !== null);
   eq('汇总 ok=3', lay.summary.ok, 3);
+  eq('活动段顺序仍是 09:00 -> 09:20 -> 11:00', barRows.map((r) => hhmm(r.bar.start)), ['09:00', '09:20', '11:00']);
 }
 
 // 4) 跨午夜 clamp
