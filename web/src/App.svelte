@@ -420,10 +420,20 @@
     return 'bg-[var(--dim2)]';
   }
 
-  /** 顶部/墙卡的任务标题：待命时不显示「—」 */
+  /** 顶部/墙卡的任务标题：待命/空闲时不显示「—」 */
   function currentTitle(a: Account): string {
-    if (displayState(a) === 'STANDBY') return '待命';
+    const d = displayState(a);
+    if (d === 'STANDBY') return '待命';
+    if (!a.current?.task || a.current.task === '—') return '空闲';
     return a.current.task_label ?? a.current.task;
+  }
+
+  /** 任务描述：重启后 step 会停在「等待事件」，按展示状态补成语义文案 */
+  function currentStep(a: Account): string {
+    const d = displayState(a);
+    if (d === 'STANDBY') return '等待下一次调度';
+    if (!a.current?.task || a.current.task === '—') return '等待启动';
+    return a.current.step;
   }
 
   /** 聚合标记的代表色：一个桶里有失败就红，其次进行中 / 完成 / 计划 */
@@ -876,7 +886,7 @@
               <div class="min-w-0">
                 <div class="flex items-baseline gap-2 min-w-0">
                   <span class="text-[14px] font-medium truncate">{currentTitle(a)}</span>
-                  <span class="text-[11px] text-[var(--dim2)] truncate">{a.current.step}</span>
+                  <span class="text-[11px] text-[var(--dim2)] truncate">{currentStep(a)}</span>
                   <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(a.current.progress*100)}%</span>
                 </div>
                 <div class="mt-1 h-1 rounded bg-[var(--panel2)] overflow-hidden" role="progressbar"
@@ -964,7 +974,7 @@
         <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-4 py-3 mb-3">
           <div class="flex items-baseline gap-2 min-w-0">
             <span class="text-[18px] font-semibold truncate">{currentTitle(acc)}</span>
-            <span class="text-[12px] text-[var(--dim)] truncate">{acc.current.step}</span>
+            <span class="text-[12px] text-[var(--dim)] truncate">{currentStep(acc)}</span>
             <span class="ml-auto font-mono text-[10.5px] text-[var(--dim2)] shrink-0">{Math.round(acc.current.progress*100)}%</span>
           </div>
           <div class="mt-2 h-1.5 rounded bg-[var(--panel2)] overflow-hidden" role="progressbar"
