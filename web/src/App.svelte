@@ -589,7 +589,8 @@
     { key: 'need', label: '需处理', states: ['NEEDS_HUMAN'] },
     { key: 'run', label: '运行中', states: ['RUNNING', 'PREPARING', 'QUEUED'] },
     { key: 'standby', label: '待命', states: ['STANDBY'] },
-    { key: 'idle', label: '空闲', states: ['IDLE', 'WAITING', 'COOLDOWN'] },
+    { key: 'wait', label: '等待', states: ['WAITING', 'COOLDOWN'] },
+    { key: 'idle', label: '忽略', states: ['IDLE'] },
   ] as const;
   const wallGroups = $derived(
     WALL_GROUPS

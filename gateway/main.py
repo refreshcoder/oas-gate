@@ -423,9 +423,13 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
 
     额度在这里扣（不是在 should_trigger 里），保证"判定了才算用掉"。
     """
+    a = ACCOUNTS.get(acc) or {"name": acc, "state": "IDLE"}
+    # 未启动（IDLE）的账号属于「忽略」组：不进入 AI 托管，也不消耗额度。
+    # 注意 STANDBY（进程在跑、等下一次调度）不在此列，仍然可以被托管。
+    if (a.get("state") or "IDLE") == "IDLE":
+        return
     if not AI.consume_quota(acc):
         return
-    a = ACCOUNTS.get(acc) or {"name": acc, "state": "IDLE"}
     rt = _project(acc)
     recent = [l.get("text", "") for l in (rt.get("recent_logs") or [])][-12:]
     ctx = build_context(acc, a.get("name", acc), evt_data, repeat,
