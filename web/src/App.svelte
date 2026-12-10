@@ -441,7 +441,7 @@
   /** 日志抽屉的唯一过滤入口：级别 + 搜索（文本或任务名） */
   const logFiltered = $derived(liveLines.filter(l =>
     (logLv === 'ALL' || l.lv.toUpperCase() === logLv)
-    && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ))));
+    && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ) || (l.task_label || '').includes(logQ))));
 
   const SHEET_TABS = ['logs', 'history', 'config'] as const;
   type SheetTab = typeof SHEET_TABS[number];
@@ -656,7 +656,7 @@
                       }}
                       aria-expanded={open}>
                       <span class="text-[var(--dim2)] text-[10px] w-3 shrink-0">{open ? '▾' : '▸'}</span>
-                      <span class="text-[12px] flex-1 min-w-0 truncate">{g.task}</span>
+                      <span class="text-[12px] flex-1 min-w-0 truncate">{g.label ?? g.task}</span>
                       {#if g.errors}
                         <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--red)]/20 text-[var(--red)] shrink-0">{g.errors} 错</span>
                       {/if}
@@ -695,9 +695,9 @@
                 <div class="flex flex-wrap gap-x-2 gap-y-0 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
                   <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
                   <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':l.lv==='debug'?'text-[var(--dim2)]':'text-[var(--green)]'}">{l.lv}</span>
-                  <span class="hidden sm:inline text-[var(--blue)] w-28 shrink-0 truncate">{l.task}</span>
+                  <span class="hidden sm:inline text-[var(--blue)] w-28 shrink-0 truncate">{l.task_label ?? l.task}</span>
                   <span class="flex-1 min-w-0 break-words">
-                    <span class="sm:hidden text-[var(--blue)] mr-1.5">[{l.task}]</span>{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}
+                    <span class="sm:hidden text-[var(--blue)] mr-1.5">[{l.task_label ?? l.task}]</span>{l.text}{#if l.rep && l.rep>1}<span class="text-[var(--dim2)]"> ×{l.rep}</span>{/if}
                   </span>
                 </div>
               {/each}
@@ -1031,7 +1031,7 @@
             {#each liveLines.slice(0, 3) as l}
               <div class="flex gap-2 py-0.5 font-mono text-[11.5px] min-w-0">
                 <span class="text-[var(--dim2)] shrink-0 w-16">{l.t}</span>
-                <span class="text-[var(--blue)] shrink-0 max-w-[120px] truncate">{l.task || '系统'}</span>
+                <span class="text-[var(--blue)] shrink-0 max-w-[120px] truncate">{l.task_label ?? (l.task || '系统')}</span>
                 <span class="flex-1 min-w-0 truncate text-[var(--dim)]">{l.text}</span>
               </div>
             {/each}

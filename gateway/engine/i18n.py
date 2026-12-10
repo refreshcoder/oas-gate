@@ -73,6 +73,156 @@ PHRASES = {
     "demon namazu": "鲶鱼",
     "demon oboroguruma": "胧车",
     "demon nightly aramitama": "夜荒魂",
+    "ten switch": "开关10", "eleven switch": "开关11",
+    "twelve switch": "开关12", "thirteen switch": "开关13",
+    "ap group team": "体力队伍", "ap group team name": "体力队伍名称",
+    "boss group team": "首领队伍", "boss group team name": "首领队伍名称",
+    "group team cultivation drills": "队伍培养演练",
+    "group team daily training": "队伍每日修炼",
+    "group team name cultivation drills": "队伍名称培养演练",
+    "group team name daily training": "队伍名称每日修炼",
+    "enable switch ap": "启用切换体力", "enable switch boss": "启用切换首领",
+    "enable switch cultivation drills": "启用切换培养演练",
+    "enable switch daily training": "启用切换每日修炼",
+    "enable green cultivation drills": "启用培养演练绿标",
+    "enable green daily training": "启用每日修炼绿标",
+    "enable preset cultivation drills": "启用培养演练预设",
+    "enable preset daily training": "启用每日修炼预设",
+    "enable ap green": "启用体力绿标", "enable ap preset": "启用体力预设",
+    "enable boss green": "启用首领绿标", "enable boss preset": "启用首领预设",
+    "layer_limit": "层数上限", "limit num": "数量上限",
+    "harvest soul": "御魂收获", "hya limit time": "百鬼夜行时间上限",
+    "green mark shikigami name": "绿标式神名称",
+    "switch preset enable": "启用预设开关",
+    "when_network_abnormal": "网络异常时", "when_network_error": "网络错误时",
+    "auto close exploration": "自动关闭探索",
+    "auto finish exploration": "自动完成探索",
+    "auto shared boss": "自动共享首领",
+    "boss combat time": "首领战斗时间",
+    "detection interval": "检测间隔",
+    "custom run time friday": "自定义运行时间（周五）",
+    "custom run time saturday": "自定义运行时间（周六）",
+    "custom run time sunday": "自定义运行时间（周日）",
+    "abyssshadows": "深渊暗影",
+    "account": "账号", "account alias": "账号别名",
+    "apple or android": "苹果或安卓",
+    "anti detect click fixed random area": "防检测固定随机点击区域",
+    "ap100 group team": "体力100队伍", "ap100 group team name": "体力100队伍名称",
+    "ap100 limit": "体力100上限", "ap100_green_mark": "体力100绿标",
+    "attack_dokan_master": "攻击道馆馆主",
+    "auto contribute memoryscrolls": "自动提交绘卷",
+    "auto tea": "自动喝茶",
+    "ban name": "禁选名称",
+    "before end frog": "对弈结束前",
+    "card not found count": "未找到卡片次数",
+    "card_type": "卡片类型",
+    "celeb battle": "应援战斗",
+    "combattime enable": "启用战斗时间",
+    "day_1": "第1天", "day_2": "第2天",
+    "default_invite_type": "默认邀请类型",
+    "demon kiryou utahime": "逢魔鬼王·歌姬",
+    "demon nightly aramitama enable": "启用夜荒魂鬼王",
+    "demonretreat": "首领退治",
+    "dokan auto cheering while cd": "道馆冷却时自动应援",
+    "double_scrolls": "双倍绘卷",
+    "earn money": "赚取金币",
+    "elite combat time": "精英战斗时间",
+    "general combat time": "普通战斗时间",
+    "enable anti detect cultivation drills": "启用培养演练防检测",
+    "enable anti detect daily training": "启用每日修炼防检测",
+    "enable ap anti detect": "启用体力防检测",
+    "enable ap100 anti detect": "启用体力100防检测",
+    "enable ap100 green": "启用体力100绿标",
+    "enable ap100 preset": "启用体力100预设",
+    "enable book auto": "启用自动御魂礼盒",
+    "enable boss anti detect": "启用首领防检测",
+    "enable pass anti detect": "启用通行证防检测",
+    "enable pass green": "启用通行证绿标",
+    "enable pass preset": "启用通行证预设",
+    "enable switch ap by name": "启用按名称切换体力",
+    "enable switch ap100": "启用切换体力100",
+    "enable switch ap100 by name": "启用按名称切换体力100",
+    "enable switch boss by name": "启用按名称切换首领",
+    "enable switch by name cultivation drills": "启用按名称切换培养演练",
+    "enable switch by name daily training": "启用按名称切换每日修炼",
+    "enable switch pass": "启用切换通行证",
+    "enable switch pass by name": "启用按名称切换通行证",
+    "exp 100 buff enable help": "经验100加成说明",
+    "exp 50 buff enable help": "经验50加成说明",
+    "find dokan refresh count": "查找道馆刷新次数",
+    "find dokan score": "查找道馆积分",
+    "friends": "好友",
+    "guildbanquet": "寮宴会",
+    "harvest guild max times": "寮寄养最大次数",
+    "high star damage boost": "高星伤害加成",
+    "hya auto bean": "百鬼夜行自动撒豆",
+    "hya g": "百鬼夜行G", "hya n": "百鬼夜行N",
+    "hya priorities": "百鬼夜行优先级",
+    "hya r": "百鬼夜行R", "hya save result": "保存百鬼夜行结果",
+    "hya show": "显示百鬼夜行细节",
+    "hya sp": "百鬼夜行SP", "hya sr": "百鬼夜行SR", "hya ssr": "百鬼夜行SSR",
+    "hya_screenshot_method": "百鬼夜行截图方式",
+    "inference_engine": "推理引擎",
+    "initial score": "初始积分",
+    "kirin group team": "麒麟队伍",
+    "kitty attempts": "猫咪铺子尝试次数",
+    "kitty quit when finished": "猫咪铺子完成后退出",
+    "last complete time": "上次完成时间",
+    "level_reward1": "等级奖励1", "level_reward2": "等级奖励2",
+    "max demons": "最大鬼王数", "max runs": "最大运行次数",
+    "md fatigue summon first": "超鬼王疲劳优先召唤",
+    "md match names": "超鬼王匹配名称",
+    "md preset group team 1": "超鬼王预设队伍1",
+    "md preset group team 2": "超鬼王预设队伍2",
+    "md preset group team default 1": "超鬼王预设队伍默认1",
+    "md preset group team default 2": "超鬼王预设队伍默认2",
+    "md strategy count": "超鬼王策略数",
+    "md use strategy": "超鬼王使用策略",
+    "meta crafting card": "超鬼王合成卡",
+    "min bounty": "最低赏金",
+    "min fish num": "最少鱼数",
+    "min people num": "最少人数",
+    "min taiko num": "最少太鼓数",
+    "missions rule": "任务规则",
+    "missions select": "任务选择",
+    "monday to thursday": "周一至周四",
+    "monitor duration": "监控时长",
+    "netherworld group team": "黄泉队伍",
+    "netherworld time": "黄泉时间",
+    "next exploration time": "下次探索时间",
+    "next ryoutoppa time": "下次寮突破时间",
+    "notification 95": "通知 95",
+    "only summon and share": "仅召唤并分享",
+    "pass group team": "通行证队伍",
+    "pass group team name": "通行证队伍名称",
+    "pass limit": "通行证上限",
+    "pause exhaustion": "疲劳暂停",
+    "quiz cnt": "答题次数",
+    "quiz per round": "每轮答题数",
+    "recheck interval": "复查间隔",
+    "remain attack count": "剩余攻击次数",
+    "run days": "运行日",
+    "run sequence": "运行顺序",
+    "ryou access": "寮突破次数",
+    "save touch fish": "保存摸鱼记录",
+    "setup when bondling": "契灵时配置",
+    "shared check interval": "共享检查间隔",
+    "skip difficult": "跳过困难",
+    "sup account count": "协作账号数",
+    "svr": "服务器",
+    "try start dokan": "尝试开始道馆",
+    "use ocr": "使用 OCR",
+    "utilize enable": "启用结界突破",
+    "model_precision": "模型精度",
+    "pass_green_mark": "通行证绿标",
+    "screenshot_method": "截图方式",
+    "scroll_number": "绘卷数量",
+    "skill_mode": "技能模式",
+    "strategy_frog": "对弈策略",
+    "up_type": "升级类型",
+    "utilize_rule": "突破规则",
+    "when_attack_fail": "攻击失败时",
+    "when_task_queue_empty": "任务队列为空时",
 }
 
 #: 单词/缩写（小写）-> 中文。组合翻译靠它。
@@ -193,21 +343,72 @@ def _tokens(text: str) -> list[str]:
     return [t.lower() for t in re.split(r"[^A-Za-z0-9]+", spaced) if t]
 
 
+_VERB_SUFFIX = {
+    "enable": "启用", "enabled": "启用", "select": "选择",
+    "search": "搜索", "check": "检查", "reset": "重置", "repeated": "重复",
+}
+
+
 def compound(text: str) -> str | None:
-    """按单词组合翻译；有一个词不认识就放弃（避免半中半英的怪胎）。"""
+    """按单词组合翻译；有一个词不认识就放弃（避免半中半英的怪胎）。
+
+    OAS 的字段名是「英文语序」，直接逐词拼会出现「最佳蜃气楼选择」「十开关」
+    「检查真八岐大蛇启用」这类错位。这里补三条规则：
+      1. 连续数字合并用 `-`：`Bondling 2 1 Switch` -> 契灵2-1开关；
+      2. `group team` 视为一个词「队伍」；
+      3. 句尾动词（Enable/Select/Search/Check/Reset/Repeated）提到中文最前面。
+    """
     toks = _tokens(text)
     if not toks:
         return None
+
+    # 1) 连续数字 -> 2-1
+    merged: list[str] = []
+    i = 0
+    while i < len(toks):
+        if toks[i].isdigit():
+            j = i
+            while j + 1 < len(toks) and toks[j + 1].isdigit():
+                j += 1
+            merged.append("-".join(toks[i:j + 1]))
+            i = j + 1
+        else:
+            merged.append(toks[i])
+            i += 1
+
+    # 2) group + team -> 队伍
+    words: list[str] = []
+    i = 0
+    while i < len(merged):
+        if merged[i] == "group" and i + 1 < len(merged) and merged[i + 1] == "team":
+            words.append("队伍")
+            i += 2
+        else:
+            words.append(merged[i])
+            i += 1
+
+    # 3) 句尾动词 / only 提前
+    suffix = None
+    if len(words) > 1 and words[-1] in _VERB_SUFFIX:
+        suffix = _VERB_SUFFIX[words[-1]]
+        words = words[:-1]
+    elif len(words) > 1 and words[-1] == "only":
+        suffix = "仅"
+        words = words[:-1]
+
     out = []
-    for t in toks:
-        if t.isdigit():
+    for t in words:
+        if t.isdigit() or "-" in t:
             out.append(t)
             continue
         w = WORDS.get(t)
         if not w:
             return None
         out.append(w)
-    return "".join(out)
+    text_zh = "".join(out)
+    if suffix == "仅":
+        return "仅" + text_zh
+    return (suffix + text_zh) if suffix else text_zh
 
 
 def translate(text) -> str | None:

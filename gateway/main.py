@@ -207,6 +207,10 @@ async def on_tap_event(acc: str, evt: dict):
         if t == "task.finished" and str(evt.get("ts") or "")[:10] == now_iso()[:10]:
             _count_finished(rt, d)
         return
+    # 事件里的 task 是 OAS 原始名（Orochi/WantedQuests），界面要显示中文；
+    # 在这里补 task_label，日志/时间轴/处方卡片就能一致地显示中文。
+    if isinstance(d, dict) and d.get("task") and not d.get("task_label"):
+        d["task_label"] = I18N.tr_text(str(d["task"]))
     # 就绪信号：引擎真的开始干活了（不是「进程起来了」）
     if PROC is not None and t in ("state.changed", "task.started", "task.step", "schedule.changed"):
         PROC.mark_ready(acc)

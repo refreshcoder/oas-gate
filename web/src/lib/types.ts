@@ -3,7 +3,7 @@ export type State = 'IDLE'|'QUEUED'|'PREPARING'|'RUNNING'|'WAITING'|'COOLDOWN'|'
 export const STATE_TEXT: Record<State,string> = {IDLE:'空闲',QUEUED:'排队',PREPARING:'准备',RUNNING:'运行',WAITING:'等待',COOLDOWN:'冷却',NEEDS_HUMAN:'待处理'};
 export const STATE_DOT: Record<State,string> = {IDLE:'c-idle',QUEUED:'c-queue',PREPARING:'c-queue',RUNNING:'c-run',WAITING:'c-wait',COOLDOWN:'c-wait',NEEDS_HUMAN:'c-need'};
 
-export interface LogLine { t:string; lv:string; task:string; text:string; rep?:number; }
+export interface LogLine { t:string; lv:string; task:string; task_label?:string; text:string; rep?:number; }
 export interface Account {
   id:string; name:string; emu:string; state:State;
   current:{task:string;task_label?:string;step:string;progress:number;startedAt:number};

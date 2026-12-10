@@ -14,11 +14,14 @@ export interface LogLine {
   lv: string;
   text: string;
   task: string;
+  task_label?: string;
   rep?: number;
 }
 
 export interface LogGroup {
   task: string;
+  /** 中文展示名（task_label），没有就退回 raw */
+  label: string;
   lines: LogLine[];
   /** 该任务下的日志条数（含 rep 展开） */
   count: number;
@@ -37,9 +40,10 @@ export function groupByTask(lines: LogLine[]): LogGroup[] {
   for (const l of lines) {
     // 没有任务名的日志（引擎启动、调度器消息）归到「系统」
     const task = (l.task || '').trim() || '系统';
+    const label = (l.task_label || '').trim() || (task === '系统' ? '系统' : task);
     let g = map.get(task);
     if (!g) {
-      g = { task, lines: [], count: 0, errors: 0, warns: 0, first: l.t, last: l.t };
+      g = { task, label, lines: [], count: 0, errors: 0, warns: 0, first: l.t, last: l.t };
       map.set(task, g);
       order.push(task);
     }

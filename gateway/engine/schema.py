@@ -59,8 +59,9 @@ def load_i18n(path) -> tuple[dict, dict]:
     if not path:
         return {}, {}
     p = Path(path)
+    js = p.with_name("zh-CN.json")
     try:
-        key = (str(p), p.stat().st_mtime)
+        key = (str(p), p.stat().st_mtime, js.stat().st_mtime if js.exists() else 0)
     except OSError:
         return {}, {}
     if _i18n_cache["key"] != key:
@@ -74,6 +75,21 @@ def load_i18n(path) -> tuple[dict, dict]:
             tr = html.unescape(tr).strip()
             if src and tr:
                 exact.setdefault(src, tr)
+        # XML 缺大量 *_help 条目（配置页会裸显示 adb_restart_help），
+        # 同目录的 zh-CN.json 更全，合并进来；XML 优先。
+        try:
+            import json
+            data = json.loads(js.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k, v in data.items():
+                    if isinstance(k, str) and isinstance(v, str) and v:
+                        # JSON 里有 broker->broker 这类「原样占位」，不能当译文，
+                        # 否则会把字段名锁死成英文、绕过术语表兜底。
+                        if v.strip().lower() == k.strip().lower():
+                            continue
+                        exact.setdefault(k, v)
+        except Exception:  # noqa: BLE001
+            pass
         _i18n_cache.update(key=key, exact=exact,
                            lower={k.lower(): v for k, v in exact.items()})
     return _i18n_cache["exact"], _i18n_cache["lower"]
@@ -112,7 +128,13 @@ def _item(task: str, group: str, raw: dict, i18n) -> dict | None:
         item["options"] = [{"value": o, "label": tr_exact(i18n, o)}
                            for o in (raw.get("enumEnum") or [])]
     if raw.get("description"):
-        item["help"] = tr(i18n, raw["description"])
+        desc = raw["description"]
+        trd = tr(i18n, desc)
+        # OAS 有 100+ 个 *_help 键在 XML/JSON 里都没有译文；直接显示
+        # `adb_restart_help` 这种裸 key 比没有 help 更糟，索性省略。
+        is_key = isinstance(desc, str) and " " not in desc and desc == desc.lower() and "_" in desc
+        if trd != desc or not is_key:
+            item["help"] = trd
     return item
 
 

@@ -40,7 +40,15 @@ def test_compound_translation():
     _reset()
     assert i18n.translate("green_mark_type") == "绿标类型"
     assert i18n.translate("screenshot_method") == "截图方式"
-    assert i18n.translate("Ten Switch") == "十开关"
+    assert i18n.translate("Ten Switch") == "开关10"
+    # 英文语序 -> 中文语序
+    assert i18n.translate("Best Shinkirou Select") == "选择最佳蜃气楼"
+    assert i18n.translate("Best Demon Shinkirou Enable") == "启用最佳鬼王蜃气楼"
+    assert i18n.translate("Cooperation Only") == "仅协作"
+    assert i18n.translate("Error Repeated") == "重复错误"
+    # 连续数字 + group team
+    assert i18n.translate("Bondling 2 1 Switch") == "契灵2-1开关"
+    assert i18n.translate("Ap Group Team") == "体力队伍"
 
 
 def test_unknown_stays_untranslated():
