@@ -283,10 +283,11 @@ export function layoutVertical(bars: Bar[], nowMin: number, opts: LayoutOpts = {
   const scale = opts.pxPerMin ?? 3;
   const mergeGapMin = opts.mergeGapMin ?? 30;
   const idleMin = opts.idleMin ?? 30;
-  const idleH = opts.idleH ?? 24;
+  const idleH = opts.idleH ?? 22;
   const smallGapPx = opts.smallGapPx ?? 8;
-  const minRow = opts.minRow ?? 14;
-  const maxRow = opts.maxRow ?? 64;
+  // 固定行高：左侧时刻就是一条等距刻度尺（1 行 = 1 格）
+  const minRow = opts.minRow ?? 22;
+  const maxRow = opts.maxRow ?? 22;
   const rowGap = opts.rowGap ?? 2;
 
   const valid = (bars || [])

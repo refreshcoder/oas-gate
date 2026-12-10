@@ -135,11 +135,14 @@
 
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-3 py-3 overflow-hidden">
       <div class="relative" style="height:{expanded ? lay.totalH : frameH}px;max-width:{RAIL + TRACK + 460}px">
+        <!-- 基轴：一条竖线 + 每行一个等距刻度短线 -->
+        <div class="absolute top-0 bottom-0 w-px bg-[var(--line2)]" style="left:{RAIL - 2}px"></div>
         {#each view.rows as r}
           {#if r.kind === 'idle'}
             <div class="absolute left-0 right-0 flex items-center gap-2 px-1 text-[10.5px] font-mono text-[var(--dim2)]"
               style="top:{r.y - view.offset}px;height:{r.h}px">
               <span class="w-[40px] shrink-0 text-right">{hhmm(r.from)}</span>
+              <span class="absolute bg-[var(--line2)]" style="left:{RAIL - 8}px;top:50%;width:8px;height:1px"></span>
               <span class="flex-1 border-t border-dashed border-[var(--line2)]"></span>
               <span class="shrink-0">空闲 {fmtGap(r.from, r.to)} · {hhmm(r.from)}–{hhmm(r.to)}</span>
             </div>
@@ -163,6 +166,7 @@
             >
               <span class="text-[10px] font-mono text-[var(--dim2)] text-right shrink-0"
                 style="width:{RAIL - 10}px">{hhmm(r.bar.start)}</span>
+              <span class="absolute bg-[var(--line2)]" style="left:{RAIL - 8}px;top:50%;width:8px;height:1px"></span>
               <button
                 class="rounded-[3px] shrink-0 {stColor[r.bar.st]}"
                 style="width:{TRACK}px;height:{r.stripH}px"

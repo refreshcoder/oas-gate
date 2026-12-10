@@ -77,8 +77,8 @@ const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
   eq('3 条任务 = 3 行', barRows.length, 3);
   eq('行序：空闲 / A / B / 空闲 / C / 空闲', lay.rows.map((r) => r.kind),
     ['idle', 'bar', 'bar', 'idle', 'bar', 'idle']);
-  ok('总高 >= 180（行高保底，不再挤成 203px 的密条）', lay.totalH >= 180);
-  ok('每行保底 14px，标签不会叠在一起', barRows.every((r) => r.h >= 14));
+  ok('总高 >= 140（固定行高后仍可读）', lay.totalH >= 140);
+  ok('每行固定 22px（基轴等距刻度，标签不会叠）', barRows.every((r) => r.h === 22));
   ok('now 落在尾部空闲行（有时间线）', lay.nowY !== null);
   eq('汇总 ok=3', lay.summary.ok, 3);
   // A 09:10 -> B 09:20 间隔 10 分钟 < 30，不生成空闲行

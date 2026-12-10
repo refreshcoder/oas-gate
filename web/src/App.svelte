@@ -757,12 +757,13 @@
       {/if}
     </button>
     <button
-      class="hidden sm:flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-md border whitespace-nowrap shrink-0 {aiStatus?.enabled ? 'border-[var(--violet)]/50 text-[var(--violet)] bg-[var(--violet)]/10' : 'border-[var(--line)] text-[var(--dim2)]'}"
+      class="flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-md border whitespace-nowrap shrink-0 {aiStatus?.enabled ? 'border-[var(--violet)]/50 text-[var(--violet)] bg-[var(--violet)]/10' : 'border-[var(--line)] text-[var(--dim2)]'}"
       title="AI 托管设置"
+      aria-label={aiStatus?.enabled ? 'AI 托管设置（已启用）' : 'AI 托管设置（未启用）'}
       onclick={() => (aiOpen = true)}
     >
       <span class="w-1.5 h-1.5 rounded-full {aiStatus?.enabled ? 'bg-[var(--violet)]' : 'bg-[var(--dim2)]'}"></span>
-      AI {aiStatus?.enabled ? (aiStatus.mode === 'auto' ? '自动执行' : '仅建议') : '未启用'}
+      <span class="hidden sm:inline">AI {aiStatus?.enabled ? (aiStatus.mode === 'auto' ? '自动执行' : '仅建议') : '未启用'}</span>
     </button>
     <span
       class="text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}"
