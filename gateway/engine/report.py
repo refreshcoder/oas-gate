@@ -25,7 +25,7 @@ import re
 import sqlite3
 from datetime import date, datetime, timedelta
 
-from engine.history import _parse, _tz, day_start, daily_stats
+from engine.history import _parse, _tz, day_start, daily_stats, list_runs
 from engine.store import DB
 from engine import i18n as _i18n
 from engine import issue_text
@@ -227,4 +227,160 @@ def build_report(day: date | None = None, accounts: list[str] | None = None) -> 
         "date": day.isoformat(),
         "accounts": reports,
         "text": render_text(reports, day),
+    }
+
+
+# ───────────────────────── 单次任务运行详情 ─────────────────────────
+
+_INVITE_RE = re.compile(r"(Invite|邀请|队友|队员|协战|接受.*邀请|Room can only invite)", re.I)
+_INVITE_NOISE = re.compile(r"(Question|Answer|LETTER_|Set arg|PUT /|Switch friend list)", re.I)
+_REWARD_RE = re.compile(
+    r"(Get (all )?reward|Reward box|Extract .* finished|勾玉|体力|金币|蓝票|厕纸|"
+    r"寮收获|获得|奖励|结算|CARD_NUM|BOX_EXP)", re.I)
+_REWARD_NOISE = re.compile(r"(Click \(|Swipe \(|UI_UI_REWARD|问|Question)", re.I)
+_CURRENCY_RE = re.compile(r"(勾玉|体力|金币|蓝票|厕纸|荣誉|勋章)\s*[+＋]\s*(\d+)")
+
+
+def _run_events(acc: str, start_seq: int, end_seq: int) -> list[dict]:
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    rows = con.execute(
+        "SELECT seq, ts, payload FROM events WHERE acc=? AND seq BETWEEN ? AND ? ORDER BY seq",
+        (acc, start_seq, end_seq),
+    ).fetchall()
+    con.close()
+    out = []
+    for r in rows:
+        try:
+            evt = json.loads(r["payload"])
+        except Exception:  # noqa: BLE001
+            continue
+        out.append(evt)
+    return out
+
+
+def _window_snapshots(acc: str, start: datetime, end: datetime) -> list[tuple[datetime, dict]]:
+    lo = (start - timedelta(minutes=15)).isoformat()
+    hi = (end + timedelta(minutes=15)).isoformat()
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    rows = con.execute(
+        "SELECT ts, payload FROM events WHERE acc=? AND type='log' "
+        "AND ts BETWEEN ? AND ? AND payload LIKE '%RES_SNAPSHOT%' ORDER BY ts",
+        (acc, lo, hi),
+    ).fetchall()
+    con.close()
+    out = []
+    for r in rows:
+        try:
+            d = json.loads(r["payload"]).get("data") or {}
+        except Exception:  # noqa: BLE001
+            continue
+        snap = parse_snapshot(d.get("text"))
+        dt = _parse(r["ts"])
+        if snap and dt:
+            out.append((dt, snap))
+    return out
+
+
+def run_detail(acc: str, rid: str) -> dict | None:
+    """一次运行（task.started → task.finished）的可读详情。
+
+    内容包括：起止/耗时、关键步骤、资源收益（RES_SNAPSHOT 前后差值）、
+    邀请相关日志、警告/错误。引擎日志不含被邀请玩家名，这里如实标注。
+    """
+    run = next((r for r in list_runs(acc, limit=50000) if str(r.get("id")) == str(rid)), None)
+    if not run:
+        return None
+    start_seq = run.get("start_seq")
+    end_seq = run.get("end_seq") or 0
+    if not start_seq:
+        return None
+
+    started = _parse(run.get("started_at") or "")
+    finished = _parse(run.get("at") or "")
+    events = _run_events(acc, int(start_seq), int(end_seq))
+
+    steps: list[dict] = []
+    invite_lines: list[str] = []
+    reward_lines: list[str] = []
+    warnings: list[str] = []
+    battles = 0
+    seen: set[str] = set()
+
+    for evt in events:
+        typ = evt.get("type")
+        d = evt.get("data") or {}
+        ts = evt.get("ts") or ""
+        if typ == "task.step":
+            step = (d.get("step") or "").strip()
+            if step:
+                rel = None
+                dt = _parse(ts)
+                if dt and started:
+                    rel = int((dt - started).total_seconds())
+                steps.append({"t": ts, "step": step, "rel_s": rel})
+            continue
+        if typ != "log":
+            continue
+        text = (d.get("text") or "").strip()
+        if not text:
+            continue
+        lv = (d.get("level") or "info").lower()
+        if lv in ("warning", "error", "critical"):
+            if text not in seen:
+                seen.add(text)
+                warnings.append(text)
+        if _REWARD_RE.search(text) and not _REWARD_NOISE.search(text):
+            if text not in seen:
+                seen.add(text)
+                reward_lines.append(text)
+            if re.search(r"Get (all )?reward|Reward box", text, re.I):
+                battles += 1
+        if _INVITE_RE.search(text) and not _INVITE_NOISE.search(text):
+            if text not in seen:
+                seen.add(text)
+                invite_lines.append(text)
+
+    # 资源收益：取运行前后最近的两条 RES_SNAPSHOT
+    fields: list[dict] = []
+    before_at = after_at = None
+    if started and finished:
+        snaps = _window_snapshots(acc, started, finished)
+        before = [x for x in snaps if x[0] <= started]
+        after = [x for x in snaps if x[0] >= finished]
+        if before and after:
+            b_dt, b = before[-1]
+            a_dt, a = after[0]
+            before_at, after_at = b_dt.isoformat(), a_dt.isoformat()
+            for key, label in FIELDS:
+                if key in b and key in a:
+                    fields.append({"key": key, "label": label,
+                                   "before": b[key], "after": a[key],
+                                   "delta": a[key] - b[key]})
+
+    currencies = []
+    for line in reward_lines:
+        for name, num in _CURRENCY_RE.findall(line):
+            currencies.append({"name": name, "value": int(num)})
+
+    return {
+        **run,
+        "steps": steps,
+        "invites": {
+            "lines": invite_lines,
+            "failed": sum(1 for x in invite_lines if re.search(r"fail|失败|not enter|No appear|room", x, re.I)),
+            "note": "引擎只记录邀请动作/结果，不记录被邀请玩家名",
+        },
+        "rewards": {
+            "fields": fields,
+            "before_at": before_at,
+            "after_at": after_at,
+            "lines": reward_lines,
+            "currencies": currencies,
+            "battles": battles,
+            "note": "资源收益按运行前后最近一次 RES_SNAPSHOT 估算，秒级任务可能落在同一分钟内",
+        },
+        "warnings": warnings[:12],
+        "log_count": sum(1 for e in events if e.get("type") == "log"),
     }

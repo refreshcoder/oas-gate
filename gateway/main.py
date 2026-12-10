@@ -1234,6 +1234,16 @@ async def get_runs(aid: str, result: str | None = None, days: int = 30, limit: i
     return list_runs(aid, since=since, result=result, limit=limit)
 
 
+@app.get("/api/accounts/{aid}/runs/{rid}")
+async def get_run_detail(aid: str, rid: str):
+    """一次运行的任务详情：耗时、步骤、资源收益、邀请日志、告警。"""
+    _acc_or_404(aid)
+    d = await asyncio.to_thread(REPORT.run_detail, aid, rid)
+    if not d:
+        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND", "id": rid})
+    return d
+
+
 @app.get("/api/accounts/{aid}/stats")
 async def get_stats(aid: str, days: int = 7):
     """近 N 天按任务的成功率与平均耗时。"""

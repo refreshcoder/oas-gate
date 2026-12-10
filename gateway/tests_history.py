@@ -19,10 +19,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("OAS_TZ", "Asia/Shanghai")
 
 from engine import history  # noqa: E402
+from engine import report  # noqa: E402
 
 TZ = ZoneInfo("Asia/Shanghai")
 DBF = Path(tempfile.mkdtemp()) / "history-test.db"
 history.DB = DBF
+report.DB = DBF
 
 
 def _reset():
@@ -177,3 +179,34 @@ if __name__ == "__main__":
         fn()
         print(f"✓ {name}")
     print(f"\n{len(fns)} passed")
+
+
+def test_run_detail():
+    """一次运行的详情：耗时 / 步骤 / 邀请 / 收益快照差值 / 告警。"""
+    _reset()
+    start = datetime(2026, 12, 10, 10, 0, 0, tzinfo=TZ)
+    end = start + timedelta(minutes=2)
+    _add("A", 1, "log", start - timedelta(minutes=1), level="info",
+         text="RES_SNAPSHOT gold=100 jade=50 ap=20")
+    _add("A", 2, "task.started", start, task="WantedQuests")
+    _add("A", 3, "task.step", start + timedelta(seconds=10), step="前往 庭院")
+    _add("A", 4, "log", start + timedelta(seconds=20), level="info",
+         text="Invite friend 1 failed")
+    _add("A", 5, "log", start + timedelta(seconds=30), level="info",
+         text="Get reward success 勾玉 +30")
+    _add("A", 6, "log", start + timedelta(seconds=40), level="warning",
+         text="something odd")
+    _add("A", 7, "log", end + timedelta(minutes=1), level="info",
+         text="RES_SNAPSHOT gold=100 jade=80 ap=20")
+    _add("A", 8, "task.finished", end, task="WantedQuests", result="ok")
+
+    rid = history.list_runs("A")[0]["id"]
+    d = report.run_detail("A", rid)
+    assert d is not None, "detail should exist"
+    assert d["duration_s"] == 120
+    assert d["steps"] and d["steps"][0]["step"] == "前往 庭院"
+    assert d["invites"]["failed"] == 1
+    assert d["rewards"]["battles"] == 1
+    jade = next(f for f in d["rewards"]["fields"] if f["key"] == "jade")
+    assert jade["delta"] == 30, jade
+    assert any("something odd" in w for w in d["warnings"])

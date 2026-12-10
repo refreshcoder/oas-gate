@@ -17,9 +17,11 @@ export const DAY_MIN = 1440;
 export type BarState = 'ok' | 'fail' | 'abort' | 'skip' | 'run' | 'plan' | 'missing';
 
 export interface RunLike {
+  id?: string;
   task?: string;
   label?: string;
   result?: string;
+  started_at?: string;
   at?: string;
   duration_s?: number | null;
   why?: string;
@@ -163,6 +165,7 @@ export function toBars(
       start,
       end,
       why: r.why,
+      rid: r.id,
       count: 1,
       busy: Math.max(0, end - start),
     });

@@ -107,7 +107,7 @@ def list_runs(acc: str, *, since: datetime | None = None,
 
         if typ == "task.started":
             if task:
-                open_tasks[task] = {"start": t}
+                open_tasks[task] = {"start": t, "seq": r["seq"], "ts": evt.get("ts")}
                 if task in order:
                     order.remove(task)
                 order.append(task)
@@ -137,11 +137,15 @@ def list_runs(acc: str, *, since: datetime | None = None,
                 dur = int(sec)
 
         out.append({
+            "id": str(entry["seq"]) if entry and entry.get("seq") else str(r["seq"]),
             "task": task or "—",
             "label": _i18n.tr_text(task or "—"),
             "result": _result(d),
             "duration_s": dur,
+            "started_at": entry.get("ts") if entry else None,
             "at": evt.get("ts"),
+            "start_seq": entry.get("seq") if entry else None,
+            "end_seq": r["seq"],
             "why": d.get("why"),
         })
 

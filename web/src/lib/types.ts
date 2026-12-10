@@ -39,3 +39,29 @@ export interface AiStatus {
   trigger: { threshold: number; window_s: number; cooldown_s: number };
   accounts: { id: string; used: number; remaining: number }[];
 }
+
+
+export interface RunDetailStep { t: string; step: string; rel_s: number | null }
+export interface RunDetailField { key: string; label: string; before: number; after: number; delta: number }
+export interface RunDetail {
+  id: string;
+  task: string;
+  label: string;
+  result: string;
+  duration_s: number | null;
+  started_at: string | null;
+  at: string | null;
+  steps: RunDetailStep[];
+  invites: { lines: string[]; failed: number; note: string };
+  rewards: {
+    fields: RunDetailField[];
+    before_at: string | null;
+    after_at: string | null;
+    lines: string[];
+    currencies: { name: string; value: number }[];
+    battles: number;
+    note: string;
+  };
+  warnings: string[];
+  log_count: number;
+}

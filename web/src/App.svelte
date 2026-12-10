@@ -1,7 +1,7 @@
 <script lang="ts">
   import { STATE_TEXT } from './lib/types';
   import type { Account } from './lib/types';
-  import type { DisplayState } from './lib/types';
+  import type { DisplayState, RunDetail } from './lib/types';
   import { displayState } from './lib/status';
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
@@ -16,6 +16,7 @@
   import AiPanel from './components/AiPanel.svelte';
   import StatusIcon from './components/StatusIcon.svelte';
   import TimelineWaterfall from './components/TimelineWaterfall.svelte';
+  import TaskDetail from './components/TaskDetail.svelte';
   import type { AiStatus } from './lib/types';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
@@ -461,8 +462,10 @@
     && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ) || (l.task_label || '').includes(logQ))));
 
   const SHEET_TABS = ['logs', 'history', 'config'] as const;
-  type SheetTab = typeof SHEET_TABS[number];
+  type SheetTab = typeof SHEET_TABS[number] | 'detail';
   let sheet = $state<SheetTab | null>(null);
+  let detailData = $state<RunDetail | null>(null);
+  let detailLoading = $state(false);
   /** 从时间轴/日志跳到历史时只看某个任务；普通打开历史则为 null */
   let historyTask = $state<string | null>(null);
 
@@ -480,7 +483,33 @@
 
   function closeSheet() {
     sheet = null;
+    detailData = null;
     if (acc) go('#/a/' + acc.id + '/overview');
+  }
+
+  /** 打开单次任务详情（时间轴行/历史行），不默认跳日志 */
+  async function openRunDetail(rid: string) {
+    const a = acc;
+    if (!a || !rid) return;
+    sheet = 'detail';
+    detailLoading = true;
+    detailData = null;
+    try {
+      const res = await fetch(`/api/accounts/${encodeURIComponent(a.id)}/runs/${encodeURIComponent(rid)}`);
+      if (res.ok) detailData = await res.json();
+      else showToast('这条运行记录已不存在');
+    } catch {
+      showToast('读取运行详情失败');
+    } finally {
+      detailLoading = false;
+    }
+  }
+
+  function openLogsFor(task: string) {
+    logQ = task;
+    logLv = 'ALL';
+    logView = 'time';
+    openSheet('logs');
   }
 
   // 深链兼容：/logs /history /config 自动打开抽屉；/overview /timeline 落在主页面
@@ -624,10 +653,10 @@
     <div
       class="fixed top-0 right-0 bottom-0 z-[55] w-[min(760px,100vw)] bg-[var(--panel)] border-l border-[var(--line2)] shadow-2xl flex flex-col"
       role="dialog"
-      aria-label={sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : '配置'}
+      aria-label={sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : '配置'}
     >
       <header class="flex items-center gap-2 px-4 h-[52px] border-b border-[var(--line)] shrink-0">
-        <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : '配置'}</span>
+        <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : '配置'}</span>
         <span class="text-[11.5px] text-[var(--dim2)]">{acc.name}</span>
         <div class="flex-1"></div>
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
@@ -721,6 +750,10 @@
               {/each}
             </div>
             {/if}
+        {:else if sheet === 'detail'}
+          <TaskDetail data={detailData} loading={detailLoading}
+            onopenlog={(task: string) => openLogsFor(task)}
+            onopenhistory={(task: string) => openHistory(task)} />
         {:else if sheet === 'history'}
           <HistoryPanel aid={acc.id} task={historyTask ?? undefined} onpublish={showToast} />
         {:else}
@@ -1032,7 +1065,8 @@
               schedule={acc.schedule ?? []}
               stats={weekStats}
               current={acc.current}
-              onopenlog={(task: string) => { logQ = task; logLv = 'ALL'; logView = 'time'; openSheet('logs'); }}
+              onopenlog={(task: string) => openLogsFor(task)}
+              onopendetail={(rid: string) => openRunDetail(rid)}
               onopenhistory={(task: string) => openHistory(task)}
             />
           {/key}

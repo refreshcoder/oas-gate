@@ -17,6 +17,7 @@
     current = undefined,
     onopenlog = (_task: string) => {},
     onopenhistory = (_task: string) => {},
+    onopendetail = (_rid: string) => {},
   }: {
     runs?: RunLike[];
     schedule?: SchedLike[];
@@ -24,6 +25,7 @@
     current?: { task?: string; task_label?: string; startedAt?: number };
     onopenlog?: (task: string) => void;
     onopenhistory?: (task: string) => void;
+    onopendetail?: (rid: string) => void;
   } = $props();
 
   let now = $state(Date.now());
@@ -148,8 +150,8 @@
             <button
               class="absolute left-0 right-0 flex items-center gap-2 text-left text-[11.5px] hover:bg-[var(--panel2)]/60 rounded"
               style="top:{r.y - view.offset}px;height:{r.h}px;padding-left:{RAIL + 4}px;padding-right:6px"
-              title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}
-              onclick={() => onopenlog(r.bar!.raw)}>
+              title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)} · 查看详情`}
+              onclick={() => (r.bar!.rid ? onopendetail(r.bar!.rid) : onopenlog(r.bar!.raw))}>
               <span class="font-mono text-[10px] text-[var(--dim2)] shrink-0 w-[34px]">{hhmm(r.bar.start)}</span>
               <span class="w-1.5 h-1.5 rounded-full shrink-0 {stDot[r.bar.st]}"></span>
               <span class="truncate flex-1">{r.bar.label}</span>
