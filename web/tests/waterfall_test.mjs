@@ -8,7 +8,7 @@
  *   - 跨午夜 clamp 到 00:00；
  *   - 运行中从 startedAt 画到 now。
  */
-import { toBars, layoutVertical, fmtGap, hhmm } from '../src/lib/waterfall.ts';
+import { toBars, layoutVertical, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
 
 let failed = 0;
 function eq(name, got, want) {
@@ -77,10 +77,12 @@ const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
   eq('3 条任务 = 3 行', barRows.length, 3);
   eq('行序：空闲 / A / B / 空闲 / C / 空闲', lay.rows.map((r) => r.kind),
     ['idle', 'bar', 'bar', 'idle', 'bar', 'idle']);
-  ok('总高 >= 250（不再挤成 203px）', lay.totalH >= 250);
-  ok('每行保底 16px，标签不会叠在一起', barRows.every((r) => r.h >= 16));
+  ok('总高 >= 180（行高保底，不再挤成 203px 的密条）', lay.totalH >= 180);
+  ok('每行保底 14px，标签不会叠在一起', barRows.every((r) => r.h >= 14));
   ok('now 落在尾部空闲行（有时间线）', lay.nowY !== null);
   eq('汇总 ok=3', lay.summary.ok, 3);
+  // A 09:10 -> B 09:20 间隔 10 分钟 < 30，不生成空闲行
+  eq('空闲行 2 个（开盘前 + 中段 + 收尾 = 3？按 ≥30min 判定）', lay.rows.filter((r) => r.kind === 'idle').length, 3);
   eq('活动段顺序仍是 09:00 -> 09:20 -> 11:00', barRows.map((r) => hhmm(r.bar.start)), ['09:00', '09:20', '11:00']);
 }
 
@@ -107,6 +109,41 @@ const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
 // 6) 空闲文案
 eq('fmtGap 2h13m', fmtGap(0, 133), '2h13m');
 eq('fmtGap 45m', fmtGap(0, 45), '45m');
+
+// 7) 连续同任务合并（固定帧高的前提）
+{
+  const bars = toBars(
+    [
+      { task: 'A', label: 'A', result: 'ok', at: at(9, 10), duration_s: 120 },
+      { task: 'A', label: 'A', result: 'fail', at: at(9, 20), duration_s: 120 },
+      { task: 'A', label: 'A', result: 'ok', at: at(9, 30), duration_s: 120 },
+    ],
+    [], undefined, [], now,
+  );
+  const merged = mergeBars(bars, 30);
+  eq('同任务 3 次合并成 1 行', merged.length, 1);
+  eq('count=3', merged[0].count, 3);
+  eq('状态取最差（fail）', merged[0].st, 'fail');
+  ok('busy 累加约 6 分钟', Math.abs((merged[0].busy ?? 0) - 6) < 0.01);
+}
+
+// 8) 固定帧高：裁掉顶部、保留最近
+{
+  const bars = toBars(
+    [
+      { task: 'A', label: 'A', result: 'ok', at: at(8, 0), duration_s: 600 },
+      { task: 'B', label: 'B', result: 'ok', at: at(9, 0), duration_s: 600 },
+      { task: 'C', label: 'C', result: 'ok', at: at(10, 0), duration_s: 600 },
+    ],
+    [], undefined, [], now,
+  );
+  const lay = layoutVertical(bars, 12 * 60, {});
+  ok('自然高度大于帧高', lay.totalH > 90);
+  const framed = frameRows(lay, 90);
+  ok('帧高 90 时折叠了顶部', framed.hidden > 0 && framed.offset > 0);
+  ok('可见行都在窗口内', framed.rows.every((r) => r.y + r.h > framed.offset));
+  ok('最后一行仍然可见（now 附近）', framed.rows.some((r) => r.y + r.h >= lay.totalH - 1));
+}
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\n全部通过');

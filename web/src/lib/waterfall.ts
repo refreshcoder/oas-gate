@@ -52,6 +52,10 @@ export interface Bar {
   end: number;
   estimated?: boolean;
   why?: string;
+  /** 聚合了几次运行（默认 1） */
+  count?: number;
+  /** 实际运行总时长（聚合后是各次之和），分钟 */
+  busy?: number;
 }
 
 export interface BarRow {
@@ -159,6 +163,8 @@ export function toBars(
       start,
       end,
       why: r.why,
+      count: 1,
+      busy: Math.max(0, end - start),
     });
   }
 
@@ -193,6 +199,8 @@ export function toBars(
       start: t,
       end: t + (missing ? 6 : est.min),
       estimated: true,
+      count: 1,
+      busy: missing ? 6 : est.min,
     });
   }
 
@@ -209,6 +217,8 @@ export function toBars(
           st: 'run',
           start,
           end: Math.max(start + 1, nowMin),
+          count: 1,
+          busy: Math.max(1, nowMin - start),
         });
       }
     }
@@ -222,28 +232,62 @@ const rawOf = (b: Bar) => b.raw;
 const labelOf = (b: Bar) => b.label;
 
 interface LayoutOpts {
-  /** 时长的像素比例（1 分钟 = 多少 px） */
+  /** 1 分钟 = 多少 px（行高上限会被 maxRow 夹住） */
   pxPerMin?: number;
-  /** 间隔 ≥ gapMin 分钟算「空闲」，压成一行 */
-  gapMin?: number;
+  /** 连续同任务间隔 < mergeGapMin 分钟合并成一行 */
+  mergeGapMin?: number;
+  /** 间隔 ≥ idleMin 分钟算「空闲」，压成一行 */
+  idleMin?: number;
   /** 空闲行高度 */
   idleH?: number;
-  /** 空隙按比例最多占多少 px（不足 gapMin 的小空档） */
-  maxGapPx?: number;
-  /** 行高保底 */
+  /** 小空档固定占多少 px */
+  smallGapPx?: number;
+  /** 行高保底 / 上限 */
   minRow?: number;
+  maxRow?: number;
   /** 行间距 */
   rowGap?: number;
+}
+
+const RANK: Record<BarState, number> = { fail: 6, abort: 5, missing: 4, run: 3, plan: 2, skip: 1, ok: 0 };
+const worst = (a: BarState, b: BarState) => (RANK[b] > RANK[a] ? b : a);
+
+/** 连续同任务合并（间隔 < mergeGapMin），减少行数、适配固定帧高。 */
+export function mergeBars(bars: Bar[], mergeGapMin = 30): Bar[] {
+  const out: Bar[] = [];
+  for (const b of bars) {
+    const prev = out[out.length - 1];
+    const mergeable = prev
+      && prev.raw === b.raw && prev.label === b.label
+      && prev.st !== 'plan' && prev.st !== 'missing' && prev.st !== 'run'
+      && b.st !== 'plan' && b.st !== 'missing' && b.st !== 'run'
+      && b.start - prev.end < mergeGapMin;
+    if (mergeable) {
+      out[out.length - 1] = {
+        ...prev,
+        end: Math.max(prev.end, b.end),
+        busy: (prev.busy ?? (prev.end - prev.start)) + (b.busy ?? (b.end - b.start)),
+        count: (prev.count ?? 1) + 1,
+        st: worst(prev.st, b.st),
+        why: b.why ?? prev.why,
+      };
+    } else {
+      out.push({ ...b, count: b.count ?? 1 });
+    }
+  }
+  return out;
 }
 
 /** 行式垂直瀑布：每条任务一行，行高按时长（保底可读），空档折叠。 */
 export function layoutVertical(bars: Bar[], nowMin: number, opts: LayoutOpts = {}): Layout {
   const scale = opts.pxPerMin ?? 3;
-  const gapMin = opts.gapMin ?? 15;
-  const idleH = opts.idleH ?? 34;
-  const maxGapPx = opts.maxGapPx ?? 24;
-  const minRow = opts.minRow ?? 16;
-  const rowGap = opts.rowGap ?? 3;
+  const mergeGapMin = opts.mergeGapMin ?? 30;
+  const idleMin = opts.idleMin ?? 30;
+  const idleH = opts.idleH ?? 24;
+  const smallGapPx = opts.smallGapPx ?? 8;
+  const minRow = opts.minRow ?? 14;
+  const maxRow = opts.maxRow ?? 64;
+  const rowGap = opts.rowGap ?? 2;
 
   const valid = (bars || [])
     .filter((b) => Number.isFinite(b.start) && Number.isFinite(b.end))
@@ -253,30 +297,33 @@ export function layoutVertical(bars: Bar[], nowMin: number, opts: LayoutOpts = {
   const summary: Record<BarState, number> = { ok: 0, fail: 0, abort: 0, skip: 0, run: 0, plan: 0, missing: 0 };
   for (const b of valid) summary[b.st] += 1;
 
+  const merged = mergeBars(valid, mergeGapMin);
+
   const rows: Row[] = [];
   let y = 0;
   let lastEnd = -Infinity;
   let nowY: number | null = null;
 
   const addIdle = (from: number, to: number) => {
-    if (!(to > from)) return;
     rows.push({ kind: 'idle', from, to, y, h: idleH });
     if (nowY === null && nowMin >= from && nowMin <= to) nowY = y + idleH / 2;
     y += idleH;
   };
 
-  for (const b of valid) {
+  for (const b of merged) {
+    const gap = lastEnd === -Infinity ? b.start : b.start - lastEnd;
     if (lastEnd === -Infinity) {
-      if (b.start >= gapMin) addIdle(0, b.start);
-    } else {
-      const gap = b.start - lastEnd;
-      if (gap >= gapMin) addIdle(lastEnd, b.start);
-      else if (gap > 0) y += Math.min(maxGapPx, gap * scale);
+      if (gap >= idleMin) addIdle(0, b.start);
+      else if (gap > 0) y += smallGapPx;
+    } else if (gap >= idleMin) {
+      addIdle(lastEnd, b.start);
+    } else if (gap > 0) {
+      y += smallGapPx;
     }
 
-    const dur = Math.max(0.2, b.end - b.start);
-    const h = Math.max(minRow, Math.min(dur * scale, 240));
-    const stripH = Math.max(3, Math.min(h, dur * scale));
+    const busy = Math.max(0.2, b.busy ?? (b.end - b.start));
+    const h = Math.max(minRow, Math.min(busy * scale, maxRow));
+    const stripH = Math.max(3, Math.min(h, busy * scale));
 
     rows.push({ kind: 'bar', bar: b, y, h, stripH });
     if (nowY === null && nowMin >= b.start && nowMin <= b.end) {
@@ -286,9 +333,20 @@ export function layoutVertical(bars: Bar[], nowMin: number, opts: LayoutOpts = {
     lastEnd = Math.max(lastEnd, b.end);
   }
 
-  if (lastEnd !== -Infinity && nowMin - lastEnd >= gapMin) addIdle(lastEnd, nowMin);
+  if (lastEnd !== -Infinity && nowMin - lastEnd >= idleMin) addIdle(lastEnd, nowMin);
 
   return { rows, totalH: y, nowY, summary };
+}
+
+/**
+ * 固定帧高：只保留可见行，返回需要裁掉的顶部偏移和隐藏行数。
+ * 帧高固定时主页面不需要第二个滚动条；「展开全天」再回到自然高度。
+ */
+export function frameRows(lay: Layout, frameH: number): { offset: number; rows: Row[]; hidden: number } {
+  if (frameH <= 0 || lay.totalH <= frameH) return { offset: 0, rows: lay.rows, hidden: 0 };
+  const offset = lay.totalH - frameH;
+  const rows = lay.rows.filter((r) => r.y + r.h > offset);
+  return { offset, rows, hidden: lay.rows.length - rows.length };
 }
 
 export function fmtGap(from: number, to: number): string {

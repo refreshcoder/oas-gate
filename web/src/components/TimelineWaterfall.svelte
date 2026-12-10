@@ -2,12 +2,15 @@
   /**
    * 垂直时间轴（waterfall），见 docs/UX-PLAN v3 §2。
    *
-   * 行式布局：每条任务一行（行高保底 16px），≥15 分钟空档折叠成空闲行；
-   * 条高按时长缩放。点击条 = 打开日志并按任务过滤。
+   * 固定帧高（clamp(360px, 56vh, 640px)）：
+   *   - 连续同任务运行（<30 分钟）合并成一行「×N」；
+   *   - ≥30 分钟空档压成空闲行，其余小空档 8px；
+   *   - 行高 14–64px，标签每行一个，不重叠；
+   *   - 聚合后仍超出帧高：只显示最近部分 + 「展开全天」（主页面仍只有一个滚动条）。
    */
   import {
-    layoutVertical, toBars, hhmm, fmtGap,
-    type Bar, type BarState, type RunLike, type SchedLike, type StatLike,
+    layoutVertical, frameRows, toBars, hhmm, fmtGap,
+    type BarState, type RunLike, type SchedLike, type StatLike,
   } from '../lib/waterfall';
 
   let {
@@ -25,15 +28,23 @@
   } = $props();
 
   let now = $state(Date.now());
+  let vh = $state(typeof window !== 'undefined' ? window.innerHeight : 900);
+  let expanded = $state(false);
+
   $effect(() => {
-    const id = setInterval(() => (now = Date.now()), 30_000);
-    return () => clearInterval(id);
+    const tick = setInterval(() => (now = Date.now()), 30_000);
+    const onResize = () => (vh = window.innerHeight);
+    window.addEventListener('resize', onResize);
+    return () => { clearInterval(tick); window.removeEventListener('resize', onResize); };
   });
 
   const nowDate = $derived(new Date(now));
   const nowMin = $derived(nowDate.getHours() * 60 + nowDate.getMinutes());
   const bars = $derived(toBars(runs, schedule, current, stats, nowDate));
   const lay = $derived(layoutVertical(bars, nowMin, {}));
+
+  const frameH = $derived(expanded ? lay.totalH : Math.min(640, Math.max(360, vh * 0.56)));
+  const view = $derived(frameRows(lay, expanded ? 0 : frameH));
 
   const RAIL = 50;   // 左侧时刻导轨宽
   const TRACK = 64;  // 条形轨道宽
@@ -83,6 +94,9 @@
     }
     return `${Math.max(1, Math.round(min))}m`;
   }
+
+  const nowInView = $derived(lay.nowY !== null
+    && lay.nowY >= view.offset - 2 && lay.nowY <= view.offset + frameH);
 </script>
 
 <div>
@@ -102,24 +116,39 @@
       今天还没有运行记录。引擎跑起来后，任务会按时间从上往下排在这里。
     </div>
   {:else}
-    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-3 py-3">
-      <div class="relative" style="height:{lay.totalH}px;max-width:{RAIL + TRACK + 460}px">
-        {#each lay.rows as r}
+    <div class="flex items-center gap-2 mb-1.5 text-[11px] text-[var(--dim2)] min-h-[18px]">
+      {#if view.hidden > 0}
+        <span>更早 {view.hidden} 行已折叠</span>
+        <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]"
+          onclick={() => (expanded = true)}>展开全天</button>
+      {:else if expanded}
+        <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]"
+          onclick={() => (expanded = false)}>收起</button>
+      {:else}
+        <span>按帧高适配（{Math.min(100, Math.round(frameH / Math.max(1, lay.totalH) * 100))}% 可见）</span>
+      {/if}
+      <div class="flex-1"></div>
+      <span class="font-mono">{hhmm(0)}–24:00</span>
+    </div>
+
+    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-3 py-3 overflow-hidden">
+      <div class="relative" style="height:{expanded ? lay.totalH : frameH}px;max-width:{RAIL + TRACK + 460}px">
+        {#each view.rows as r}
           {#if r.kind === 'idle'}
             <div class="absolute left-0 right-0 flex items-center gap-2 px-1 text-[10.5px] font-mono text-[var(--dim2)]"
-              style="top:{r.y}px;height:{r.h}px">
+              style="top:{r.y - view.offset}px;height:{r.h}px">
               <span class="w-[40px] shrink-0 text-right">{hhmm(r.from)}</span>
               <span class="flex-1 border-t border-dashed border-[var(--line2)]"></span>
               <span class="shrink-0">空闲 {fmtGap(r.from, r.to)} · {hhmm(r.from)}–{hhmm(r.to)}</span>
             </div>
           {:else}
-            <div class="absolute left-0 right-0" style="top:{r.y}px;height:{r.h}px">
+            <div class="absolute left-0 right-0" style="top:{r.y - view.offset}px;height:{r.h}px">
               <div class="absolute text-[10px] font-mono text-[var(--dim2)] text-right leading-[14px]"
                 style="left:0;width:{RAIL - 10}px;top:0">{hhmm(r.bar.start)}</div>
               <button
                 class="absolute rounded-[3px] {stColor[r.bar.st]}"
                 style="left:{RAIL}px;width:{TRACK}px;top:0;height:{r.stripH}px"
-                title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)} · ${durText(r.bar.end - r.bar.start)}${r.bar.why ? ' · ' + r.bar.why : ''}`}
+                title={`${r.bar.label}${(r.bar.count ?? 1) > 1 ? ' ×' + r.bar.count : ''} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}${r.bar.why ? ' · ' + r.bar.why : ''}`}
                 aria-label={`${r.bar.label} ${stName[r.bar.st]} ${hhmm(r.bar.start)} 到 ${hhmm(r.bar.end)}`}
                 onclick={() => onopenlog(r.bar.raw)}
               ></button>
@@ -128,18 +157,20 @@
                 style="left:{RAIL + TRACK + 8}px;right:0;top:0"
                 title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}
                 onclick={() => onopenlog(r.bar.raw)}
-              >{r.bar.label}
+              >{r.bar.label}{#if (r.bar.count ?? 1) > 1}<span class="text-[10px] font-mono text-[var(--dim2)]"> ×{r.bar.count}</span>{/if}
                 <span class="text-[10px] font-mono text-[var(--dim2)]">· {r.bar.st === 'plan' || r.bar.st === 'missing'
                   ? `${stName[r.bar.st]} ${hhmm(r.bar.start)}`
-                  : `${durText(r.bar.end - r.bar.start)} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}</span>
+                  : (r.bar.count ?? 1) > 1
+                    ? `${durText(r.bar.busy ?? (r.bar.end - r.bar.start))} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`
+                    : `${durText(r.bar.end - r.bar.start)} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}</span>
               </button>
             </div>
           {/if}
         {/each}
 
-        {#if lay.nowY !== null}
-          <div class="absolute left-0 right-0 border-t border-dashed border-[var(--red)]/80 pointer-events-none" style="top:{lay.nowY}px"></div>
-          <div class="absolute text-[9.5px] font-mono text-[var(--red)] -translate-y-1/2" style="top:{lay.nowY}px;width:{RAIL - 10}px;left:0;text-align:right">now</div>
+        {#if nowInView && lay.nowY !== null}
+          <div class="absolute left-0 right-0 border-t border-dashed border-[var(--red)]/80 pointer-events-none" style="top:{lay.nowY - view.offset}px"></div>
+          <div class="absolute text-[9.5px] font-mono text-[var(--red)] -translate-y-1/2" style="top:{lay.nowY - view.offset}px;width:{RAIL - 10}px;left:0;text-align:right">now</div>
         {/if}
       </div>
     </div>
