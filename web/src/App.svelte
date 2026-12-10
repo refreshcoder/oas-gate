@@ -615,6 +615,7 @@
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
+        {#if sheet === 'logs'}
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <!-- 视图切换：segmented control（规格要求，不用下拉） -->
               <div class="flex rounded-lg border border-[var(--line)] overflow-hidden shrink-0">
@@ -702,6 +703,13 @@
               {/each}
             </div>
             {/if}
+        {:else if sheet === 'history'}
+          <HistoryPanel aid={acc.id} task={historyTask ?? undefined} onpublish={showToast} />
+        {:else}
+          <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast}
+            canWrite={stream.canWriteConfig} canHotload={stream.canHotload}
+            writeReason={stream.envChecks?.config_write?.reason ?? ''} />
+        {/if}
       </div>
     </div>
   {/if}
