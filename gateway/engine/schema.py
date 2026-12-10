@@ -165,9 +165,14 @@ def build_form_schema(args_by_task: dict, menu: dict, i18n=None) -> dict:
             items = [it for it in (_item(task, g, raw, i18n) for raw in data[g]) if it]
             if not items:
                 continue
+            gname = tr(i18n, camel(g))
+            if gname == camel(g):
+                # camel 名（DemonBattleConfig）通常不在词典里；退回用 snake
+                # 名做组合翻译（demon_battle_config -> 鬼王战斗配置）。
+                gname = tr(i18n, g)
             groups.append({
                 "id": f"{task}.{g}",
-                "name": f"{task_label} · {tr(i18n, camel(g))}",
+                "name": f"{task_label} · {gname}",
                 "order": len(groups),
                 "items": items,
             })
