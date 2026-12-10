@@ -8,7 +8,7 @@
  *   - 跨午夜 clamp 到 00:00；
  *   - 运行中从 startedAt 画到 now。
  */
-import { toBars, layoutVertical, layoutSlots, layoutHours, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
+import { toBars, layoutVertical, layoutSlots, layoutHours, layoutAgenda, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
 
 let failed = 0;
 function eq(name, got, want) {
@@ -147,6 +147,27 @@ eq('fmtGap 45m', fmtGap(0, 45), '45m');
   eq('now 线 = 当天分钟数', Math.round(lay.nowY), 12 * 60);
   eq('重叠泳道 2 条', new Set(lay.rows[8].bars.map((x) => x.lanes)).size, 1);
   eq('总高 24*60', lay.totalH, 1440);
+}
+
+// 6.7) 小时分组：一行一个任务，只表相对先后
+{
+  const bars = toBars(
+    [
+      { task: 'A', label: 'A', result: 'ok', at: at(8, 3), duration_s: 60 },
+      { task: 'B', label: 'B', result: 'fail', at: at(8, 9), duration_s: 120 },
+      { task: 'C', label: 'C', result: 'ok', at: at(9, 10), duration_s: 480 },
+    ],
+    [], undefined, [], now,
+  );
+  const lay = layoutAgenda(bars, 8 * 60 + 30, { hourH: 18, taskH: 18 });
+  const hours = lay.rows.filter((r) => r.kind === 'hour');
+  eq('24 个小时刻度行', hours.length, 24);
+  eq('每小时恒定 18px', new Set(hours.map((r) => r.h)).size, 1);
+  const rows8 = lay.rows.filter((r) => r.kind === 'task' && r.hour === 8);
+  eq('08 点两行任务', rows8.map((r) => r.bar.label), ['A', 'B']);
+  eq('任务行等宽高 18', rows8.every((r) => r.h === 18), true);
+  eq('now 标记在 08 点刻度', lay.nowY, 8 * 18 + 9);
+  eq('顺序按开始时间', lay.rows.filter((r) => r.kind === 'task').map((r) => r.bar.label), ['A', 'B', 'C']);
 }
 
 // 7) 连续同任务合并（固定帧高的前提）

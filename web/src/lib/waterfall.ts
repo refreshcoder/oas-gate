@@ -523,3 +523,56 @@ export function layoutHours(
 
   return { rows, totalH: 24 * hourH, nowY: Math.max(0, Math.min(24 * hourH, nowMin)), summary };
 }
+
+
+// ───────────────────── 按小时分组：一行一个任务（只表相对位置） ─────────────────────
+
+export interface AgendaRow {
+  kind: 'hour' | 'task';
+  hour: number;
+  y: number;
+  h: number;
+  bar?: Bar;
+}
+
+export interface AgendaLayout {
+  rows: AgendaRow[];
+  totalH: number;
+  nowY: number | null;
+  summary: Record<BarState, number>;
+}
+
+/**
+ * 1 小时一刻度，格内任务一行一个，只表达「在这小时内的大致先后」，
+ * 不再按分钟精确定位/按分钟数画高度。
+ */
+export function layoutAgenda(
+  bars: Bar[],
+  nowMin: number,
+  opts: { hourH?: number; taskH?: number } = {},
+): AgendaLayout {
+  const hourH = opts.hourH ?? 18;
+  const taskH = opts.taskH ?? 18;
+  const summary: Record<BarState, number> = { ok: 0, fail: 0, abort: 0, skip: 0, run: 0, plan: 0, missing: 0 };
+  for (const b of bars || []) summary[b.st] += 1;
+
+  const byHour: Bar[][] = Array.from({ length: 24 }, () => []);
+  for (const b of [...(bars || [])].filter((x) => Number.isFinite(x.start)).sort((a, b) => a.start - b.start)) {
+    const h = Math.max(0, Math.min(23, Math.floor(b.start / 60)));
+    byHour[h].push(b);
+  }
+
+  const rows: AgendaRow[] = [];
+  let y = 0;
+  let nowY: number | null = null;
+  for (let hour = 0; hour < 24; hour++) {
+    rows.push({ kind: 'hour', hour, y, h: hourH });
+    if (Math.floor(nowMin / 60) === hour) nowY = y + hourH / 2;
+    y += hourH;
+    for (const b of byHour[hour]) {
+      rows.push({ kind: 'task', hour, y, h: taskH, bar: b });
+      y += taskH;
+    }
+  }
+  return { rows, totalH: y, nowY, summary };
+}

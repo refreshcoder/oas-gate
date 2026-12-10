@@ -1024,7 +1024,7 @@
         <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
           <div class="flex items-center gap-2 mb-3 flex-wrap">
             <h2 class="text-[13px] font-medium">今日时间轴</h2>
-            <span class="text-[11px] text-[var(--dim2)]">1 小时一格 · 条高=时长</span>
+            <span class="text-[11px] text-[var(--dim2)]">1 小时一格 · 一行一个任务</span>
           </div>
           {#key acc.id}
             <TimelineWaterfall
