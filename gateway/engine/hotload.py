@@ -83,3 +83,19 @@ def set_arg(base: str, acc: str, task: str, group: str, argument: str, value,
         return False, f"OAS 拒绝（{e.code}）：{e.read()[:120].decode('utf-8', 'replace')}"
     except Exception as e:  # noqa: BLE001
         return False, f"连不上 OAS：{e}"
+
+
+def script_action(base: str, acc: str, action: str, timeout: float = 15.0) -> tuple[bool, str]:
+    """调 OAS 的 /{acc}/start|stop（容器模式下由 OAS 服务管理脚本进程）。
+
+    OAS 的路由成功时返回空 body；失败通常是连接错误。
+    """
+    if action not in ("start", "stop"):
+        return False, f"不支持的动作 {action}"
+    url = f"{base.rstrip('/')}/{urllib.parse.quote(acc)}/{action}"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            r.read()
+        return True, "ok"
+    except Exception as e:  # noqa: BLE001
+        return False, f"调用 OAS {action} 失败：{e}"

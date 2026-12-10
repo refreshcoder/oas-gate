@@ -13,7 +13,7 @@ from engine.commands import IdempotencyStore, ActionDeduper, CommandError
 from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from engine.schema import build_form_schema, load_i18n
-from engine.hotload import fetch_menu, fetch_args, set_arg, split_key
+from engine.hotload import fetch_menu, fetch_args, set_arg, split_key, script_action
 from engine.history import list_runs, daily_stats, day_start
 from engine import notifications as NOTIF
 from engine import env_probe
@@ -142,14 +142,16 @@ def restore_runtime():
     con.close()
 
 EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OAS_EVENT_ROOT") else None
-# 执行面：仅当显式指定 OAS_ROOT 且存在 script.py 时才接管进程
+# 执行面：默认**不管进程**。OAS 现在是 docker 里的常驻服务，gateway 再起一个
+# 宿主进程会和容器里的同名账号抢模拟器。只有显式 OAS_PROC_MODE=1（无容器、
+# gateway 自己拉起 OAS 的部署）才启用 ProcManager。
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
 # OAS_PYTHON：用哪个解释器起 OAS。宿主有 conda/pyenv 环境时必设，
 # 否则 python3 可能不是 3.10，OAS 依赖装不上。
 PROC = ProcManager(
     oas_root=_Path(_OAS_ROOT),
     python=_os.environ.get("OAS_PYTHON") or "python3",
-) if _OAS_ROOT else None
+) if (_OAS_ROOT and _os.environ.get("OAS_PROC_MODE") == "1") else None
 
 # 配置页的数据源：OAS 自己的活模型（OAS_SERVER_URL）。字段、当前值、中文标签全来自它。
 # 仓库里的 module/config/argument/args.json 是旧任务集的构建产物，已经不用了
@@ -805,6 +807,11 @@ async def start_run(aid: str, payload: dict = Body(default={}),
             if not ok:
                 raise HTTPException(status_code=409, detail={"code": "START_FAILED",
                                                              "message": msg, "hint": ""})
+        elif OAS_SERVER:
+            ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
+            if not ok:
+                raise HTTPException(status_code=409, detail={"code": "START_FAILED",
+                                                             "message": msg, "hint": ""})
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": "PREPARING", "by": "user",
                                "reason": "用户点击开始", "_run": run_id})
@@ -815,10 +822,12 @@ async def start_run(aid: str, payload: dict = Body(default={}),
         if PROC is not None:
             asyncio.create_task(_watch_action_result(aid, "start", "start",
                                                      timeout=START_READY_TIMEOUT))
+        elif OAS_SERVER:
+            asyncio.create_task(_watch_external_start(aid, timeout=START_READY_TIMEOUT))
         else:
             # 没有进程管理能力时如实告知，而不是假装在启动
             asyncio.create_task(_fail_run(aid, "未启用进程管理（OAS_ROOT/OAS_PYTHON 未配好）"))
-    return {"accepted": True, "run_id": run_id, "managed": PROC is not None}
+    return {"accepted": True, "run_id": run_id, "managed": PROC is not None or bool(OAS_SERVER)}
 
 
 @app.delete("/api/accounts/{aid}/runs/current", status_code=202)
@@ -831,11 +840,16 @@ async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, 
     if created:
         if PROC is not None:
             PROC.stop(aid)
+        elif OAS_SERVER:
+            ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "stop")
+            if not ok:
+                raise HTTPException(status_code=502, detail={"code": "STOP_FAILED",
+                                                              "message": msg, "hint": ""})
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": "IDLE", "by": "user", "reason": "用户停止"})
         a["state"] = "IDLE"
         await _publish(aid, evt)
-    return {"accepted": True, "managed": PROC is not None}
+    return {"accepted": True, "managed": PROC is not None or bool(OAS_SERVER)}
 
 
 @app.post("/api/accounts/{aid}/actions/{act}", status_code=202)
@@ -878,6 +892,21 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
             else:
                 message = "进程本就没有在运行"
                 executed = True
+    elif OAS_SERVER:
+        # 容器模式：只做「脚本进程」的启停；重启游戏/模拟器没有对应 OAS API，
+        # 不假装执行，避免和 OASX 的按钮抢操作。
+        if how == "stop":
+            ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "stop")
+            executed = ok
+            message = "已停止 OAS 脚本进程" if ok else msg
+        elif how == "restart":
+            if act in ("retry", "resume", "reconnect"):
+                ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
+                executed = ok
+                message = "已重启 OAS 脚本进程" if ok else msg
+            else:
+                executed = False
+                message = f"容器模式不支持「{act}」，请用 OAS 面板或服务页重启容器"
     else:
         message = "未启用进程管理（OAS_ROOT 未设置），仅更新状态"
 
@@ -889,7 +918,7 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
     else:
         target = a["state"]
 
-    if target != a["state"]:
+    if executed and target != a["state"]:
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": target, "by": "user",
                                "reason": f"处方动作：{act}"})
@@ -899,9 +928,29 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
     # 异步补发结果事件：202 只是"受理"，真正的成败要等引擎给证据
     if PROC is not None and executed:
         asyncio.create_task(_watch_action_result(aid, act, how))
+    elif OAS_SERVER and executed and how == "restart":
+        asyncio.create_task(_watch_external_start(aid, timeout=START_READY_TIMEOUT))
 
     return {"accepted": True, "deduped": False, "executed": executed,
             "managed": PROC is not None, "message": message, "pending_result": executed}
+
+
+async def _watch_external_start(aid: str, timeout: float = 20.0):
+    """容器模式：OAS 自己起脚本，网关只等 state.changed/task.started 确认。"""
+    started = time.monotonic()
+    while time.monotonic() - started < timeout:
+        st = (ACCOUNTS.get(aid) or {}).get("state")
+        if st == "RUNNING":
+            ev = _emit_synthetic(aid, "action.result",
+                                 {"action": "start", "ok": True, "reason": "引擎已就绪",
+                                  "duration_ms": int((time.monotonic() - started) * 1000)})
+            await _publish(aid, ev)
+            return
+        if st == "NEEDS_HUMAN":
+            await _fail_run(aid, "启动后引擎进入需处理状态")
+            return
+        await asyncio.sleep(0.5)
+    await _fail_run(aid, "启动超时：OAS 没有进入运行状态")
 
 
 async def _fail_run(aid: str, reason: str):
