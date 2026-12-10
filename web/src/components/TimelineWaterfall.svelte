@@ -32,8 +32,6 @@
   let now = $state(Date.now());
   let vh = $state(typeof window !== 'undefined' ? window.innerHeight : 900);
   let expanded = $state(false);
-  /** 0 = 今天；720/180 = 最近 12h / 3h（只看这段时间，统计也跟着变） */
-  let range = $state(0);
 
   $effect(() => {
     const tick = setInterval(() => (now = Date.now()), 30_000);
@@ -44,14 +42,7 @@
 
   const nowDate = $derived(new Date(now));
   const nowMin = $derived(nowDate.getHours() * 60 + nowDate.getMinutes());
-  const barsAll = $derived(toBars(runs, schedule, current, stats, nowDate));
-  const bars = $derived.by(() => {
-    if (!range) return barsAll;
-    const lo = nowMin - range, hi = nowMin + range;
-    return barsAll.filter((b) => (b.st === 'plan' || b.st === 'missing')
-      ? b.start >= lo && b.start <= hi
-      : b.end >= lo);
-  });
+  const bars = $derived(toBars(runs, schedule, current, stats, nowDate));
   const lay = $derived(layoutVertical(bars, nowMin, {}));
 
   const frameH = $derived(expanded ? lay.totalH : Math.min(640, Math.max(360, vh * 0.56)));
@@ -120,22 +111,11 @@
     {#if summary.plan}<span>计划 <b class="text-[var(--dim)] font-mono">{summary.plan}</b></span>{/if}
     {#if summary.missing}<span>未执行 <b class="text-[var(--amber)] font-mono">{summary.missing}</b></span>{/if}
     {#if rate !== null}<span>成功率 <b class="font-mono text-[var(--text)]">{rate}%</b></span>{/if}
-    <span class="ml-auto flex items-center gap-1">
-      {#each [[0, '今天'], [720, '12h'], [180, '3h']] as [v, label]}
-        <button
-          class="text-[10.5px] px-1.5 py-0.5 rounded border {range === v
-            ? 'border-[var(--blue)]/60 text-[var(--text)] bg-[var(--panel2)]'
-            : 'border-[var(--line)] text-[var(--dim2)] hover:text-[var(--dim)]'}"
-          onclick={() => { range = v; expanded = false; }}
-          aria-pressed={range === v}
-        >{label}</button>
-      {/each}
-    </span>
   </div>
 
   {#if bars.length === 0}
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-6 text-center text-[12.5px] text-[var(--dim2)]">
-      {range ? '这段时间' : '今天'}还没有运行记录。引擎跑起来后，任务会按时间从上往下排在这里。
+      今天还没有运行记录。引擎跑起来后，任务会按时间从上往下排在这里。
     </div>
   {:else}
     <div class="flex items-center gap-2 mb-1.5 text-[11px] text-[var(--dim2)] min-h-[18px]">
@@ -165,27 +145,26 @@
             </div>
           {:else}
             <div
-              class="absolute left-0 right-0 rounded-[3px] cursor-pointer hover:bg-[var(--panel2)]/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--blue)]"
+              class="absolute left-0 right-0 flex items-center gap-2 rounded-[3px] px-1 -mx-1 cursor-pointer hover:bg-[var(--panel2)]/50 focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--blue)]"
               style="top:{r.y - view.offset}px;height:{r.h}px"
               role="button" tabindex="0"
               aria-label={`${r.bar.label} ${stName[r.bar.st]} ${hhmm(r.bar.start)} 到 ${hhmm(r.bar.end)}`}
               onclick={(e) => { if (e.target !== e.currentTarget) return; onopenlog(r.bar.raw); }}
               onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onopenlog(r.bar.raw); } }}
             >
-              <div class="absolute text-[10px] font-mono text-[var(--dim2)] text-right leading-[14px]"
-                style="left:0;width:{RAIL - 10}px;top:0">{hhmm(r.bar.start)}</div>
+              <span class="text-[10px] font-mono text-[var(--dim2)] text-right shrink-0"
+                style="width:{RAIL - 10}px">{hhmm(r.bar.start)}</span>
               <button
-                class="absolute rounded-[3px] {stColor[r.bar.st]}"
-                style="left:{RAIL}px;width:{TRACK}px;top:0;height:{r.stripH}px"
+                class="rounded-[3px] shrink-0 {stColor[r.bar.st]}"
+                style="width:{TRACK}px;height:{r.stripH}px"
                 title={`${r.bar.label}${(r.bar.count ?? 1) > 1 ? ' ×' + r.bar.count : ''} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}${r.bar.why ? ' · ' + r.bar.why : ''}`}
                 aria-label={`${r.bar.label} ${stName[r.bar.st]} ${hhmm(r.bar.start)} 到 ${hhmm(r.bar.end)}`}
-                onclick={() => onopenlog(r.bar.raw)}
+                onclick={(e) => { e.stopPropagation(); onopenlog(r.bar.raw); }}
               ></button>
               <button
-                class="absolute left-0 text-left text-[11.5px] leading-[15px] truncate text-[var(--dim)] hover:text-[var(--text)]"
-                style="left:{RAIL + TRACK + 8}px;right:0;top:0"
+                class="flex-1 min-w-0 text-left text-[11.5px] leading-[15px] truncate text-[var(--dim)] hover:text-[var(--text)]"
                 title={`${r.bar.label} · ${stName[r.bar.st]} · ${hhmm(r.bar.start)}–${hhmm(r.bar.end)}`}
-                onclick={() => onopenlog(r.bar.raw)}
+                onclick={(e) => { e.stopPropagation(); onopenlog(r.bar.raw); }}
               >{r.bar.label}{#if (r.bar.count ?? 1) > 1}<span class="text-[10px] font-mono text-[var(--dim2)]"> ×{r.bar.count}</span>{/if}
                 <span class="text-[10px] font-mono text-[var(--dim2)]">· {r.bar.st === 'plan' || r.bar.st === 'missing'
                   ? `${stName[r.bar.st]} ${hhmm(r.bar.start)}`

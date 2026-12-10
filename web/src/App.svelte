@@ -618,18 +618,6 @@
               </select>
               <button class="text-[12px] px-2.5 py-1.5 rounded-lg border border-[var(--line)] {logFollow?'bg-[var(--panel2)]':'text-[var(--dim2)]'}" onclick={() => logFollow = !logFollow}>跟随</button>
             </div>
-            {#if liveLines.length}
-              <div class="mb-2 text-[11px] text-[var(--dim2)]">引擎实时事件（来自 gateway）：{liveLines.length} 条</div>
-              <div class="font-mono text-[12px] space-y-0.5 mb-3 border border-[var(--line)] rounded-lg p-2">
-                {#each liveLines as l}
-                  <div class="flex gap-2 py-0.5 px-1 rounded hover:bg-[var(--panel2)]">
-                    <span class="text-[var(--dim2)] w-16 shrink-0">{l.t}</span>
-                    <span class="w-12 shrink-0 {l.lv==='error'?'text-[var(--red)]':l.lv==='warn'?'text-[var(--amber)]':'text-[var(--green)]'}">{l.lv}</span>
-                    <span class="flex-1 break-all">{l.text}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
             {#if logView === 'task'}
               <!-- 按任务分组：先看"哪个任务有问题"，再展开细节 -->
               {@const filteredLogs = liveLines.filter(l => (logLv==='ALL'||l.lv.toUpperCase()===logLv) && (!logQ || l.text.includes(logQ) || (l.task||'').includes(logQ)))}
