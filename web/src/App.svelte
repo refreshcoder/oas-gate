@@ -444,10 +444,15 @@
     const id = r.name === 'account' ? r.id : '';
     if (!id) return;
     let alive = true;
-    fetch(`${API_BASE}/api/accounts/${id}/runs?days=1&limit=300`)
-      .then((x) => (x.ok ? x.json() : []))
-      .then((list) => { if (alive) dayRuns = Array.isArray(list) ? list : []; })
-      .catch(() => { if (alive) dayRuns = []; });
+    const pullRuns = () => {
+      fetch(`${API_BASE}/api/accounts/${id}/runs?days=1&limit=300`)
+        .then((x) => (x.ok ? x.json() : []))
+        .then((list) => { if (alive) dayRuns = Array.isArray(list) ? list : []; })
+        .catch(() => { if (alive) dayRuns = []; });
+    };
+    pullRuns();
+    // 任务结束后时间轴要自己长出来，不能等用户切页
+    const timer = setInterval(pullRuns, 30_000);
 
     const cached = statCache[id];
     if (cached && Date.now() - cached.at < 300_000) {
@@ -462,7 +467,7 @@
         })
         .catch(() => { if (alive) weekStats = []; });
     }
-    return () => { alive = false; };
+    return () => { alive = false; clearInterval(timer); };
   });
 
   /** 忽略当前处方卡片（后端清 last_error，否则下次刷新又回来） */
