@@ -343,7 +343,7 @@ export function layoutVertical(bars: Bar[], nowMin: number, opts: LayoutOpts = {
  * 固定帧高：只保留可见行，返回需要裁掉的顶部偏移和隐藏行数。
  * 帧高固定时主页面不需要第二个滚动条；「展开全天」再回到自然高度。
  */
-export function frameRows(lay: Layout, frameH: number): { offset: number; rows: Row[]; hidden: number } {
+export function frameRows(lay: { rows: Array<{ y: number; h: number }>; totalH: number }, frameH: number): { offset: number; rows: any[]; hidden: number } {
   if (frameH <= 0 || lay.totalH <= frameH) return { offset: 0, rows: lay.rows, hidden: 0 };
   const offset = lay.totalH - frameH;
   const rows = lay.rows.filter((r) => r.y + r.h > offset);
@@ -357,4 +357,70 @@ export function fmtGap(from: number, to: number): string {
     return r ? `${h}h${pad2(r)}m` : `${h}h`;
   }
   return `${m}m`;
+}
+
+
+// ───────────────────────── 30 分钟槽位表（基轴等距刻度） ─────────────────────────
+
+export interface SlotRow {
+  kind: 'slot';
+  /** 槽位起点/终点（当天分钟） */
+  start: number;
+  end: number;
+  y: number;
+  h: number;
+  /** 起点落在这个槽位里的任务（可能多个） */
+  bars: Bar[];
+}
+
+export interface SlotLayout {
+  rows: SlotRow[];
+  totalH: number;
+  nowY: number | null;
+  summary: Record<BarState, number>;
+}
+
+/**
+ * 把一天切成等宽的 30 分钟槽位，左侧就是严格等距的刻度尺。
+ *
+ * 和行式布局的区别：这里 **不做空闲折叠、不做行高变化**，24h = 48 行；
+ * 任务按「开始时刻」落进对应槽位，同一槽位多个任务并排成 chip。
+ * 这样刻度一定等距，并且任务仍然可读（不按分钟比例画条）。
+ */
+export function layoutSlots(
+  bars: Bar[],
+  nowMin: number,
+  opts: { slotMin?: number; slotH?: number } = {},
+): SlotLayout {
+  const slotMin = opts.slotMin ?? 30;
+  const slotH = opts.slotH ?? 16;
+  const count = Math.ceil(DAY_MIN / slotMin);
+
+  const summary: Record<BarState, number> = { ok: 0, fail: 0, abort: 0, skip: 0, run: 0, plan: 0, missing: 0 };
+  for (const b of bars || []) summary[b.st] += 1;
+
+  const rows: SlotRow[] = [];
+  for (let i = 0; i < count; i++) {
+    rows.push({
+      kind: 'slot',
+      start: i * slotMin,
+      end: Math.min(DAY_MIN, (i + 1) * slotMin),
+      y: i * slotH,
+      h: slotH,
+      bars: [],
+    });
+  }
+
+  const sorted = [...(bars || [])]
+    .filter((b) => Number.isFinite(b.start))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+  for (const b of sorted) {
+    const idx = Math.max(0, Math.min(count - 1, Math.floor(b.start / slotMin)));
+    rows[idx].bars.push(b);
+  }
+
+  const idx = Math.max(0, Math.min(count - 1, Math.floor(nowMin / slotMin)));
+  const nowY = idx * slotH + ((nowMin - idx * slotMin) / slotMin) * slotH;
+
+  return { rows, totalH: count * slotH, nowY, summary };
 }

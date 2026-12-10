@@ -8,7 +8,7 @@
  *   - 跨午夜 clamp 到 00:00；
  *   - 运行中从 startedAt 画到 now。
  */
-import { toBars, layoutVertical, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
+import { toBars, layoutVertical, layoutSlots, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
 
 let failed = 0;
 function eq(name, got, want) {
@@ -109,6 +109,24 @@ const at = (h, m) => new Date(2026, 11, 10, h, m, 0).toISOString();
 // 6) 空闲文案
 eq('fmtGap 2h13m', fmtGap(0, 133), '2h13m');
 eq('fmtGap 45m', fmtGap(0, 45), '45m');
+
+// 6.5) 30 分钟槽位表：刻度和现在线
+{
+  const bars = toBars(
+    [
+      { task: 'A', label: 'A', result: 'ok', at: at(9, 10), duration_s: 600 },
+      { task: 'B', label: 'B', result: 'ok', at: at(9, 35), duration_s: 300 },
+    ],
+    [], undefined, [], now,
+  );
+  const lay = layoutSlots(bars, 12 * 60, { slotMin: 30, slotH: 16 });
+  eq('一天 48 个 30 分钟槽', lay.rows.length, 48);
+  eq('每格 16px（等距刻度）', new Set(lay.rows.map((r) => r.h)).size, 1);
+  eq('09:10 的任务落在 09:00 格', lay.rows[18].bars.length, 1);
+  eq('09:35 的任务落在 09:30 格', lay.rows[19].bars.length, 1);
+  eq('12:00 的 now 线在中间', Math.round(lay.nowY), 48 * 16 / 2);
+  eq('汇总 ok=2', lay.summary.ok, 2);
+}
 
 // 7) 连续同任务合并（固定帧高的前提）
 {
