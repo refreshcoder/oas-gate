@@ -1,5 +1,5 @@
 import asyncio, json, time, uuid
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -23,14 +23,24 @@ from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
 from engine import ai_ops, ai_config
 from engine import ui_learn as UI_LEARN
+from engine import oas_service as OAS_SVC
 from engine import i18n as I18N
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
 import sqlite3
+import secrets
 
 app = FastAPI(title="OAS Cockpit Gateway", version="0.1.0")
+
+
+@app.exception_handler(ValueError)
+async def _bad_request(_request, exc: ValueError):
+    """非法分支名/remote/action 一律 400，而不是 500。"""
+    return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 # in-memory seq counters
@@ -1334,6 +1344,96 @@ async def list_learned_templates(aid: str):
     if not _OAS_ROOT:
         return []
     return [x for x in UI_LEARN.list_learned(_OAS_ROOT) if x.get("acc") == aid]
+
+
+# ───────────────────────── OAS 服务托管（需 token） ─────────────────────────
+
+_SVC = OAS_SVC.load()
+
+
+def _require_service_token(x_oas_token: str | None = Header(default=None, alias="X-OAS-Token")):
+    tok = OAS_SVC.load().get("token") or ""
+    if not tok or not x_oas_token or not secrets.compare_digest(str(x_oas_token), tok):
+        raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED",
+                                                     "hint": "在面板里填访问令牌（gateway/oas-service.json 的 token）"})
+
+
+def _accounts_idle() -> bool:
+    return not any((a.get("state") in ("RUNNING", "PREPARING")) for a in ACCOUNTS.values())
+
+
+@app.get("/api/oas/status", dependencies=[Depends(_require_service_token)])
+async def oas_status():
+    cfg = OAS_SVC.load()
+    repo = await asyncio.to_thread(OAS_SVC.repo_state, cfg)
+    container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
+    return {"repo": repo, "container": container, "idle": _accounts_idle(),
+            "token_set": bool(cfg.get("token")), "server_url": OAS_SERVER or ""}
+
+
+@app.get("/api/oas/branches", dependencies=[Depends(_require_service_token)])
+async def oas_branches():
+    return await asyncio.to_thread(OAS_SVC.branches, OAS_SVC.load())
+
+
+@app.post("/api/oas/fetch", dependencies=[Depends(_require_service_token)])
+async def oas_fetch(payload: dict = Body(default={})):
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(OAS_SVC.fetch, cfg, str(payload.get("remote") or cfg.get("remote") or "origin"))
+
+
+@app.post("/api/oas/checkout", dependencies=[Depends(_require_service_token)])
+async def oas_checkout(payload: dict = Body(default={})):
+    return await asyncio.to_thread(OAS_SVC.checkout, OAS_SVC.load(), str(payload.get("branch") or ""))
+
+
+@app.post("/api/oas/remote", dependencies=[Depends(_require_service_token)])
+async def oas_remote(payload: dict = Body(default={})):
+    return await asyncio.to_thread(OAS_SVC.set_remote_url, OAS_SVC.load(),
+                                   str(payload.get("name") or "origin"), str(payload.get("url") or ""))
+
+
+@app.post("/api/oas/pull", dependencies=[Depends(_require_service_token)])
+async def oas_pull(payload: dict = Body(default={})):
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(OAS_SVC.pull_ff, cfg,
+                                   str(payload.get("remote") or cfg.get("remote") or "origin"),
+                                   str(payload.get("branch") or ""))
+
+
+@app.post("/api/oas/action", dependencies=[Depends(_require_service_token)])
+async def oas_action(payload: dict = Body(default={})):
+    return await asyncio.to_thread(OAS_SVC.docker_action, OAS_SVC.load(), str(payload.get("action") or "restart"))
+
+
+@app.get("/api/oas/logs", dependencies=[Depends(_require_service_token)])
+async def oas_logs(tail: int = 120):
+    return await asyncio.to_thread(OAS_SVC.logs, OAS_SVC.load(), tail)
+
+
+@app.post("/api/oas/update", dependencies=[Depends(_require_service_token)])
+async def oas_update(payload: dict = Body(default={})):
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(
+        OAS_SVC.update, cfg,
+        str(payload.get("remote") or cfg.get("remote") or "origin"),
+        str(payload.get("branch") or ""),
+        restart=bool(payload.get("restart", True)),
+        server_url=OAS_SERVER, idle=_accounts_idle(), force=bool(payload.get("force")),
+    )
+
+
+@app.post("/api/oas/token", dependencies=[Depends(_require_service_token)])
+async def oas_rotate_token():
+    cfg = OAS_SVC.load()
+    cfg["token"] = OAS_SVC._new_token()
+    OAS_SVC.save(cfg)
+    return {"ok": True, "token": cfg["token"]}
+
+
+@app.get("/api/oas/token", dependencies=[Depends(_require_service_token)])
+async def oas_show_token():
+    return {"token": OAS_SVC.load().get("token", "")}
 
 
 @app.get("/api/accounts/{aid}/stats")

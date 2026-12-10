@@ -17,6 +17,7 @@
   import StatusIcon from './components/StatusIcon.svelte';
   import TimelineWaterfall from './components/TimelineWaterfall.svelte';
   import TaskDetail from './components/TaskDetail.svelte';
+  import ServicePanel from './components/ServicePanel.svelte';
   import type { AiStatus } from './lib/types';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
@@ -463,7 +464,7 @@
     && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ) || (l.task_label || '').includes(logQ))));
 
   const SHEET_TABS = ['logs', 'history', 'config'] as const;
-  type SheetTab = typeof SHEET_TABS[number] | 'detail';
+  type SheetTab = typeof SHEET_TABS[number] | 'detail' | 'service';
   let sheet = $state<SheetTab | null>(null);
   let detailData = $state<RunDetail | null>(null);
   let detailLoading = $state(false);
@@ -521,6 +522,10 @@
     } finally {
       learningUi = null;
     }
+  }
+
+  function openService() {
+    sheet = 'service';
   }
 
   function openLogsFor(task: string) {
@@ -667,21 +672,23 @@
   {#if aiOpen}
     <AiPanel onclose={() => { aiOpen = false; void refreshAiStatus(); }} onchange={refreshAiStatus} />
   {/if}
-  {#if sheet && acc}
+  {#if sheet && (acc || sheet === 'service')}
     <div class="fixed inset-0 z-[54] bg-black/40" role="presentation" onclick={closeSheet}></div>
     <div
       class="fixed top-0 right-0 bottom-0 z-[55] w-[min(760px,100vw)] bg-[var(--panel)] border-l border-[var(--line2)] shadow-2xl flex flex-col"
       role="dialog"
-      aria-label={sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : '配置'}
+      aria-label={sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : sheet === 'service' ? 'OAS 服务' : '配置'}
     >
       <header class="flex items-center gap-2 px-4 h-[52px] border-b border-[var(--line)] shrink-0">
-        <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : '配置'}</span>
-        <span class="text-[11.5px] text-[var(--dim2)]">{acc.name}</span>
+        <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : sheet === 'service' ? 'OAS 服务' : '配置'}</span>
+        <span class="text-[11.5px] text-[var(--dim2)]">{acc?.name ?? ''}</span>
         <div class="flex-1"></div>
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
-        {#if sheet === 'logs'}
+        {#if sheet === 'service'}
+          <ServicePanel onmessage={showToast} />
+        {:else if sheet === 'logs'}
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <!-- 视图切换：segmented control（规格要求，不用下拉） -->
               <div class="flex rounded-lg border border-[var(--line)] overflow-hidden shrink-0">
@@ -794,6 +801,9 @@
       OAS Cockpit <small class="text-[var(--dim2)] font-medium text-[11px]">v2</small>
     </button>
     <div class="flex-1 min-w-4"></div>
+    <button class="ghost shrink-0" onclick={openService} title="OAS 服务（启停/更新/仓库分支）" aria-label="OAS 服务">
+      <span class="hidden sm:inline">服务</span><span class="sm:hidden">⚙</span>
+    </button>
     <button class="ghost shrink-0" onclick={openPalette} title="命令面板">
       <span class="kbd hidden sm:inline">{modKey()}K</span> 命令
     </button>

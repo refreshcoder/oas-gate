@@ -1,0 +1,259 @@
+"""OAS 服务托管：状态 / 启停 / 仓库与分支切换 / 更新。
+
+原则：
+- 代码源以**线上目录**为准（默认 /mnt/disk1/.../OnmyojiAutoScript），不是 vendor/oas；
+- 只有「所有账号空闲」时才允许重启/更新，避免把跑到一半的任务杀掉；
+- 更新只做 **fast-forward**：分叉就让用户自己合并，绝不自动 reset 掉本地补丁；
+- 所有写操作都要访问 token（网关默认 0.0.0.0，无鉴权）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import subprocess
+import time
+from pathlib import Path
+
+DEFAULTS = {
+    "path": "/mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript",
+    "container": "oas",
+    "remote": "origin",
+    "branch": "",          # 空 = 当前分支
+    "token": "",
+}
+
+SAFE_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def settings_path() -> Path:
+    p = os.environ.get("OAS_SERVICE_FILE")
+    if p:
+        return Path(p)
+    return Path(__file__).resolve().parents[1] / "oas-service.json"
+
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def load() -> dict:
+    p = settings_path()
+    cfg = dict(DEFAULTS)
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            cfg.update({k: raw[k] for k in DEFAULTS if k in raw})
+    except Exception:  # noqa: BLE001
+        pass
+    # 环境变量优先（部署时可以用它固定 token）
+    cfg["token"] = os.environ.get("OAS_SERVICE_TOKEN") or cfg.get("token") or ""
+    if not cfg["token"]:
+        cfg["token"] = _new_token()
+        save(cfg)
+    if not cfg.get("path") or not Path(cfg["path"]).is_dir():
+        cfg["path"] = str(os.environ.get("OAS_ROOT") or DEFAULTS["path"])
+    cfg["container"] = os.environ.get("OAS_CONTAINER") or cfg.get("container") or "oas"
+    return cfg
+
+
+def save(cfg: dict) -> dict:
+    p = settings_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+    return cfg
+
+
+def _run(args: list[str], cwd: str | None = None, timeout: float = 30.0) -> dict:
+    try:
+        p = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
+                           timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0",
+                                                 "GIT_ASKPASS": "true"})
+        return {"ok": p.returncode == 0, "code": p.returncode,
+                "stdout": (p.stdout or "")[-8000:], "stderr": (p.stderr or "")[-4000:]}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "code": -1, "stdout": "", "stderr": f"超时（{timeout}s）"}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "code": -1, "stdout": "", "stderr": f"{type(e).__name__}: {e}"}
+
+
+def _git(cfg: dict, *args: str, timeout: float = 30.0) -> dict:
+    return _run(["git", "-C", cfg["path"], *args], timeout=timeout)
+
+
+def _git_out(cfg: dict, *args: str) -> str:
+    r = _git(cfg, *args)
+    return r["stdout"].strip() if r["ok"] else ""
+
+
+def _valid_name(value: str, what: str) -> str:
+    value = (value or "").strip()
+    if not value or not SAFE_NAME.match(value) or value.startswith("-"):
+        raise ValueError(f"{what} 非法：{value!r}")
+    return value
+
+
+def repo_state(cfg: dict) -> dict:
+    path = cfg["path"]
+    if not Path(path).is_dir():
+        return {"ok": False, "error": f"目录不存在：{path}"}
+    dirty = _git_out(cfg, "status", "--porcelain", "-uno")
+    branch = _git_out(cfg, "rev-parse", "--abbrev-ref", "HEAD")
+    head = _git_out(cfg, "rev-parse", "--short", "HEAD")
+    subject = _git_out(cfg, "log", "-1", "--pretty=%s")
+    remotes = []
+    for line in _git_out(cfg, "remote", "-v").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[2] == "(fetch)":
+            remotes.append({"name": parts[0], "url": parts[1]})
+    return {
+        "ok": True, "path": path, "branch": branch, "head": head, "subject": subject,
+        "dirty": bool(dirty), "dirty_files": dirty.splitlines()[:20],
+        "remotes": remotes,
+    }
+
+
+def branches(cfg: dict) -> dict:
+    r = _git(cfg, "branch", "-a", "--format=%(refname:short)")
+    if not r["ok"]:
+        return {"ok": False, "error": r["stderr"] or "读取分支失败", "branches": []}
+    names = []
+    for line in r["stdout"].splitlines():
+        name = line.strip()
+        if not name or name.endswith("/HEAD"):
+            continue
+        names.append(name)
+    return {"ok": True, "branches": sorted(set(names)),
+            "current": _git_out(cfg, "rev-parse", "--abbrev-ref", "HEAD")}
+
+
+def fetch(cfg: dict, remote: str) -> dict:
+    remote = _valid_name(remote, "remote")
+    r = _git(cfg, "fetch", remote, "--prune", timeout=180)
+    return {"ok": r["ok"], "remote": remote,
+            "stdout": r["stdout"][-2000:], "error": "" if r["ok"] else (r["stderr"] or "fetch 失败")}
+
+
+def checkout(cfg: dict, branch: str) -> dict:
+    branch = _valid_name(branch, "branch")
+    state = repo_state(cfg)
+    if state.get("dirty"):
+        return {"ok": False, "error": "工作区有未提交改动，先处理再切换分支"}
+    r = _git(cfg, "checkout", branch, timeout=60)
+    return {"ok": r["ok"], "branch": branch,
+            "error": "" if r["ok"] else (r["stderr"] or "checkout 失败")}
+
+
+def set_remote_url(cfg: dict, remote: str, url: str) -> dict:
+    remote = _valid_name(remote, "remote")
+    url = (url or "").strip()
+    if not re.match(r"^(https?://|git@|ssh://)", url):
+        return {"ok": False, "error": "remote 地址必须是 http(s)://、ssh:// 或 git@"}
+    r = _git(cfg, "remote", "set-url", remote, url)
+    if not r["ok"]:
+        r2 = _git(cfg, "remote", "add", remote, url)
+        if not r2["ok"]:
+            return {"ok": False, "error": r2["stderr"] or "设置 remote 失败"}
+    cfg["remote"] = remote
+    save(cfg)
+    return {"ok": True, "remote": remote, "url": url}
+
+
+def pull_ff(cfg: dict, remote: str, branch: str) -> dict:
+    """只做 fast-forward；分叉/本地改动一律拒绝。"""
+    remote = _valid_name(remote, "remote")
+    branch = _valid_name(branch, "branch")
+    state = repo_state(cfg)
+    if state.get("dirty"):
+        return {"ok": False, "error": "工作区有未提交改动，拒绝更新"}
+    f = fetch(cfg, remote)
+    if not f["ok"]:
+        return f
+    target = f"{remote}/{branch}"
+    r = _git(cfg, "merge", "--ff-only", target, timeout=120)
+    if not r["ok"]:
+        return {"ok": False, "error": f"无法快进到 {target}（可能已分叉，需要人工合并）",
+                "stdout": r["stdout"], "stderr": r["stderr"]}
+    return {"ok": True, "branch": branch, "head": _git_out(cfg, "rev-parse", "--short", "HEAD"),
+            "subject": _git_out(cfg, "log", "-1", "--pretty=%s")}
+
+
+def container_state(cfg: dict) -> dict:
+    name = cfg["container"]
+    r = _run(["docker", "inspect", name, "--format",
+              "{{.State.Status}}|{{.State.StartedAt}}|{{.Config.Image}}|{{.Image}}"])
+    if not r["ok"]:
+        return {"running": False, "status": "missing", "error": r["stderr"][-300:]}
+    parts = (r["stdout"].strip() or "|||").split("|")
+    status = parts[0] if len(parts) > 0 else "unknown"
+    return {
+        "running": status == "running", "status": status,
+        "started_at": parts[1] if len(parts) > 1 else "",
+        "image": parts[2] if len(parts) > 2 else "",
+        "image_id": (parts[3][:19] if len(parts) > 3 else ""),
+    }
+
+
+def docker_action(cfg: dict, action: str) -> dict:
+    if action not in ("start", "stop", "restart"):
+        raise ValueError("action 只能是 start/stop/restart")
+    r = _run(["docker", action, cfg["container"]], timeout=120)
+    return {"ok": r["ok"], "action": action,
+            "error": "" if r["ok"] else (r["stderr"] or "docker 操作失败")}
+
+
+def logs(cfg: dict, tail: int = 120) -> dict:
+    tail = max(1, min(int(tail or 120), 2000))
+    r = _run(["docker", "logs", "--tail", str(tail), cfg["container"]], timeout=30)
+    return {"ok": r["ok"], "lines": (r["stdout"] or "").splitlines()[-tail:],
+            "error": "" if r["ok"] else r["stderr"]}
+
+
+def oas_healthy(server_url: str | None, timeout: float = 60.0) -> bool:
+    """重启后等 OAS 的 HTTP 起来（/script/test）。"""
+    if not server_url:
+        return True
+    import urllib.request
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(server_url.rstrip("/") + "/script/test", timeout=3) as r:
+                if r.status < 500:
+                    return True
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(2)
+    return False
+
+
+def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: str | None,
+           idle: bool, force: bool = False) -> dict:
+    if not idle and not force:
+        return {"ok": False, "error": "账号正在运行任务，拒绝重启 OAS（可先停任务或强制）"}
+    before = repo_state(cfg)
+    if not before.get("ok"):
+        return before
+    prev = _git_out(cfg, "rev-parse", "HEAD")
+    p = pull_ff(cfg, remote, branch)
+    if not p["ok"]:
+        return p
+    if not restart:
+        return {"ok": True, **p, "restarted": False}
+    d = docker_action(cfg, "restart")
+    if not d["ok"]:
+        _git(cfg, "reset", "--hard", prev)
+        return {"ok": False, "error": f"重启失败：{d['error']}，已回滚代码"}
+    healthy = oas_healthy(server_url)
+    if not healthy:
+        _git(cfg, "reset", "--hard", prev)
+        docker_action(cfg, "restart")
+        return {"ok": False, "error": "重启后健康检查失败，已回滚到更新前 commit 并重启"}
+    return {"ok": True, **p, "restarted": True, "rolled_back": False,
+            "head_before": prev[:7], "head_after": p.get("head")}
