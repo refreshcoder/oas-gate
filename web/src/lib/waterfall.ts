@@ -424,3 +424,88 @@ export function layoutSlots(
 
   return { rows, totalH: count * slotH, nowY, summary };
 }
+
+
+// ───────────────────────── 1 小时刻度 + 按时长画高度 ─────────────────────────
+
+export interface HourBar {
+  bar: Bar;
+  /** 相对本小时顶部的偏移（分钟 -> px，1 分钟 = 1px） */
+  top: number;
+  /** 条高 = 时长（分钟），跨小时的截断到本小时末尾 */
+  h: number;
+  lane: number;
+  lanes: number;
+}
+
+export interface HourRow {
+  kind: 'hour';
+  hour: number;
+  y: number;
+  h: number;
+  bars: HourBar[];
+}
+
+export interface HourLayout {
+  rows: HourRow[];
+  totalH: number;
+  nowY: number | null;
+  summary: Record<BarState, number>;
+}
+
+/**
+ * 1 小时一格、每格 60px = 1 分钟 1px。
+ *
+ * 左侧是严格等距的小时刻度；任务在格内按真实分钟定位，
+ * 条高就是时长（跨小时的部分截断到本格，完整时长写在旁边 chip 里）。
+ */
+export function layoutHours(
+  bars: Bar[],
+  nowMin: number,
+  opts: { hourH?: number; maxLanes?: number } = {},
+): HourLayout {
+  const hourH = opts.hourH ?? 60;
+  const maxLanes = opts.maxLanes ?? 3;
+
+  const summary: Record<BarState, number> = { ok: 0, fail: 0, abort: 0, skip: 0, run: 0, plan: 0, missing: 0 };
+  for (const b of bars || []) summary[b.st] += 1;
+
+  const rows: HourRow[] = Array.from({ length: 24 }, (_, hour) => ({
+    kind: 'hour' as const,
+    hour,
+    y: hour * hourH,
+    h: hourH,
+    bars: [],
+  }));
+
+  const sorted = [...(bars || [])]
+    .filter((b) => Number.isFinite(b.start))
+    .sort((a, b) => a.start - b.start || a.end - b.end);
+
+  for (const b of sorted) {
+    const hour = Math.max(0, Math.min(23, Math.floor(b.start / 60)));
+    const row = rows[hour];
+    const top = Math.max(0, Math.min(hourH - 2, b.start - hour * 60));
+    const h = Math.max(2, Math.min(hourH - top, b.end - b.start));
+    row.bars.push({ bar: b, top, h, lane: 0, lanes: 1 });
+  }
+
+  // 同小时内的重叠：最多 3 条泳道并排，放不下的共用最后一条
+  for (const row of rows) {
+    const lanes: Array<Array<{ top: number; h: number }>> = [];
+    for (const it of row.bars) {
+      let lane = lanes.findIndex((items) =>
+        items.every((x) => it.top + it.h <= x.top + 0.01 || it.top >= x.top + x.h - 0.01));
+      if (lane < 0) {
+        if (lanes.length < maxLanes) { lane = lanes.length; lanes.push([]); }
+        else lane = maxLanes - 1;
+      }
+      lanes[lane].push({ top: it.top, h: it.h });
+      it.lane = lane;
+    }
+    const count = Math.max(1, lanes.length);
+    for (const it of row.bars) it.lanes = count;
+  }
+
+  return { rows, totalH: 24 * hourH, nowY: Math.max(0, Math.min(24 * hourH, nowMin)), summary };
+}

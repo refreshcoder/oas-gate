@@ -1,13 +1,12 @@
 <script lang="ts">
   /**
-   * 垂直时间轴（30 分钟槽位表），见 docs/UX-PLAN v3 §2。
+   * 垂直时间轴：1 小时一刻度，格内按真实分钟呈现，条高 = 时长（1 分钟 = 1px）。
    *
-   * 基轴是严格等距的 30 分钟刻度；任务按开始时刻落进槽位，同槽多个任务并排 chip。
-   * 不做空闲折叠、不做行高变化——刻度必须等距；超出固定帧高时只显示最近部分，
-   * 「展开全天」回到 48 行完整刻度。
+   * 左侧是严格等距的小时刻度；每格 60px。任务在格内按开始分钟定位，
+   * 高度就是持续分钟数（跨小时截断到本格），右侧 chip 写完整任务名与时长。
    */
   import {
-    layoutSlots, frameRows, toBars, hhmm,
+    layoutHours, frameRows, toBars, hhmm,
     type BarState, type RunLike, type SchedLike, type StatLike,
   } from '../lib/waterfall';
 
@@ -41,14 +40,25 @@
   const nowDate = $derived(new Date(now));
   const nowMin = $derived(nowDate.getHours() * 60 + nowDate.getMinutes());
   const bars = $derived(toBars(runs, schedule, current, stats, nowDate));
-  const lay = $derived(layoutSlots(bars, nowMin, { slotMin: 30, slotH: 16 }));
+  const lay = $derived(layoutHours(bars, nowMin, { hourH: 60, maxLanes: 3 }));
 
   const frameH = $derived(expanded ? lay.totalH : Math.min(640, Math.max(360, vh * 0.56)));
   const view = $derived(frameRows(lay, expanded ? 0 : frameH));
 
-  const RAIL = 52;   // 左侧刻度尺宽度
+  const RAIL = 52;
+  const TRACK = 96;  // 3 条泳道
 
-  const chip: Record<BarState, string> = {
+  const stColor: Record<BarState, string> = {
+    ok: 'bg-[var(--green)]',
+    fail: 'bg-[var(--red)]',
+    abort: 'bg-[var(--amber)]',
+    skip: 'bg-[var(--dim2)]',
+    run: 'bg-[var(--blue)] animate-pulse',
+    plan: 'border border-dashed border-[var(--dim2)] bg-transparent',
+    missing: 'border border-dashed border-[var(--amber)] bg-[var(--amber)]/10',
+  };
+
+  const chipL: Record<BarState, string> = {
     ok: 'border-l-[var(--green)]',
     fail: 'border-l-[var(--red)]',
     abort: 'border-l-[var(--amber)]',
@@ -112,12 +122,12 @@
 
   {#if bars.length === 0}
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-6 text-center text-[12.5px] text-[var(--dim2)]">
-      今天还没有运行记录。引擎跑起来后，任务会按开始时刻落进 30 分钟刻度里。
+      今天还没有运行记录。引擎跑起来后，任务会按开始时刻落在小时刻度里。
     </div>
   {:else}
     <div class="flex items-center gap-2 mb-1.5 text-[11px] text-[var(--dim2)] min-h-[18px]">
       {#if view.hidden > 0}
-        <span>更早 {view.hidden} 个时段已折叠</span>
+        <span>更早 {view.hidden} 小时已折叠</span>
         <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]"
           onclick={() => (expanded = true)}>展开全天</button>
       {:else if expanded}
@@ -127,30 +137,41 @@
         <span>按帧高显示最近部分</span>
       {/if}
       <div class="flex-1"></div>
-      <span class="font-mono">00:00–24:00 · 30 分钟/格</span>
+      <span class="font-mono">00:00–24:00 · 1 小时/格</span>
     </div>
 
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] px-3 py-2 overflow-hidden">
       <div class="relative" style="height:{expanded ? lay.totalH : frameH}px">
-        <!-- 基轴：一条竖线 + 每格一个等距刻度 -->
         <div class="absolute top-0 bottom-0 w-px bg-[var(--line2)]" style="left:{RAIL - 2}px"></div>
         {#each view.rows as r}
-          <div class="absolute left-0 right-0 flex items-center gap-1.5 px-1 -mx-1"
-            style="top:{r.y - view.offset}px;height:{r.h}px">
-            <span class="text-[9.5px] font-mono text-[var(--dim2)] text-right shrink-0"
-              style="width:{RAIL - 10}px">{hhmm(r.start)}</span>
-            <span class="absolute bg-[var(--line2)]" style="left:{RAIL - 8}px;top:50%;width:8px;height:1px"></span>
-            <div class="flex-1 min-w-0 flex items-center gap-1 overflow-hidden">
+          <div class="absolute left-0 right-0 border-t border-[var(--line)]/50" style="top:{r.y - view.offset}px;height:{r.h}px">
+            <span class="absolute text-[9.5px] font-mono text-[var(--dim2)] text-right leading-[12px]"
+              style="left:0;width:{RAIL - 10}px;top:1px">{String(r.hour).padStart(2, '0')}:00</span>
+            <span class="absolute bg-[var(--line2)]" style="left:{RAIL - 8}px;top:0;width:8px;height:1px"></span>
+
+            {#each r.bars as b}
+              {@const laneW = TRACK / b.lanes}
+              <button
+                class="absolute rounded-[2px] {stColor[b.bar.st]}"
+                style="left:{RAIL + b.lane * laneW}px;top:{b.top}px;height:{b.h}px;width:{laneW - 2}px"
+                title={`${b.bar.label} · ${stName[b.bar.st]} · ${hhmm(b.bar.start)}–${hhmm(b.bar.end)} · ${durText(b.bar.end - b.bar.start)}`}
+                aria-label={`${b.bar.label} ${stName[b.bar.st]} ${hhmm(b.bar.start)} 到 ${hhmm(b.bar.end)}`}
+                onclick={() => onopenlog(b.bar.raw)}
+              ></button>
+            {/each}
+
+            <div class="absolute flex flex-col justify-center gap-[2px] overflow-hidden"
+              style="left:{RAIL + TRACK + 8}px;right:0;top:2px;bottom:2px">
               {#each r.bars.slice(0, 3) as b}
-                <button class="shrink-0 max-w-[190px] truncate rounded border border-[var(--line)] border-l-2 bg-[var(--panel2)] px-1.5 text-[10.5px] leading-[14px] {chip[b.st]}"
-                  title={`${b.label} · ${stName[b.st]} · ${hhmm(b.start)}–${hhmm(b.end)}`}
-                  onclick={() => onopenlog(b.raw)}>
-                  {b.label}{#if b.st === 'plan' || b.st === 'missing'} · {stName[b.st]} {:else}<span class="text-[var(--dim2)]"> {durText(b.end - b.start)}</span>{/if}
+                <button class="self-start max-w-full truncate rounded border border-[var(--line)] border-l-2 bg-[var(--panel2)] px-1.5 text-[10.5px] leading-[14px] {chipL[b.bar.st]}"
+                  title={`${b.bar.label} · ${stName[b.bar.st]} · ${hhmm(b.bar.start)}–${hhmm(b.bar.end)}`}
+                  onclick={() => onopenlog(b.bar.raw)}>
+                  {b.bar.label}{#if b.bar.st === 'plan' || b.bar.st === 'missing'} · {stName[b.bar.st]} {:else}<span class="text-[var(--dim2)]"> {durText(b.bar.end - b.bar.start)}</span>{/if}
                 </button>
               {/each}
               {#if r.bars.length > 3}
-                <button class="shrink-0 text-[10px] text-[var(--dim2)] hover:text-[var(--text)]"
-                  onclick={() => onopenlog(r.bars[3].raw)}>+{r.bars.length - 3}</button>
+                <button class="self-start text-[10px] text-[var(--dim2)] hover:text-[var(--text)]"
+                  onclick={() => onopenlog(r.bars[3].bar.raw)}>+{r.bars.length - 3} 个</button>
               {/if}
             </div>
           </div>

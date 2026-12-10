@@ -8,7 +8,7 @@
  *   - 跨午夜 clamp 到 00:00；
  *   - 运行中从 startedAt 画到 now。
  */
-import { toBars, layoutVertical, layoutSlots, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
+import { toBars, layoutVertical, layoutSlots, layoutHours, mergeBars, frameRows, fmtGap, hhmm } from '../src/lib/waterfall.ts';
 
 let failed = 0;
 function eq(name, got, want) {
@@ -126,6 +126,27 @@ eq('fmtGap 45m', fmtGap(0, 45), '45m');
   eq('09:35 的任务落在 09:30 格', lay.rows[19].bars.length, 1);
   eq('12:00 的 now 线在中间', Math.round(lay.nowY), 48 * 16 / 2);
   eq('汇总 ok=2', lay.summary.ok, 2);
+}
+
+// 6.6) 1 小时刻度：格内按真实分钟定位、条高=时长
+{
+  const bars = toBars(
+    [
+      { task: 'A', label: 'A', result: 'ok', at: at(8, 15), duration_s: 300 },
+      { task: 'B', label: 'B', result: 'ok', at: at(9, 5), duration_s: 600 },
+    ],
+    [], undefined, [], now,
+  );
+  const lay = layoutHours(bars, 12 * 60, { hourH: 60 });
+  eq('24 个小时刻度', lay.rows.length, 24);
+  eq('每格 60px（1 分钟=1px）', new Set(lay.rows.map((r) => r.h)).size, 1);
+  const a = lay.rows[8].bars[0];
+  eq('08:10 起始偏移 10px', [a.top, a.h], [10, 5]);
+  const b = lay.rows[8].bars[1];
+  eq('跨小时截断到本格末尾（55+5）', [b.top, b.h], [55, 5]);
+  eq('now 线 = 当天分钟数', Math.round(lay.nowY), 12 * 60);
+  eq('重叠泳道 2 条', new Set(lay.rows[8].bars.map((x) => x.lanes)).size, 1);
+  eq('总高 24*60', lay.totalH, 1440);
 }
 
 // 7) 连续同任务合并（固定帧高的前提）
