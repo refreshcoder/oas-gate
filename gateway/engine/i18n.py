@@ -273,13 +273,13 @@ WORDS = {
 
 #: 任务名兜底（OAS i18n 加载不到时也能显示中文）
 TASKS = {
-    "WantedQuests": "悬赏封印", "DailyTrifles": "每日琐事", "KekkaiUtilize": "结界突破",
-    "Delegation": "式神委派", "TalismanPass": "符咒通行", "ExperienceYoukai": "经验妖怪",
-    "GoldYoukai": "金币妖怪", "Nian": "年兽", "AreaBoss": "地域鬼王", "RealmRaid": "结界突破",
-    "Orochi": "御魂", "Hunt": "狩猎", "DemonEncounter": "逢魔之时", "Restart": "重启",
-    "RyouToppa": "御灵", "Exploration": "探索", "Hyakkiyakou": "百鬼夜行",
-    "MetaDemon": "超鬼王", "AbyssShadows": "深渊暗影", "GuildBanquet": "寮宴",
-    "Duel": "斗技", "EvoZone": "觉醒", "Dokan": "道馆", "SixRealms": "六道之门",
+    "WantedQuests": "悬赏封印", "DailyTrifles": "每日琐事", "KekkaiUtilize": "结界蹭卡",
+    "Delegation": "式神委派", "TalismanPass": "花合战", "ExperienceYoukai": "经验妖怪",
+    "GoldYoukai": "金币妖怪", "Nian": "年兽", "AreaBoss": "地狱鬼王", "RealmRaid": "个人突破",
+    "Orochi": "八岐大蛇", "Hunt": "狩猎战", "DemonEncounter": "封魔之时", "Restart": "重启",
+    "RyouToppa": "寮突破", "Exploration": "探索", "Hyakkiyakou": "百鬼夜行",
+    "MetaDemon": "超鬼王", "AbyssShadows": "狭间暗域", "GuildBanquet": "寮宴会",
+    "Duel": "斗技", "EvoZone": "觉醒副本", "Dokan": "道馆", "SixRealms": "六道之门",
 }
 
 _camel = re.compile(r"([a-z0-9])([A-Z])")
@@ -454,11 +454,16 @@ def tr_text(text) -> str:
     if not text:
         return ""
     s = str(text)
+    # 官方词典最可信：OAS 里 RyouToppa=寮突破、KekkaiUtilize=结界蹭卡、
+    # TalismanPass=花合战……内置 TASKS 只是兜底，不能反过来覆盖官方。
+    exact, lower = _oas_tables()
+    hit = exact.get(s) or lower.get(s.lower())
+    if hit:
+        return hit
     task = TASKS.get(s)
     if task:
         return task
-    exact, lower = _oas_tables()
-    return exact.get(s) or lower.get(s.lower()) or _load_cache().get(s) or s
+    return _load_cache().get(s) or s
 
 
 def candidate_labels(schema: dict) -> list[str]:

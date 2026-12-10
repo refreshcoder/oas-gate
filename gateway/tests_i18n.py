@@ -119,8 +119,28 @@ def test_candidate_labels():
 
 def test_task_names():
     _reset()
+    # 内置任务名必须与 OAS 官方词典一致（RyouToppa 曾是「御灵」，实际是寮突破）
+    assert i18n.TASKS["RyouToppa"] == "寮突破"
+    assert i18n.TASKS["Orochi"] == "八岐大蛇"
+    assert i18n.TASKS["KekkaiUtilize"] == "结界蹭卡"
+    assert i18n.TASKS["TalismanPass"] == "花合战"
+    assert i18n.TASKS["AreaBoss"] == "地狱鬼王"
+    assert i18n.TASKS["Hunt"] == "狩猎战"
+    assert i18n.TASKS["AbyssShadows"] == "狭间暗域"
+
+
+def test_official_wins_over_builtin_task():
+    _reset()
+    old = i18n._oas
+    try:
+        i18n._oas = {"path": "/fake.xml", "loaded": ({"RyouToppa": "寮突破"}, {"ryoutoppa": "寮突破"})}
+        assert i18n.tr_text("RyouToppa") == "寮突破"
+        # 官方没有的才退回内置
+        assert i18n.tr_text("WantedQuests") == "悬赏封印"
+    finally:
+        i18n._oas = old
     assert i18n.tr_text("WantedQuests") == "悬赏封印"
-    assert i18n.tr_text("Orochi") == "御魂"
+    assert i18n.tr_text("Orochi") == "八岐大蛇"
     assert i18n.tr_text("NotATask") == "NotATask"
 
 
