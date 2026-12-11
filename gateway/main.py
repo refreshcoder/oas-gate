@@ -614,15 +614,24 @@ async def health():
         checks["disk"] = {"ok": None, "error": str(e)[:200]}
 
     running = sum(1 for a in ACCOUNTS.values() if a.get("state") in ("RUNNING", "PREPARING"))
+    # 部署模式：容器在跑 = docker；容器不在但 OAS HTTP 通 = native；都不通 = offline
+    if (checks.get("oas_container") or {}).get("ok"):
+        oas_mode = "docker"
+    elif (checks.get("oas_server") or {}).get("ok"):
+        oas_mode = "native"
+    else:
+        oas_mode = "offline"
     hard_fail = any(c.get("ok") is False for k, c in checks.items()
                     if k in ("db", "event_root"))
-    some_fail = any(c.get("ok") is False for c in checks.values())
+    # native 模式下没有容器是正常的，不算 degraded
+    some_fail = any(c.get("ok") is False for k, c in checks.items()
+                    if not (oas_mode == "native" and k == "oas_container"))
     status = "error" if hard_fail else ("degraded" if some_fail else "ok")
     return {
         "status": status,
         "checked_at": _dt.now().astimezone().isoformat(timespec="seconds"),
         "gateway": {"version": app.version, "proc_mode": "managed" if PROC else "external",
-                    "port": 8765, "oas_server": OAS_SERVER or ""},
+                    "port": 8765, "oas_server": OAS_SERVER or "", "oas_mode": oas_mode},
         "accounts": {"total": len(ACCOUNTS), "running": running,
                      "by_state": {s: sum(1 for a in ACCOUNTS.values() if a.get("state") == s)
                                   for s in ("IDLE", "RUNNING", "PREPARING", "NEEDS_HUMAN")}},

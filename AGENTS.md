@@ -22,12 +22,12 @@
 ## 1. 这是什么
 
 ```
-OAS 引擎（Docker, Python 3.10） --tap--> NDJSON 事件 --> gateway（宿主, :8765） --> Web / API
+OAS 引擎（Docker 或原生，Python 3.10） --tap--> NDJSON 事件 --> gateway（宿主, :8765） --> Web / API
 ```
 
 - **gateway**：FastAPI，`/openapi.json` 有全部接口；负责事件投影、配置、启停、OAS 服务管理；
-- **OAS**：游戏自动化引擎，跑在 Docker 容器 `oas` 里，代码 bind mount 自 `OAS_ROOT`；
-- **一条硬规则**：容器模式下 gateway **不会**再起一份 OAS 进程；不要设置 `OAS_PROC_MODE=1`，否则可能出现两个同名账号抢模拟器。
+- **OAS**：游戏自动化引擎；可以是 Docker 容器 `oas`，也可以是原生进程（Linux/Windows）；
+- **一条硬规则**：gateway 默认**不会**再起一份 OAS 进程；不要设置 `OAS_PROC_MODE=1`，否则可能出现两个同名账号抢模拟器。
 
 机器可读清单见 [manifest.json](docs/agent/manifest.json)。
 
@@ -38,8 +38,9 @@ OAS 引擎（Docker, Python 3.10） --tap--> NDJSON 事件 --> gateway（宿主,
 | 看状态 | `./scripts/status.sh --json` |
 | 自检 | `./scripts/doctor.sh --json` |
 | 冒烟 | `./scripts/smoke.sh --json` |
-| 启动 gateway | `./scripts/gateway.sh` |
-| 重启 gateway | `pkill -f '[u]vicorn.run'; sleep 2; setsid ./scripts/gateway.sh </dev/null >/tmp/gateway.log 2>&1 &` |
+| 启动 gateway | `python gateway/agent_cli.py gateway start`（跨平台；Linux 也可 `./scripts/gateway.sh` 前台） |
+| Windows 启动/停止 | `.\scripts\gateway.ps1 start|stop|restart|status` |
+| 重启 gateway | `python gateway/agent_cli.py gateway restart`（跨平台）；旧方式 `pkill -f '[u]vicorn.run'; setsid ./scripts/gateway.sh ...` |
 | 重启 OAS | `POST /api/oas/action` `{"action":"restart"}`，带 `X-OAS-Token`；有任务时会被拒绝（可 `force`） |
 | 更新 OAS | `POST /api/oas/update` `{"remote":"origin","branch":"local-patches"}` |
 | 启停账号 | `POST /api/accounts/{aid}/runs` / `DELETE /api/accounts/{aid}/runs/current` |
@@ -83,25 +84,31 @@ curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
 
 最常见三类：
 
-1. **gateway 连不上**：看 `/tmp/gateway.log`、8765 端口、venv 依赖；
+1. **gateway 连不上**：看 `log/gateway.log`（CLI 启动）或 `/tmp/gateway.log`（gateway.sh 启动）、8765 端口、venv 依赖；
 2. **OAS 不在线**：`docker inspect oas`、`OAS_SERVER_URL`、内部桥 `yys-gate`；
 3. **账号不更新/事件为空**：`OAS_EVENT_ROOT`、tap 是否注入（`PYTHONPATH`）、容器是否重启过。
 
-## 5. 安装 / 升级 / 卸载
+## 5. 部署模式
+
+- Linux + Docker OAS：当前实机，见 [install.md](docs/agent/install.md)；
+- Linux/Windows + 原生 OAS：见 [native-oas.md](docs/agent/native-oas.md)；
+- 原生模式没有 `oas` 容器，`health` 的 `oas_mode=native`；服务页的容器重启/更新不可用。
+
+## 6. 安装 / 升级 / 卸载
 
 - 安装：[install.md](docs/agent/install.md)
 - 日常：[operate.md](docs/agent/operate.md)
 - 升级与回滚：[upgrade.md](docs/agent/upgrade.md)
 - 卸载：[uninstall.md](docs/agent/uninstall.md)
 
-## 6. 完成标准（Definition of Done）
+## 7. 完成标准（Definition of Done）
 
 - `doctor.sh --json`：`errors` 为空（warning 可接受，需说明）；
 - `smoke.sh --json`：全部 `ok: true`；
-- `status.sh --json`：gateway `status` 不是 `unreachable`，OAS 容器 `running`；
+- `status.sh --json`：gateway `status` 不是 `unreachable`；OAS 容器 `running`，或原生模式下 `oas_mode=native` 且 `oas_server` 通；
 - 如果做了写操作：附上操作前后 `status` 的关键字段（branch/head/container/accounts）。
 
-## 7. 边界与已知限制
+## 8. 边界与已知限制
 
 见 [manifest.json](docs/agent/manifest.json) 的 `known_limitations`。重点：
 

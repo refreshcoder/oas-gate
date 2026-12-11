@@ -11,7 +11,9 @@
       "language": "python",
       "min_version": "3.11",
       "port": 8765,
-      "start": "./scripts/gateway.sh",
+      "start": "python gateway/agent_cli.py gateway start（跨平台）",
+    "start_linux": "./scripts/gateway.sh",
+    "start_windows": "scripts\\gateway.ps1 start",
       "health": "GET /api/health",
       "openapi": "GET /openapi.json",
       "logs": "/tmp/gateway.log（默认启动方式）"
@@ -51,6 +53,11 @@
     "oas_service_settings": "gateway/oas-service.json（含访问 token，0600）",
     "event_root": "<OAS_ROOT>/log/events",
     "learned_templates": "<OAS_ROOT>/tasks/GameUi/additional/learned/"
+  },
+  "deployment_modes": {
+    "linux_docker_oas": {"gateway": "linux-native", "oas": "docker", "verified": true},
+    "linux_native_oas": {"gateway": "linux-native", "oas": "native", "verified": false},
+    "windows_native_oas": {"gateway": "windows-native", "oas": "native", "verified": false}
   },
   "env": {
     "OAS_ROOT": "OAS 代码目录（默认 /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript）",
@@ -99,7 +106,9 @@
     "改 requirements.txt 不会自动重建镜像",
     "除 /api/oas/* 外其余 API 没有鉴权",
     "WebSocket 事件流不是 MCP 资源，第三方 agent 需轮询 HTTP",
-    "容器模式不支持 restart_game / restart_emulator / open_emulator"
+    "容器模式不支持 restart_game / restart_emulator / open_emulator",
+    "原生 OAS 模式下面板不能重启/更新 OAS（没有容器）；需手工重启进程",
+    "Windows 原生模式未在实机验证；脚本已提供 .ps1，但 ADB/编码/路径需实测"
   ],
   "docs": {
     "agents": "AGENTS.md",

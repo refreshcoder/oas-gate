@@ -1,5 +1,15 @@
 # 安装（给 agent）
 
+## 部署模式（先选一种）
+
+| 模式 | 适用 | 文档 |
+|---|---|---|
+| Linux 原生 gateway + Docker OAS | 当前实机，推荐 | 本文 |
+| Linux 原生 gateway + 原生 OAS | 宿主机已有 Python 3.10 | [native-oas.md](native-oas.md) |
+| Windows 原生 gateway + 原生 OAS | Windows 游戏机 | [native-oas.md](native-oas.md) |
+
+本文按 Docker OAS 写；原生 OAS 的步骤、环境变量和边界见 native-oas.md。
+
 > 目标：从空目录到 `doctor.sh` 无 error、`smoke.sh` 全过。
 > 任何一步失败，**停下并读取错误输出**，不要继续下一步。
 

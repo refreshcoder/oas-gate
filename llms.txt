@@ -13,7 +13,8 @@
 ## Agent 文档
 
 - [AGENTS.md](AGENTS.md): 入口契约、安全红线、常用任务、完成标准
-- [docs/agent/install.md](docs/agent/install.md): 安装、配置、首次验收
+- [docs/agent/install.md](docs/agent/install.md): 安装（Linux + Docker OAS）
+- [docs/agent/native-oas.md](docs/agent/native-oas.md): Linux/Windows 原生 OAS 部署
 - [docs/agent/operate.md](docs/agent/operate.md): 日常启停、配置、日志、备份
 - [docs/agent/troubleshoot.md](docs/agent/troubleshoot.md): doctor 错误码与 API 错误码处置
 - [docs/agent/upgrade.md](docs/agent/upgrade.md): gateway/OAS 升级、回滚、分叉处理
@@ -25,7 +26,9 @@
 - `./scripts/status.sh --json` — gateway、账号、OAS 容器、代码版本
 - `./scripts/smoke.sh --json` — 只读冒烟验收
 - `./scripts/bootstrap.sh` — 初始化 venv / web 依赖 / submodule
-- `./scripts/gateway.sh` — 启动 gateway
+- `./scripts/gateway.sh` — Linux 前台启动 gateway
+- `python gateway/agent_cli.py gateway start|stop|restart|status` — 跨平台启动/停止
+- `scripts\gateway.ps1` — Windows 启动/停止
 - `./scripts/test-all.sh` — 网关 + 前端测试
 
 ## API 入口
