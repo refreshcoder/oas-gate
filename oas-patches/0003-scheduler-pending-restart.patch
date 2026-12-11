@@ -1,0 +1,190 @@
+From 36f1038f02653a2922cf9f08be9acaf5d95c11cc Mon Sep 17 00:00:00 2001
+From: refreshcoder <refreshcoder@users.noreply.github.com>
+Date: Wed, 18 Nov 2026 10:23:58 +0800
+Subject: [PATCH 3/4] =?UTF-8?q?fix(scheduler):=20=E7=A9=BA=E9=97=B2?=
+ =?UTF-8?q?=E7=AD=89=E5=BE=85=E8=A6=81=E8=AE=A4=20task=5Fcall=20=E7=9A=84?=
+ =?UTF-8?q?=20pending=EF=BC=9BRestart=20=E8=BF=9E=E8=B4=A5=E4=B8=8D?=
+ =?UTF-8?q?=E5=86=8D=E6=9D=80=E8=BF=9B=E7=A8=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+两个都是「卡重启」的放大器，不是根因（根因是 CG 识别，见 e77c7b60）。
+
+1) 等待期间看不见排队任务
+   task_call() 会把 next_run 设成 now 并 save()，但 wait_until() 是先 start_watching()
+   记 mtime、再每 5s 比 mtime > start_mtime。task_call 的 save() 发生在 start_watching()
+   之前，于是这条 pending 永远不会触发 should_reload()，只能等到下一个排期任务。
+   实测：11-18 00:29:45 号B task_call('Restart')，Restart 直到 04:01:04 才跑，
+   中间 3 小时 31 分客户端早就崩回桌面（com.android.launcher3），而 _yys_res_snapshot()
+   是 except Exception: pass，所以整段日志一声不吭。
+   修法：wait_until 每轮先查 pending_during_wait()，有到期任务就走「等待被打断」分支，
+   主循环会 del_cached_property(config) 后重新取任务。
+
+2) Restart 连败三次 = 实例进程 exit(1)
+   loop() 里 failed >= 3 走 Request human takeover -> exit(1)（error_repeated 还会
+   emulator_stop）。Restart 本身就是恢复任务，它失败不代表别的任务不能跑，而进程一死
+   就没有任何东西会把它拉起来：11-17 04:12 停 6 小时，11-18 04:12 停 5 小时 41 分。
+   修法：只对 Restart 特判 —— 通知照发、计数清零、按 failure_interval（实测 3 分钟）
+   推迟、continue。其他任务连败仍然照旧 exit(1)，不掩盖真 bug。
+
+回归用例 tests/test_scheduler_survive.py 13 条：pending 检测（有/无/None）、wait_until 里
+pending 检查必须排在 should_reload 之前（去掉注释行再比顺序，注释里会提到这两个名字）、
+连败分支特判 Restart 且在 exit(1) 之前 continue、登录放弃路径不再抛 RequestHumanTakeover。
+---
+ script.py                       | 29 +++++++++++
+ tests/test_scheduler_survive.py | 88 +++++++++++++++++++++++++++++++++
+ 2 files changed, 117 insertions(+)
+ create mode 100644 tests/test_scheduler_survive.py
+
+diff --git a/script.py b/script.py
+index 42c69423..00e9b4a8 100644
+--- a/script.py
++++ b/script.py
+@@ -329,6 +329,10 @@ class Script:
+                     return False
+             except Exception:
+                 pass
++            # YYS-idle-pending-patch: task_call 在 start_watching 之前 save 时，
++            # mtime 比较看不见这条 pending；保留本地检查，确保不会等到下个排期任务。
++            if self.pending_during_wait():
++                return False
+ 
+             if self.config.should_reload():
+                 return False
+@@ -369,6 +373,18 @@ class Script:
+         except Exception:
+             pass                                # 快照失败绝不影响调度
+ 
++    def pending_during_wait(self) -> bool:
++        """
++        空闲等待期间是否有任务已经到期（task_call 排进来的 Restart 就属于这类）。
++        @return: True 有到期任务，调用方应立刻结束等待。
++        """
++        self.config.update_scheduler()
++        pending = getattr(self.config, 'pending_task', None)
++        if pending:
++            logger.info(f'Pending task(s) appeared during wait: {[f.command for f in pending]}')
++            return True
++        return False
++
+     def get_next_task(self) -> str:
+         """
+         获取下一个任务的名字, 大驼峰。
+@@ -777,6 +793,19 @@ class Script:
+             # deep_set(self.failure_record, keys=task, value=failed)
+             self.failure_record[task] = failed
+             if failed >= 3:
++                # YYS-restart-survive-patch: Restart 本身就是恢复任务，它连败三次不代表其他
++                # 任务不能跑。原本这里也是 Request human takeover + exit(1)（还可能顺手
++                # emulator_stop），整个实例停摆数小时：11-17 停 6 小时、11-18 停 5 小时 41 分。
++                # 改成：照发通知 + 按 failure_interval（实测 3 分钟）推迟 + 计数清零 + 继续跑。
++                if task == 'Restart':
++                    logger.critical('Restart failed 3 times in a row, delay and retry instead of exiting')
++                    self.config.notifier.push(
++                        title=f'{I18n.trans_zh_cn(task)}{task}',
++                        content=f"<{self.config_name}> 重启任务连续失败三次，已推迟后自动重试")
++                    self.failure_record[task] = 0
++                    self.config.task_delay(task=task, success=False)
++                    del_cached_property(self, 'config')
++                    continue
+                 logger.critical(f"Task `{task}` failed 3 or more times.")
+                 logger.critical("Possible reason #1: You haven't used it correctly. "
+                                 "Please read the help text of the options.")
+diff --git a/tests/test_scheduler_survive.py b/tests/test_scheduler_survive.py
+new file mode 100644
+index 00000000..7fd9e63a
+--- /dev/null
++++ b/tests/test_scheduler_survive.py
+@@ -0,0 +1,88 @@
++# This Python file uses the following encoding: utf-8
++"""
++YYS-idle-pending-patch / YYS-restart-survive-patch 回归用例。
++
++两个都是「卡重启」的放大器，不是根因（根因在 CG 识别，见 test_restart_cg_skip.py）：
++  * 空闲等待里 task_call 排进来的 Restart 要等到下一个排期任务才被执行
++    （实测 11-18 00:29:45 号B 排队，04:01:04 才跑，中间 3h31m 客户端崩在桌面）；
++  * 同一任务连败 3 次走 Request human takeover -> exit(1)，实例进程没了没人拉起
++    （实测 11-17 停 6 小时、11-18 停 5h41m）。
++跑法：python tests/test_scheduler_survive.py
++"""
++import sys
++from pathlib import Path
++from types import SimpleNamespace
++
++ROOT = Path(__file__).resolve().parent.parent
++sys.path.insert(0, str(ROOT))
++
++import script as S  # noqa: E402
++
++FAILS = []
++
++
++def check(name, cond):
++    if cond:
++        print(f'  ok   {name}')
++    else:
++        FAILS.append(name)
++        print(f'  FAIL {name}')
++
++
++class FakeConfig:
++    def __init__(self, pending):
++        self.pending_task = pending
++        self.update_calls = 0
++
++    def update_scheduler(self):
++        self.update_calls += 1
++
++
++def code(text):
++    """去掉注释行：注释里会提到 should_reload()/exit(1) 这些名字，留着会误判顺序。"""
++    return '\n'.join(l for l in text.splitlines() if not l.strip().startswith('#'))
++
++
++class FakeScript:
++    pending_during_wait = S.Script.pending_during_wait
++
++
++def test_pending_during_wait_detects_due_task():
++    f = FakeScript()
++    f.config = FakeConfig([SimpleNamespace(command='Restart')])
++    check('有到期任务 -> True', f.pending_during_wait() is True)
++    check('会先刷新调度器再判断', f.config.update_calls == 1)
++
++
++def test_pending_during_wait_quiet_when_nothing_due():
++    f = FakeScript()
++    f.config = FakeConfig([])
++    check('没有到期任务 -> False', f.pending_during_wait() is False)
++    # 上游有时留 None 而不是 []
++    f.config = FakeConfig(None)
++    check('pending_task 为 None 也不炸', f.pending_during_wait() is False)
++
++
++def test_wait_until_checks_pending_before_mtime():
++    # task_call 的 save() 发生在 start_watching() 之前，mtime 比较看不见这条 pending，
++    # 所以必须先查 pending 再查 should_reload
++    src = (ROOT / 'script.py').read_text(encoding='utf-8')
++    body = code(src.split('def wait_until(self, future):')[1].split('\n    def ')[0])
++    check('wait_until 里查了 pending_during_wait', 'pending_during_wait()' in body)
++    check('pending 检查在 should_reload 之前',
++          body.index('pending_during_wait()') < body.index('should_reload()'))
++
++
++def test_restart_three_failures_does_not_exit():
++    src = (ROOT / 'script.py').read_text(encoding='utf-8')
++    block = code(src.split('if failed >= 3:')[1])
++    head = block.split('\n            if success:')[0]
++    check('连败三次分支里特判了 Restart', "if task == 'Restart':" in head)
++    check('Restart 连败会推迟而不是退出',
++          "self.config.task_delay(task=task, success=False)" in head)
++    check('Restart 连败会清零计数', 'self.failure_record[task] = 0' in head)
++    check('Restart 特判在 exit(1) 之前 return/continue',
++          head.index("if task == 'Restart':") < head.index('exit(1)'))
++    check('其他任务连败仍然照旧退出（不掩盖真 bug）', 'exit(1)' in head)
++
++
+-- 
+2.56.1
+

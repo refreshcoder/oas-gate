@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "base": {
+    "remote": "upstream",
+    "branch": "dev",
+    "commit": "349ab8238ae55dbf0f32af2ad42b3c040b876f03"
+  },
+  "apply": "git apply --3way --whitespace=nowarn",
+  "patches": [
+    {
+      "file": "0001-gameui-learned-closers.patch",
+      "sha256": "f428f04daf4b39afdddb20e483510e89ccae4da2f159ba9106424c5bb511f7b7",
+      "description": "GameUi: learned_closers 动态加载 additional/learned 弹窗模板",
+      "source_commit": "d2d3c92c",
+      "touches": [
+        "tasks/GameUi/navigator.py"
+      ]
+    },
+    {
+      "file": "0002-script-res-snapshot.patch",
+      "sha256": "50f2052de44b13f768ed101e55f8215c6c98f428d9833958d5d7e8bee98dc433",
+      "description": "Script: RES_SNAPSHOT 账户资源快照钩子，供日报资源增量",
+      "source_commit": "1cd0c5a1",
+      "touches": [
+        "script.py"
+      ]
+    },
+    {
+      "file": "0003-scheduler-pending-restart.patch",
+      "sha256": "f2cb2267e29a8bf3c707cf7b5d1d96f60f5d843d6c2fc58ed5a3809c8994777a",
+      "description": "Scheduler: 空闲等待识别 task_call pending；Restart 连败不杀进程",
+      "source_commit": "36f1038f",
+      "touches": [
+        "script.py",
+        "tests/test_scheduler_survive.py"
+      ]
+    },
+    {
+      "file": "0004-scheduler-pending-debounce.patch",
+      "sha256": "8dafb651b9c42f0eb9217ce03e6f505bddcebd3d4ad2f6eb09c1b2f62a6a5807",
+      "description": "Scheduler: pending_during_wait 防抖，避免 anti_ban 空转",
+      "source_commit": "25365f76",
+      "touches": [
+        "script.py",
+        "tests/test_scheduler_survive.py"
+      ]
+    }
+  ],
+  "tested_on": [
+    "349ab823"
+  ],
+  "notes": "Only four verified local patches. Apply in listed order. The scheduler patch includes a conflict resolution against nearaura/dev wait_until; do not apply the original local-patches commits directly."
+}

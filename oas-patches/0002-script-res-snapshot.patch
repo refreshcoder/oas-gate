@@ -1,0 +1,106 @@
+From 1cd0c5a1fd623652c5f64968e2f0b733225e4c1d Mon Sep 17 00:00:00 2001
+From: refreshcoder <refreshcoder@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 00:28:34 +0800
+Subject: [PATCH 2/4] =?UTF-8?q?feat(script):=20=E8=B4=A6=E6=88=B7=E8=B5=84?=
+ =?UTF-8?q?=E6=BA=90=E5=BF=AB=E7=85=A7=E9=92=A9=E5=AD=90=20RES=5FSNAPSHOT?=
+ =?UTF-8?q?=EF=BC=88=E6=97=A5=E6=8A=A5"=E5=BD=93=E5=A4=A9=E8=B5=84?=
+ =?UTF-8?q?=E6=BA=90=E5=A2=9E=E9=87=8F"=E7=9A=84=E6=95=B0=E6=8D=AE?=
+ =?UTF-8?q?=E6=9D=A5=E6=BA=90=EF=BC=89?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+需求：日报要给出当天 金币/勾玉/体力/蓝票 的增量。解析(oassr_stats.ACCOUNT_RE)、
+存储(task_metrics, task='account')、差值(resource_delta)、渲染(resource_line)、
+推送(.ops/daily-report.py) 全都已就绪，缺的只是"没人往日志里写一行 RES_SNAPSHOT"。
+
+做法（顺手快照，不做额外导航）：
+- Script 新增 _yys_res_snapshot()：按当前页面选 ROI 读资源，写一行
+  `RES_SNAPSHOT gold=… jade=… ap=…`（庭院）或 `RES_SNAPSHOT ticket=… paper=… jade=…`（召唤页）
+- 调用点两处，都在任务间隙：loop() 里 get_next_task() 之前、wait_until() 里 sleep(5) 之后
+- 60s 节流 + 整体 try/except + OCR 规则名 res_snap（避免 [RES_SNAPSHOT 0.03s] 这类 attr 噪音）
+
+ROI 实测（oas2/207，截图复核见 oas-ops/resource-snapshot-hook.md §3.1）：
+- 庭院 金币(533,9,107,38) 勾玉(705,8,110,39)←必须左移，现成的 O_LEGACY_MALL_RESOURCE_2
+  (739,8,100,39) 会把首位 1 切掉 体力(880,10,100,40)
+- 召唤页 厕纸(570,15,90,30) 蓝票(780,10,55,36) 勾玉(950,10,85,32)
+- 两页顶栏布局不同 → 必须按页面选 ROI；OCR 必须 Quantity（Digit 会丢"万/亿"单位）
+
+实测：重启后三个实例都开始写，oas2 庭院 `gold=90000000 jade=19249 ap=13000`
+（00:18:26 / 00:19:27 两次，节流 60s 生效），日报已能渲染出该行。
+蓝票要等实例停在召唤页（当前任务都不进召唤页），未访问的日子显示 —（设计如此）。
+
+幂等补丁入口：scripts/patch-oas-resource-snapshot.py（marker YYS-res-snapshot），
+已挂进 scripts/patch-oas.sh；OAS 自更新后重跑该脚本即可。
+---
+ script.py | 40 ++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
+
+diff --git a/script.py b/script.py
+index 166c84b8..42c69423 100644
+--- a/script.py
++++ b/script.py
+@@ -316,6 +316,8 @@ class Script:
+             #         exit(0)
+ 
+             time.sleep(5)
++            # YYS-res-snapshot: 空闲等待时也顺手看一眼（手动停在召唤页时正好被抓到）
++            self._yys_res_snapshot()
+ 
+             # 自身写配置不会改变 mtime，单靠 should_reload() 检测不到 task_call()
+             # 排到当前时刻的任务；主动刷新调度器，发现已到期任务就提前结束等待。
+@@ -331,6 +333,42 @@ class Script:
+             if self.config.should_reload():
+                 return False
+ 
++    # YYS-res-snapshot: 顺手记账户资源；庭院→金币/勾玉/体力，召唤页→蓝票/厕纸/勾玉。
++    def _yys_res_snapshot(self):
++        import time as _t
++        if _t.time() - getattr(self, '_yys_snap_ts', 0) < 60:      # 60s 节流
++            return
++        self._yys_snap_ts = _t.time()
++        try:
++            from tasks.GameUi.game_ui import GameUi
++            from module.atom.ocr import RuleOcr
++            if getattr(self, '_yys_ui', None) is None:
++                self._yys_ui = GameUi(config=self.config, device=self.device)
++            page = self._yys_ui.get_current_page(skip_first_screenshot=False)
++            key = getattr(page, 'key', None)
++
++            def q(roi):
++                rule = RuleOcr(roi=roi, area=roi, mode="Quantity", method="Default",
++                               keyword="", name="res_snap")
++                try:
++                    return int(rule.ocr(self.device.image))
++                except Exception:
++                    return 0
++
++            if key == 'page_main':
++                g, j, a = q((533, 9, 107, 38)), q((705, 8, 110, 39)), q((880, 10, 100, 40))
++                if g and j and a:
++                    logger.info('RES_SNAPSHOT gold=%d jade=%d ap=%d' % (g, j, a))
++            elif key == 'page_summon':
++                t, p, j = q((780, 10, 55, 36)), q((570, 15, 90, 30)), q((950, 10, 85, 32))
++                fields = [f for f in ('ticket=%d' % t if t else '',
++                                      'paper=%d' % p if p else '',
++                                      'jade=%d' % j if j else '') if f]
++                if fields:
++                    logger.info('RES_SNAPSHOT ' + ' '.join(fields))
++        except Exception:
++            pass                                # 快照失败绝不影响调度
++
+     def get_next_task(self) -> str:
+         """
+         获取下一个任务的名字, 大驼峰。
+@@ -690,6 +728,8 @@ class Script:
+             #     logger.info('Server or network is recovered. Restart game client')
+             #     self.config.task_call('Restart')
+ 
++            # YYS-res-snapshot: 任务间隙顺手记一笔账户资源（见 scripts/patch-oas-resource-snapshot.py）
++            self._yys_res_snapshot()
+             # Get task
+             task = self.get_next_task()
+             # Skip first restart
+-- 
+2.56.1
+

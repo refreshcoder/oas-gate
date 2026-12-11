@@ -1,0 +1,77 @@
+From d2d3c92c74fb3dad3e1bdcb071e2dc3ce9c8999e Mon Sep 17 00:00:00 2001
+From: oas-gate <oas-gate@localhost>
+Date: Thu, 10 Dec 2026 18:56:39 +0800
+Subject: [PATCH 1/4] =?UTF-8?q?feat(gameui):=20learned=5Fclosers=20?=
+ =?UTF-8?q?=E5=8A=A8=E6=80=81=E5=8A=A0=E8=BD=BD=E5=A4=96=E6=9D=A5=E5=BC=B9?=
+ =?UTF-8?q?=E7=AA=97=E6=A8=A1=E6=9D=BF?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+扫描 tasks/GameUi/additional/learned/*.png，按目录 mtime 缓存，
+每次未知界面兜底前刷新；新增模板无需重启进程。
+gateway 的 UI 学习流程（AI 框关闭按钮 -> 裁剪）直接往该目录写文件。
+---
+ tasks/GameUi/navigator.py | 39 ++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/tasks/GameUi/navigator.py b/tasks/GameUi/navigator.py
+index 81b56a9f..b52cba02 100644
+--- a/tasks/GameUi/navigator.py
++++ b/tasks/GameUi/navigator.py
+@@ -33,6 +33,43 @@ from tasks.SixRealms.assets import SixRealmsAssets
+ from tasks.base_task import BaseTask
+ 
+ 
++_LEARNED_DIR = Path(__file__).resolve().parent / "additional" / "learned"
++_learned_cache = {"key": None, "items": []}
++
++
++def learned_closers() -> list:
++    """扫描 additional/learned 下的「学到的弹窗关闭按钮」模板。
++
++    由 gateway 的 UI 学习流程写入：AI 从错误截图框出安全关闭按钮 -> 裁剪 PNG。
++    这里按目录 mtime 缓存，未知界面每次兜底时调用，新增模板不需要重启进程。
++    """
++    try:
++        if not _LEARNED_DIR.is_dir():
++            return []
++        files = sorted(_LEARNED_DIR.glob("*.png"))
++        key = tuple((f.name, f.stat().st_mtime) for f in files)
++        if _learned_cache["key"] == key:
++            return _learned_cache["items"]
++        items = []
++        for f in files:
++            try:
++                items.append(RuleImage(
++                    roi_front=(0, 0, 1280, 720),
++                    roi_back=(0, 0, 1280, 720),
++                    threshold=0.85,
++                    method="Template matching",
++                    file=f"./tasks/GameUi/additional/learned/{f.name}",
++                ))
++                logger.info(f"[learned-closer] loaded {f.name}")
++            except Exception as e:  # noqa: BLE001
++                logger.warning(f"[learned-closer] skip {f.name}: {e}")
++        _learned_cache.update(key=key, items=items)
++        return items
++    except Exception as e:  # noqa: BLE001
++        logger.warning(f"[learned-closer] scan failed: {e}")
++        return []
++
++
+ class GameUi(BaseTask, GameUiAssets):
+     """页面识别、导航与未知页恢复的统一入口。"""
+ 
+@@ -719,7 +756,7 @@ class GameUi(BaseTask, GameUiAssets):
+             raise GameNotRunningError('Client dropped back to login')
+ 
+         logger.warning("Try switch to a supported page")
+-        for action in [*self.navigator.local_unknown_closers, *self.DEFAULT_UNKNOWN_CLOSERS]:
++        for action in [*self.navigator.local_unknown_closers, *learned_closers(), *self.DEFAULT_UNKNOWN_CLOSERS]:
+             action_name = self._action_name(action)
+             # 若最后3次执行的都是该动作，则跳过该动作尝试其他动作
+             if len(self.navigator.unknown_close_history) >= 3 and \
+-- 
+2.56.1
+
