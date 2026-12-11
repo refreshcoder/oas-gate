@@ -335,9 +335,11 @@ cmd_verify() {
     "$PY" - <<'PY'
 import json
 d=json.load(open('/tmp/oas-migrate-health.json'))
-print(f"     health={d.get('status')} gateway.proc_mode={(d.get('gateway') or {}).get('proc_mode')} oas_mode={d.get('oas_mode')}")
+g=d.get('gateway') or {}
+mode=d.get('oas_mode') or g.get('oas_mode')
+print(f"     health={d.get('status')} proc_mode={g.get('proc_mode')} oas_mode={mode}")
 assert d.get('status') != 'error', d
-assert d.get('oas_mode') in ('supervised', 'docker', 'native'), d.get('oas_mode')
+assert mode in ('supervised', 'docker', 'native'), mode
 PY
     ok "gateway /api/health"
   else
