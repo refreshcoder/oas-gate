@@ -234,7 +234,7 @@ def oas_healthy(server_url: str | None, timeout: float = 60.0) -> bool:
 
 
 def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: str | None,
-           idle: bool, force: bool = False) -> dict:
+           idle: bool, force: bool = False, restart_fn=None) -> dict:
     if not idle and not force:
         return {"ok": False, "error": "账号正在运行任务，拒绝重启 OAS（可先停任务或强制）"}
     before = repo_state(cfg)
@@ -246,14 +246,21 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
         return p
     if not restart:
         return {"ok": True, **p, "restarted": False}
-    d = docker_action(cfg, "restart")
+    if restart_fn is not None:
+        ok, msg = restart_fn()
+        d = {"ok": ok, "error": "" if ok else msg}
+    else:
+        d = docker_action(cfg, "restart")
     if not d["ok"]:
         _git(cfg, "reset", "--hard", prev)
         return {"ok": False, "error": f"重启失败：{d['error']}，已回滚代码"}
     healthy = oas_healthy(server_url)
     if not healthy:
         _git(cfg, "reset", "--hard", prev)
-        docker_action(cfg, "restart")
+        if restart_fn is not None:
+            restart_fn()
+        else:
+            docker_action(cfg, "restart")
         return {"ok": False, "error": "重启后健康检查失败，已回滚到更新前 commit 并重启"}
     return {"ok": True, **p, "restarted": True, "rolled_back": False,
             "head_before": prev[:7], "head_after": p.get("head")}

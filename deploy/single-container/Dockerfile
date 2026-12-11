@@ -19,6 +19,12 @@ ENV PYTHONUNBUFFERED=1 \
     OAS_ROOT=/app/OnmyojiAutoScript \
     OAS_EVENT_ROOT=/app/OnmyojiAutoScript/log/events \
     OAS_SERVER_URL=http://127.0.0.1:22267 \
+    OAS_SUPERVISED=1 \
+    OAS_PYTHON=/usr/local/bin/python3 \
+    OAS_TAP_DIR=/opt/oas-tap \
+    OAS_WEB_HOST=127.0.0.1 \
+    OAS_WEB_PORT=22267 \
+    OAS_ACCOUNTS="LEVEL MAVEL" \
     PYTHONPATH=/opt/oas-tap
 
 WORKDIR /opt/oas-gate

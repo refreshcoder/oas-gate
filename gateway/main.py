@@ -24,6 +24,7 @@ from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
 from engine import ai_ops, ai_config
 from engine import ui_learn as UI_LEARN
 from engine import oas_service as OAS_SVC
+from engine.oas_supervisor import OasSupervisor
 from engine import i18n as I18N
 from engine.screens import collect_images, resolve_path, pick_images
 from fastapi import Header, Body, HTTPException
@@ -153,6 +154,20 @@ PROC = ProcManager(
     python=_os.environ.get("OAS_PYTHON") or "python3",
 ) if (_OAS_ROOT and _os.environ.get("OAS_PROC_MODE") == "1") else None
 
+# 单容器模式：OAS server 由 gateway 自己托管（不依赖 docker）
+SUPERVISOR = None
+if _OAS_ROOT and _os.environ.get("OAS_SUPERVISED") == "1":
+    SUPERVISOR = OasSupervisor(
+        _OAS_ROOT,
+        python=_os.environ.get("OAS_PYTHON") or "python3",
+        host=_os.environ.get("OAS_WEB_HOST") or "127.0.0.1",
+        port=int(_os.environ.get("OAS_WEB_PORT") or 22267),
+        accounts=(_os.environ.get("OAS_ACCOUNTS") or "LEVEL MAVEL").split(),
+        tap_dir=_os.environ.get("OAS_TAP_DIR") or None,
+        repo_url=_os.environ.get("OAS_REPO_URL") or "",
+        repo_branch=_os.environ.get("OAS_REPO_BRANCH") or "local-patches",
+    )
+
 # 配置页的数据源：OAS 自己的活模型（OAS_SERVER_URL）。字段、当前值、中文标签全来自它。
 # 仓库里的 module/config/argument/args.json 是旧任务集的构建产物，已经不用了
 # （详见 engine/schema.py 顶部的说明）。
@@ -178,6 +193,8 @@ AI = AiOps(
 async def shutdown():
     if PROC is not None:
         PROC.shutdown()
+    if SUPERVISOR is not None:
+        SUPERVISOR.shutdown()
 
 
 @app.on_event("startup")
@@ -189,6 +206,9 @@ async def startup():
     ENV = env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"))
     print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
+    if SUPERVISOR is not None:
+        ok, msg = await asyncio.to_thread(SUPERVISOR.start)
+        print(f"[oas-supervisor] start: {ok} {msg}", flush=True)
     restore_seq()
     restore_runtime()
     # 进程状态对账：重启后 tap 不会重发 state.changed，先查一次 OAS 再定期同步
@@ -580,18 +600,23 @@ async def health():
     else:
         checks["oas_server"] = {"ok": None, "error": "OAS_SERVER_URL 未设置"}
 
-    # 容器（没有 docker 时 ok=None）
-    try:
-        r = _sub.run(["docker", "inspect", OAS_SVC.load().get("container", "oas"),
-                      "--format", "{{.State.Status}}|{{.Config.Image}}"],
-                     capture_output=True, text=True, timeout=5)
-        if r.returncode == 0:
-            status, _, image = r.stdout.strip().partition("|")
-            checks["oas_container"] = {"ok": status == "running", "status": status, "image": image}
-        else:
-            checks["oas_container"] = {"ok": None, "error": (r.stderr or "docker inspect 失败")[-200:]}
-    except Exception as e:  # noqa: BLE001
-        checks["oas_container"] = {"ok": None, "error": f"{type(e).__name__}: {e}"}
+    # 容器/托管进程（没有 docker 时 ok=None）
+    if SUPERVISOR is not None:
+        st = SUPERVISOR.status()
+        checks["oas_container"] = {"ok": st.get("ok"), "status": st.get("status"),
+                                   "supervised": True, "pid": st.get("pid")}
+    else:
+        try:
+            r = _sub.run(["docker", "inspect", OAS_SVC.load().get("container", "oas"),
+                          "--format", "{{.State.Status}}|{{.Config.Image}}"],
+                         capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                status, _, image = r.stdout.strip().partition("|")
+                checks["oas_container"] = {"ok": status == "running", "status": status, "image": image}
+            else:
+                checks["oas_container"] = {"ok": None, "error": (r.stderr or "docker inspect 失败")[-200:]}
+        except Exception as e:  # noqa: BLE001
+            checks["oas_container"] = {"ok": None, "error": f"{type(e).__name__}: {e}"}
 
     # 事件目录
     if EVENT_ROOT:
@@ -615,7 +640,9 @@ async def health():
 
     running = sum(1 for a in ACCOUNTS.values() if a.get("state") in ("RUNNING", "PREPARING"))
     # 部署模式：容器在跑 = docker；容器不在但 OAS HTTP 通 = native；都不通 = offline
-    if (checks.get("oas_container") or {}).get("ok"):
+    if SUPERVISOR is not None:
+        oas_mode = "supervised"
+    elif (checks.get("oas_container") or {}).get("ok"):
         oas_mode = "docker"
     elif (checks.get("oas_server") or {}).get("ok"):
         oas_mode = "native"
@@ -1544,7 +1571,10 @@ def _accounts_idle() -> bool:
 async def oas_status():
     cfg = OAS_SVC.load()
     repo = await asyncio.to_thread(OAS_SVC.repo_state, cfg)
-    container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
+    if SUPERVISOR is not None:
+        container = SUPERVISOR.status()
+    else:
+        container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
     return {"repo": repo, "container": container, "idle": _accounts_idle(),
             "token_set": bool(cfg.get("token")), "server_url": OAS_SERVER or ""}
 
@@ -1584,11 +1614,19 @@ async def oas_action(payload: dict = Body(default={})):
     action = str(payload.get("action") or "restart")
     if action in ("restart", "stop") and not _accounts_idle() and not bool(payload.get("force")):
         return {"ok": False, "error": "账号正在运行任务，拒绝重启/停止（可勾选强制）"}
+    if SUPERVISOR is not None:
+        fn = {"start": SUPERVISOR.start, "stop": SUPERVISOR.stop, "restart": SUPERVISOR.restart}.get(action)
+        if not fn:
+            return {"ok": False, "error": f"未知 action：{action}"}
+        ok, msg = await asyncio.to_thread(fn)
+        return {"ok": ok, "action": action, "error": "" if ok else msg}
     return await asyncio.to_thread(OAS_SVC.docker_action, OAS_SVC.load(), action)
 
 
 @app.get("/api/oas/logs", dependencies=[Depends(_require_service_token)])
 async def oas_logs(tail: int = 120):
+    if SUPERVISOR is not None:
+        return {"ok": True, "lines": SUPERVISOR.log_tail(tail)}
     return await asyncio.to_thread(OAS_SVC.logs, OAS_SVC.load(), tail)
 
 
@@ -1601,6 +1639,7 @@ async def oas_update(payload: dict = Body(default={})):
         str(payload.get("branch") or ""),
         restart=bool(payload.get("restart", True)),
         server_url=OAS_SERVER, idle=_accounts_idle(), force=bool(payload.get("force")),
+        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None),
     )
 
 

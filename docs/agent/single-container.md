@@ -1,8 +1,9 @@
 # 单容器部署：OAS + gateway（迁移指南）
 
-> 目标：一个容器里同时跑 **OAS server** 和 **gateway**，不再单独跑 `oas` 容器。
-> 仍然是**两个进程、两套 Python venv**：OAS 用 3.10，gateway 用它自己的 venv，
-> 只通过 `127.0.0.1:22267` 的 HTTP + 共享的 `log/events` 文件通信。
+> 目标：一个容器里跑 **gateway（supervisor）** 和 **OAS server（子进程）**，不再单独跑 `oas` 容器。
+> OAS server 由 gateway 的 `OasSupervisor` 拉起/重启，所以面板里的「重启/更新 OAS」
+> 仍然可用，不需要 docker socket。仍然是**两套 Python venv**：OAS 用 3.10 依赖，
+> gateway 用独立 venv，只通过 `127.0.0.1:22267` HTTP + 共享 `log/events` 通信。
 >
 > **不要**把 gateway 和 OAS 合成一个 Python 进程（依赖冲突、崩溃域耦合）。
 > 也不建议用 `OAS_PROC_MODE=1`（见文末“另一种理解”）。
@@ -12,8 +13,8 @@
 ```
 ┌──────────────────────────── oas-gate 容器 ────────────────────────────┐
 │                                                                       │
-│  OAS server (python 3.10)  ←──PYTHONPATH oas-tap──  gateway (venv)    │
-│  :22267 (127.0.0.1)                                 :8765 (0.0.0.0)   │
+│  gateway (venv, supervisor) ──spawn──▶ OAS server (python 3.10)        │
+│  :8765 (0.0.0.0)                      :22267 (127.0.0.1)              │
 │         │                                                  │          │
 │         └──── log/events (共享卷，tap 写 / gateway 读) ─────┘          │
 │                                                                       │
@@ -126,12 +127,15 @@ cat /root/oas-gate/gateway/oas-service.json   # token 字段
 | 账号 start/stop / AI / 日志 / 历史 | ✅ |
 | 配置页 / schema / 热加载 | ✅（走容器内 127.0.0.1:22267） |
 | 弹窗模板学习 | ✅（写 OAS 挂载目录） |
-| 服务页「重启 OAS 容器 / 更新并重启」 | ❌ 容器内没有 docker；需要重建镜像/重启容器 |
+| 服务页「重启 / 更新 OAS」 | ✅ gateway 直接重启 OAS server 子进程（不需要 docker） |
+| OAS 代码更新 | ✅ 服务页 fetch/checkout/ff-only + 重启 OAS server |
 | OASX（OAS 自己的 WebUI） | 默认不暴露（127.0.0.1） |
-| 更新 OAS 代码 | 重建镜像（或临时进容器 git pull + 重启容器） |
+| 重启整个容器 | ❌ 面板不能重启自己；用 docker restart / compose |
+| 改 OAS requirements | ❌ 需要重建镜像（依赖装在镜像里） |
 | 更新 gateway | 重建镜像 |
 
-如果一定要在面板里更新/重启 OAS，需要把 `/var/run/docker.sock` 挂进容器（等于给 web 进程 root 权限），不建议；更安全的是重建镜像。
+面板的「重启/更新 OAS」走 gateway 的 supervisor，不需要 docker.sock；
+只有“重启整个容器/重建镜像”这类操作需要宿主机做。
 
 ## 7. 回滚
 
@@ -143,7 +147,22 @@ cd /mnt/disk1/appdata/yys-unraid-redroid && docker compose up -d oas
 cd /root/oas-gate && gateway/.venv/bin/python gateway/agent_cli.py gateway start
 ```
 
-## 8. “gate 内置 OAS”的另一种理解：ProcManager 模式
+## 8. 代码自持：OAS 目录可以是空卷
+
+gateway 的 supervisor 支持首次 clone：
+
+```yaml
+environment:
+  OAS_REPO_URL: https://github.com/refreshcoder/OnmyojiAutoScript.git
+  OAS_REPO_BRANCH: local-patches
+volumes:
+  - oas-code:/app/OnmyojiAutoScript     # 命名卷，由 gateway 首次 clone
+```
+
+这样代码完全由容器/gateway 维护；配置和日志也在这个卷里。
+迁移旧环境时仍建议先用宿主机目录 bind mount，确认能跑再换成命名卷。
+
+## 9. “gate 内置 OAS”的另一种理解：ProcManager 模式
 
 如果你指的是 **gateway 直接拉起 OAS 脚本进程**（不在容器里跑 OAS server），那是：
 

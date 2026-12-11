@@ -29,6 +29,12 @@ services:
       OAS_WEB_PORT: "22267"
       # OAS server 与 gateway 在同一容器，直接用 localhost
       OAS_SERVER_URL: "http://127.0.0.1:22267"
+      OAS_SUPERVISED: "1"
+      OAS_PYTHON: "/usr/local/bin/python3"
+      OAS_TAP_DIR: "/opt/oas-tap"
+      # 首次启动时如果 OAS 目录为空，可让 gateway 自动 clone：
+      # OAS_REPO_URL: "https://github.com/refreshcoder/OnmyojiAutoScript.git"
+      # OAS_REPO_BRANCH: "local-patches"
       # 不要设置 OAS_PROC_MODE：本模式由 OAS server 管理脚本进程
     volumes:
       # OAS 代码/配置/日志（沿用现有目录，迁移不搬数据）
