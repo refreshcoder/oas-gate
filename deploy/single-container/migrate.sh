@@ -291,6 +291,14 @@ cmd_cutover() {
   fi
   ok "8765 已释放"
 
+  # gateway 已停：把最新的宿主 DB 复制到新容器的 data 目录，
+  # 避免只使用 backup 时的旧 DB，丢掉 backup 之后的事件历史。
+  mkdir -p "$ROOT/data"
+  if [ -f "$DB" ]; then
+    cp -a "$DB" "$ROOT/data/cockpit.db"
+    ok "已复制最新 cockpit.db -> data/cockpit.db"
+  fi
+
   say "== 停旧 OAS 容器（保留容器和代码）"
   if docker inspect "$OLD_CONTAINER" >/dev/null 2>&1; then
     docker compose -f "$OLD_COMPOSE" stop "$OLD_CONTAINER"

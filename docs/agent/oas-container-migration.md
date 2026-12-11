@@ -77,6 +77,20 @@ docker exec oas-gate adb devices
 会 down 新容器、`docker start oas`、恢复宿主机 gateway。
 OAS 目录全程未搬迁，回滚不需要恢复代码。
 
+## 迁移后访问
+
+- 面板（局域网）：`http://192.168.1.208:8765`
+- 宿主机内部：`http://172.31.99.3:8765`
+- OASX：`http://192.168.1.208:22267`
+- 宿主机上的 agent 工具需要显式指定：
+
+  ```bash
+  GATEWAY_URL=http://172.31.99.3:8765 ./scripts/doctor.sh --json
+  GATEWAY_URL=http://172.31.99.3:8765 ./scripts/status.sh --json
+  ```
+
+旧的 `http://192.168.1.200:8765` 不再由宿主机进程提供；单容器不发布 host port。
+
 ## 注意
 
 - 在跑任务的内存状态不会迁移；先等任务结束或主动停止；
