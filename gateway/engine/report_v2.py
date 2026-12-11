@@ -91,13 +91,25 @@ def _by_task(logs: list[dict], task: str) -> list[dict]:
     return [x for x in logs if x["task"] == task]
 
 
+def _unique(items: list[dict], key) -> list[dict]:
+    seen = set()
+    out = []
+    for x in items:
+        k = key(x)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(x)
+    return out
+
+
 def _parse_hang(logs: list[dict]) -> list[dict]:
     items = []
     for x in _by_task(logs, "KekkaiActivation"):
         m = _CARD_HANG_RE.search(x["text"])
         if m:
             items.append({"card": m.group(1), "time": _fmt_time(x["dt"])})
-    return items
+    return _unique(items, lambda x: x["card"])
 
 
 def _parse_foster(logs: list[dict]) -> list[dict]:
@@ -107,7 +119,7 @@ def _parse_foster(logs: list[dict]) -> list[dict]:
         if m:
             items.append({"type": m.group(1).strip(), "value": int(m.group(2)),
                           "friend": "", "time": _fmt_time(x["dt"])})
-    return items
+    return _unique(items, lambda x: (x["type"], x["value"]))
 
 
 def _parse_duel(logs: list[dict]) -> dict | None:
@@ -139,7 +151,7 @@ def _parse_wanted(logs: list[dict]) -> list[dict]:
         monster = re.sub(r"[\[\]（）()【】].*$", "", monster).strip()
         items.append({"monster": monster, "need": int(m.group(1)),
                       "reward": "", "friend": "", "time": _fmt_time(x["dt"])})
-    return items
+    return _unique(items, lambda x: (x["monster"], x["need"]))
 
 
 def _parse_delegation(logs: list[dict]) -> list[dict]:
@@ -148,7 +160,7 @@ def _parse_delegation(logs: list[dict]) -> list[dict]:
         m = _DELEGATE_RE.search(x["text"])
         if m:
             items.append({"name": m.group(1).strip(), "reward": "", "time": _fmt_time(x["dt"])})
-    return items
+    return _unique(items, lambda x: x["name"])
 
 
 def _battle_counts(logs: list[dict], task: str) -> dict | None:
