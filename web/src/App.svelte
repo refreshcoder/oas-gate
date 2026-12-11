@@ -1106,16 +1106,14 @@
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--dim2)]">
             <span>{acc.emu && acc.emu !== '—' ? acc.emu : '未配置设备'}</span>
             {#each (acc.health ?? []).slice(0, 2) as h, i}
-              {#if h[2] !== 'dim'}
-                <span class="inline-flex items-center {h[2] === 'ok' ? 'text-[var(--green)]' : 'text-[var(--amber)]'}"
-                  title={`${h[0]}：${h[1]}`} aria-label={`${h[0]}：${h[1]}`}>
+                <span class="inline-flex items-center {h[2] === 'ok' ? 'text-[var(--green)]' : h[2] === 'warn' ? 'text-[var(--amber)]' : h[2] === 'fail' ? 'text-[var(--red)]' : 'text-[var(--dim2)]'}"
+                  title={`${h[0]}：${h[1]}${h[2] === 'dim' ? '（暂无数据）' : ''}`} aria-label={`${h[0]}：${h[1]}`}>
                   {#if i === 0}
                     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5a3 3 0 0 1 0-4l1.5-1.5a3 3 0 0 1 4 4l-1 1"/><path d="M9.5 6.5a3 3 0 0 1 0 4L8 12a3 3 0 0 1-4-4l1-1"/></svg>
                   {:else}
                     <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg>
                   {/if}
                 </span>
-              {/if}
             {/each}
             <span>今日总任务 <b class="text-[var(--text)]">{acc.stats.total ?? acc.stats.done}</b>（成功 <b class="text-[var(--green)]">{acc.stats.ok}</b>）</span>
             {#if accStatsRate(acc) !== null}<span>成功率 <b class="text-[var(--text)]">{accStatsRate(acc)}%</b></span>{/if}
