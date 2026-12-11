@@ -267,6 +267,15 @@ def cmd_doctor(args) -> int:
         add("disk", None, severity="warn", error=str(e))
 
     stray = stray_processes(env("OAS_CONTAINER", "oas") if oas_mode == "docker" else None)
+    if stray:
+        # gateway 投影说账号在 RUNNING 时，长时间无日志可能是长战斗/长任务，
+        # 不能只凭日志 mtime 判僵死；只报「投影已空闲却仍持有日志」的进程。
+        try:
+            accs = _accounts() or []
+            states = {a.get("id"): a.get("state") for a in accs if isinstance(a, dict)}
+            stray = [x for x in stray if states.get(x.get("account")) not in ("RUNNING", "PREPARING")]
+        except Exception:  # noqa: BLE001
+            pass
     if stray is None:
         add("oas_stray", None, severity="warn", hint="原生 Windows 或无法读取容器进程，跳过")
     elif stray:
