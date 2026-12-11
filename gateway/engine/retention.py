@@ -114,10 +114,16 @@ def run_retention(roots: list[Path], db_path: Path, days: int,
 
 async def retention_loop(roots: list[Path], db_path: Path, days: int,
                          interval_hours: float = 6.0) -> None:
-    """启动时跑一次，之后每 6 小时跑一次。只在真的删了东西时打日志。"""
+    """启动后延迟跑一次，之后每 6 小时跑一次。只在真的删了东西时打日志。"""
+    # 首次扫描 1.4G NDJSON 是 CPU/GIL 密集的；即使放到线程里，也会和事件循环
+    # 抢 GIL。先让 uvicorn 完成 startup、health 可用，再开始清理。
+    await asyncio.sleep(120)
     while True:
         try:
-            summary = run_retention(roots, db_path, days)
+            # 不能同步跑：启动时第一次扫描 1.4G NDJSON + 11 万行 DB 会
+            # 阻塞事件循环，uvicorn 迟迟不完成 startup，health 永远 000。
+            import asyncio as _asyncio
+            summary = await _asyncio.to_thread(run_retention, roots, db_path, days)
             if any(summary.values()):
                 print(f"[retention] 清理完成 {summary}", flush=True)
         except Exception as e:  # noqa: BLE001

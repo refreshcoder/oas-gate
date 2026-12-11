@@ -42,3 +42,6 @@ gateway/i18n-cache.json
 
 # 迁移运行时数据（ADB 凭据等）
 runtime/
+
+# 单容器 gateway DB 目录
+data/

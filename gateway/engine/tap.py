@@ -45,13 +45,15 @@ def discover(event_root: Path):
     return found
 
 
-async def tail_loop(event_root: Path, on_event, interval: float = 0.5):
+async def tail_loop(event_root: Path, on_event, interval: float = 0.5,
+                     start_at_end: bool = False):
     """轮询 event_root 下的所有 *.ndjson（每进程一个文件），增量读取。
 
     on_event(evt) 为协程回调。
     """
     offsets: dict[str, int] = {}
     ticks = 0
+    first_pass = True
     while True:
         try:
             # retention 会删掉过期文件。这里每 ~60s 清一次失效的 offset，
@@ -64,6 +66,13 @@ async def tail_loop(event_root: Path, on_event, interval: float = 0.5):
             for acc, files in discover(event_root).items():
                 for p in files:
                     key = str(p)
+                    if start_at_end and first_pass and key not in offsets:
+                        # 单容器迁移/重启：历史 NDJSON 可能 1.4G，启动时从 0 重放
+                        # 会阻塞事件循环几分钟。首次只从文件末尾开始读新事件。
+                        try:
+                            offsets[key] = p.stat().st_size
+                        except OSError:
+                            offsets[key] = 0
                     off = offsets.get(key, 0)
                     lines, off = read_new_lines(p, off)
                     offsets[key] = off
@@ -77,4 +86,5 @@ async def tail_loop(event_root: Path, on_event, interval: float = 0.5):
                         await on_event(evt.get("acc") or acc, evt)
         except Exception:
             pass
+        first_pass = False
         await asyncio.sleep(interval)

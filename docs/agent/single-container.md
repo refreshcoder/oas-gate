@@ -18,14 +18,15 @@
 ┌──────────────────────────── oas-gate 容器 ────────────────────────────┐
 │                                                                       │
 │  gateway (venv, supervisor) ──spawn──▶ OAS server (python 3.10)        │
-│  :8765 (0.0.0.0)                      :22267 (0.0.0.0, OASX)          │
+│  192.168.1.208:8765 / 172.31.99.3:8765  192.168.1.208:22267           │
 │         │                                                  │          │
 │         └──── log/events (共享卷，tap 写 / gateway 读) ─────┘          │
 │                                                                       │
 │  挂载：OAS 代码/配置/日志、gateway 的 cockpit.db / ai-settings / token  │
 └───────────────────────────────────────────────────────────────────────┘
-                              │ host network
-                        模拟器 ADB (192.168.1.206/207:5555)
+                    br0 (192.168.1.208)        yys-gate (172.31.99.3)
+                         │                              │
+              模拟器 ADB (192.168.1.206/207)      宿主机 / 面板访问
 ```
 
 ## 0. 迁移前备份
@@ -54,7 +55,7 @@ docker compose stop oas
 确认 8765 / 22267 都没人监听：
 
 ```bash
-ss -ltnp | grep -E ':8765|:22267' || echo clear
+# 新容器不占宿主机端口，面板走 192.168.1.208:8765
 ```
 
 ## 2. 构建前端和镜像
@@ -97,14 +98,15 @@ Start scheduler loop: MAVEL
 INFO: Uvicorn running on http://0.0.0.0:8765
 ```
 
-OASX 默认监听 `0.0.0.0:22267`（host network 下即宿主机端口）；
+OASX 默认监听 `0.0.0.0:22267`，局域网地址是 `http://192.168.1.208:22267`；
 不需要 OASX 时把 compose 的 `OAS_WEB_HOST` 改成 `127.0.0.1`，并在防火墙层面限制 22267。
+gateway 面板地址是 `http://192.168.1.208:8765`（宿主机内部可用 `http://172.31.99.3:8765`）。
 
 ## 5. 验收
 
 ```bash
-curl -s http://127.0.0.1:8765/api/health | python3 -m json.tool | head -30
-curl -s http://127.0.0.1:8765/api/accounts | python3 -m json.tool | head
+curl -s http://172.31.99.3:8765/api/health | python3 -m json.tool | head -30
+curl -s http://172.31.99.3:8765/api/accounts | python3 -m json.tool | head
 
 # 宿主机上的 doctor：容器名不一样了
 OAS_CONTAINER=oas-gate ./scripts/doctor.sh --json
@@ -127,13 +129,13 @@ cat /root/oas-gate/gateway/oas-service.json   # token 字段
 
 | 能力 | 单容器模式 |
 |---|---|
-| gateway Web / API | ✅ `:8765` |
+| gateway Web / API | ✅ `192.168.1.208:8765` |
 | 账号 start/stop / AI / 日志 / 历史 | ✅ |
 | 配置页 / schema / 热加载 | ✅（走容器内 127.0.0.1:22267） |
 | 弹窗模板学习 | ✅（写 OAS 挂载目录） |
 | 服务页「重启 / 更新 OAS」 | ✅ gateway 直接重启 OAS server 子进程（不需要 docker） |
 | OAS 代码更新 | ✅ 服务页 fetch/checkout/ff-only + 重启 OAS server |
-| OASX（OAS 自己的 WebUI） | 默认 `0.0.0.0:22267`；可改 127.0.0.1 关闭 |
+| OASX（OAS 自己的 WebUI） | `192.168.1.208:22267`；可改 127.0.0.1 关闭 |
 | 重启整个容器 | ❌ 面板不能重启自己；用 docker restart / compose |
 | 改 OAS requirements | ❌ 需要重建镜像（依赖装在镜像里） |
 | 更新 gateway | 重建镜像 |

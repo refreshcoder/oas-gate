@@ -52,7 +52,7 @@ git -C "$OAS" rev-parse --short HEAD          # 迁移前 HEAD
 git -C "$OAS" status --porcelain              # 原有未跟踪 .bak 之外应无变化
 git -C "$OAS" show --stat --oneline HEAD      # 本地补丁还在
 
-curl -s localhost:8765/api/health | python3 -m json.tool
+curl -s http://172.31.99.3:8765/api/health | python3 -m json.tool
 docker exec oas-gate adb devices
 ```
 
@@ -60,12 +60,12 @@ docker exec oas-gate adb devices
 
 ## 网络变化
 
-新容器使用 `network_mode: host`：
+新容器接双网络（不能 host network：宿主机到不了 br0 上的 redroid）：
 
-- OAS 可直连 `192.168.1.206/207:5555`；
-- gateway 监听宿主机 `8765`；
-- OASX 默认 `0.0.0.0:22267` → 地址从旧 `192.168.1.205:22267`
-  变为 `http://<宿主机IP>:22267`；
+- `br0` `192.168.1.208`：访问 redroid `206/207:5555`，也是 OASX/面板的 LAN 地址；
+- `yys-gate` `172.31.99.3`：宿主机访问 gateway / OAS HTTP；
+- 面板：`http://192.168.1.208:8765`（局域网）或 `http://172.31.99.3:8765`（宿主机）；
+- OASX：`http://192.168.1.208:22267`；
 - 不需要 OASX 时把 compose 的 `OAS_WEB_HOST` 改成 `127.0.0.1`。
 
 ## 回滚

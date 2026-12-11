@@ -229,7 +229,7 @@ export function createStream() {
     try {
       // 能力探测：WS 快照里也有，这里先拿一次，避免首屏按钮闪现
       try {
-        const e = await fetch(`${API}/api/env`);
+        const e = await fetch(`${API}/api/env?refresh=1`);
         if (e.ok) {
           const d = await e.json();
           capabilities = d.capabilities || [];

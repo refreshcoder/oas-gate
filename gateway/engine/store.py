@@ -1,7 +1,9 @@
 import asyncio, json, time, sqlite3, os
 from pathlib import Path
 
-DB = Path(__file__).parent / "cockpit.db"
+# 单容器部署把 DB 放到独立的 bind mount 目录，避免单文件 bind mount +
+# overlay 上的 SQLite WAL 出现卡死；默认仍是 gateway/engine/cockpit.db。
+DB = Path(os.environ.get("OAS_DB") or (Path(__file__).parent / "cockpit.db"))
 # gateway 自己的一份 NDJSON 镜像（tap 写的是 OAS_EVENT_ROOT，那个才是权威来源）。
 # 这里按天轮转，好让 retention 能一并清理 —— 之前是单文件 events.ndjson 无限追加。
 NDJSON_DIR = Path(__file__).parent / "events"

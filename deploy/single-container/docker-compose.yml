@@ -27,12 +27,22 @@ services:
     container_name: oas-gate
     restart: unless-stopped
 
-    # 必须 host network：
-    #   - OAS 要直连 redroid（192.168.1.206/207:5555）
-    #   - gateway 监听宿主 8765
-    #   - OAS server 默认 0.0.0.0:22267（OASX 用），gateway 走 127.0.0.1
-    # 如果只想内网本机访问 OASX，把 OAS_WEB_HOST 改成 127.0.0.1。
-    network_mode: host
+    # 不能 host network：宿主机到不了 br0 上的 redroid（macvlan 子口）。
+    # 必须和旧 oas 一样接双网络：
+    #   br0  : 访问 redroid 192.168.1.206/207:5555，并提供 OASX
+    #   gate : yys-gate，宿主机通过它访问 gateway / OAS HTTP
+    networks:
+      br0:
+        ipv4_address: 192.168.1.208
+        gw_priority: 100          # 默认路由仍走 macvlan
+      gate:
+        ipv4_address: 172.31.99.3
+
+    # 保留宿主机 8765（浏览器继续用 http://192.168.1.200:8765）
+    # 若本机 Docker 的 port publish 与双网络不兼容，可去掉 ports，改用
+    # http://192.168.1.208:8765（macvlan 地址）。
+    ports:
+      - "8765:8765"
 
     environment:
       TZ: Asia/Shanghai
@@ -44,8 +54,11 @@ services:
       OAS_ROOT: /app/OnmyojiAutoScript
       OAS_EVENT_ROOT: /app/OnmyojiAutoScript/log/events
       OAS_SERVER_URL: http://127.0.0.1:22267
-      # 0.0.0.0 = 保留 OASX（地址变成 http://<宿主机IP>:22267）
+      # 单容器首启不要重放 1.4G 历史 NDJSON，直接从文件末尾跟新事件
+      OAS_TAP_START_AT_END: "1"
+      # 0.0.0.0 = 保留 OASX（地址变成 http://192.168.1.208:22267）
       # 127.0.0.1 = 只允许容器内访问
+      OAS_DB: /data/cockpit.db
       OAS_WEB_HOST: "0.0.0.0"
       OAS_WEB_PORT: "22267"
 
@@ -57,8 +70,8 @@ services:
       - /root/oas-gate/runtime/android:/root/.android:rw
       - /root/oas-gate/runtime/uiautomator2:/root/.uiautomator2:rw
 
-      # gateway 运行数据（迁移前先 touch 成文件，否则 Docker 会建成目录）
-      - /root/oas-gate/gateway/engine/cockpit.db:/opt/oas-gate/gateway/engine/cockpit.db
+      # gateway 运行数据：DB 放在独立目录（目录 bind mount，避免单文件 bind 的 WAL I/O 卡死）
+      - /root/oas-gate/data:/data
       - /root/oas-gate/gateway/ai-settings.json:/opt/oas-gate/gateway/ai-settings.json
       - /root/oas-gate/gateway/oas-service.json:/opt/oas-gate/gateway/oas-service.json
       - /root/oas-gate/log:/opt/oas-gate/log
@@ -75,3 +88,11 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+networks:
+  br0:
+    external: true
+    name: br0
+  gate:
+    external: true
+    name: yys-gate

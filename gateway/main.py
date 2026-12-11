@@ -216,7 +216,9 @@ async def startup():
         pass
     if EVENT_ROOT is not None:
         print(f"[tap] tailing {EVENT_ROOT}", flush=True)
-        asyncio.create_task(tail_loop(EVENT_ROOT, on_tap_event))
+        asyncio.create_task(tail_loop(
+            EVENT_ROOT, on_tap_event,
+            start_at_end=_os.environ.get("OAS_TAP_START_AT_END") == "1"))
     else:
         print("[tap] 未设置 OAS_EVENT_ROOT -> 不读事件（界面保持空）", flush=True)
 

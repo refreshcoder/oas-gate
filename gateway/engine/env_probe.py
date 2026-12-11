@@ -26,6 +26,7 @@ OAS 在容器里、gateway 在宿主，宿主 `python3` 跑不了 OAS，
 from __future__ import annotations
 
 import os
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ from pathlib import Path
 # 探测结果缓存：环境不会在进程运行期间变化，探一次就够。
 # 但**不要**缓存失败结果给用户看死——提供 refresh 用。
 _cache: dict | None = None
+_cache_at: float = 0.0
 
 @dataclass
 class Probe:
@@ -77,8 +79,8 @@ class Probe:
 def probe(oas_root: str | None, oas_python: str, oas_server: str,
           event_root: str | None, *, refresh: bool = False) -> dict:
     """返回 {capabilities:[...], checks:{...}}。结果缓存。"""
-    global _cache
-    if _cache is not None and not refresh:
+    global _cache, _cache_at
+    if _cache is not None and not refresh and (time.time() - _cache_at) < 30:
         return _cache
 
     p = Probe()
@@ -125,9 +127,11 @@ def probe(oas_root: str | None, oas_python: str, oas_server: str,
         p.process_reason = "" if p.process else p.config_hotload_reason
 
     _cache = p.to_dict()
+    _cache_at = time.time()
     return _cache
 
 
 def reset_cache():
-    global _cache
+    global _cache, _cache_at
     _cache = None
+    _cache_at = 0.0

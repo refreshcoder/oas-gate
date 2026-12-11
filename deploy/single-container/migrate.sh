@@ -38,6 +38,11 @@ if [ ! -d "$BACKUP_ROOT" ] && [ -f "$RUNTIME/backup-path" ]; then
   BACKUP_ROOT="$(cat "$RUNTIME/backup-path")"
 fi
 TOKEN_FILE="$GATEWAY/oas-service.json"
+NEW_LAN_IP="${NEW_LAN_IP:-192.168.1.208}"
+NEW_GATE_IP="${NEW_GATE_IP:-172.31.99.3}"
+GATEWAY_URL="${GATEWAY_URL:-http://$NEW_GATE_IP:8765}"
+OAS_HTTP_URL="${OAS_HTTP_URL:-http://$NEW_GATE_IP:22267}"
+HOST_GATEWAY_URL="http://127.0.0.1:8765"
 DB="$GATEWAY/engine/cockpit.db"
 GIT=(git -C "$OAS")
 
@@ -71,7 +76,7 @@ new_running() {
 wait_health() {
   local n=0
   while [ $n -lt 120 ]; do
-    if curl -fsS --max-time 3 http://127.0.0.1:8765/api/health >/dev/null 2>&1; then
+    if curl -fsS --max-time 3 "$GATEWAY_URL/api/health" >/dev/null 2>&1; then
       return 0
     fi
     n=$((n+1)); sleep 1
@@ -217,8 +222,14 @@ cmd_runtime() {
     ok "uiautomator2 缓存已放入 runtime/uiautomator2"
   fi
 
-  mkdir -p "$GATEWAY/engine"
-  [ -e "$DB" ] || touch "$DB"
+  mkdir -p "$GATEWAY/engine" "$ROOT/data"
+  if [ -f "$BACKUP_ROOT/cockpit.db" ]; then
+    [ -f "$ROOT/data/cockpit.db" ] || cp -a "$BACKUP_ROOT/cockpit.db" "$ROOT/data/cockpit.db"
+    ok "gateway DB 已放入 data/cockpit.db"
+  else
+    [ -e "$ROOT/data/cockpit.db" ] || touch "$ROOT/data/cockpit.db"
+    warn "备份里没有 cockpit.db，已创建空 DB"
+  fi
   [ -f "$GATEWAY/ai-settings.json" ] || echo '{}' > "$GATEWAY/ai-settings.json"
   [ -f "$TOKEN_FILE" ] || echo '{}' > "$TOKEN_FILE"
   ok "gateway 数据文件已就绪"
@@ -253,6 +264,7 @@ cmd_cutover() {
     say "  1) 停宿主机 gateway（释放 8765）"
     say "  2) docker compose -f $OLD_COMPOSE stop $OLD_CONTAINER"
     say "  3) docker compose -f $COMPOSE up -d"
+    say "     gateway: $GATEWAY_URL   OASX: http://$NEW_LAN_IP:22267"
     say ""
     say "确认无误后执行：$0 cutover --yes"
     return 2
@@ -331,7 +343,7 @@ cmd_verify() {
     old_running && warn "旧容器仍在运行（应停止）" || ok "旧容器已停止"
   fi
 
-  if curl -fsS --max-time 3 http://127.0.0.1:8765/api/health >/tmp/oas-migrate-health.json 2>/dev/null; then
+  if curl -fsS --max-time 3 "$GATEWAY_URL/api/health" >/tmp/oas-migrate-health.json 2>/dev/null; then
     "$PY" - <<'PY'
 import json
 d=json.load(open('/tmp/oas-migrate-health.json'))
@@ -349,7 +361,7 @@ PY
   local token
   token="$("$PY" -c "import json;print(json.load(open('$TOKEN_FILE')).get('token',''))" 2>/dev/null || true)"
   if [ -n "$token" ]; then
-    if curl -fsS --max-time 5 -H "X-OAS-Token: $token" http://127.0.0.1:8765/api/oas/status >/tmp/oas-migrate-status.json; then
+    if curl -fsS --max-time 5 -H "X-OAS-Token: $token" "$GATEWAY_URL/api/oas/status" >/tmp/oas-migrate-status.json; then
       "$PY" - <<'PY'
 import json
 d=json.load(open('/tmp/oas-migrate-status.json'))
@@ -374,7 +386,7 @@ PY
     warn "无法执行 adb devices"
   fi
 
-  if curl -fsS --max-time 5 http://127.0.0.1:22267/script_menu >/dev/null 2>&1; then
+  if curl -fsS --max-time 5 "$OAS_HTTP_URL/script_menu" >/dev/null 2>&1; then
     ok "OAS HTTP :22267 可达"
   else
     warn "OAS HTTP :22267 不可达（OAS_WEB_HOST=127.0.0.1 时属正常，网关内部仍可用）"
@@ -408,7 +420,7 @@ cmd_rollback() {
   fi
   "$PY" "$GATEWAY/agent_cli.py" gateway start || true
   sleep 3
-  curl -fsS --max-time 5 http://127.0.0.1:8765/api/health >/dev/null \
+  curl -fsS --max-time 5 "$HOST_GATEWAY_URL/api/health" >/dev/null \
     && ok "宿主机 gateway 已恢复" \
     || warn "gateway 尚未就绪，查看 $ROOT/log/gateway.log"
 }

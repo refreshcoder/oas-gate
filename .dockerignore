@@ -20,3 +20,6 @@ docs
 !docs/agent
 gateway/engine/events/
 runtime/
+
+# 单容器 gateway DB 目录
+data/
