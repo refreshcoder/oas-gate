@@ -20,7 +20,11 @@
     err = '';
     try {
       const r = await fetch(`${API_BASE}/api/ai`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const d = j?.detail;
+        throw new Error(typeof d === 'string' ? d : (d?.message || `HTTP ${r.status}`));
+      }
       st = await r.json();
       mode = st!.mode;
       model = st!.model;
@@ -50,9 +54,10 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
-      const j = await r.json();
+      const j = await r.json().catch(() => ({}));
       if (!r.ok) {
-        err = j?.detail ?? '保存失败';
+        const d = j?.detail;
+        err = typeof d === 'string' ? d : (d?.message || `HTTP ${r.status}`);
         return;
       }
       keyInput = '';
@@ -75,7 +80,11 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key: '' }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const d = j?.detail;
+        throw new Error(typeof d === 'string' ? d : (d?.message || `HTTP ${r.status}`));
+      }
       await load();
       msg = '已清除 API Key，AI 托管关闭';
       onchange?.();

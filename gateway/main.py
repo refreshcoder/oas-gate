@@ -672,6 +672,15 @@ async def health():
     }
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception(request: Request, exc: Exception):
+    """未捕获异常也返回 JSON，前端不会把 "Internal Server Error" 当 JSON 解析。"""
+    import traceback
+    traceback.print_exc()
+    return JSONResponse(status_code=500, content={
+        "detail": {"code": "INTERNAL", "message": f"{type(exc).__name__}: {exc}"}})
+
+
 @app.get("/api/ai")
 async def get_ai():
     """AI 托管状态：是否启用、模式、额度、触发条件。

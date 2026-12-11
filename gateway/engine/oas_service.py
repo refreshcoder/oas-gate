@@ -63,8 +63,17 @@ def save(cfg: dict) -> dict:
     p = settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    data = json.dumps(cfg, ensure_ascii=False, indent=2)
+    tmp.write_text(data, encoding="utf-8")
+    try:
+        os.replace(tmp, p)
+    except OSError:
+        # 单文件 bind mount 无法 rename（EXDEV），退化为直接覆盖。
+        p.write_text(data, encoding="utf-8")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     try:
         os.chmod(p, 0o600)
     except OSError:

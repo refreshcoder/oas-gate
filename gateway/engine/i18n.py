@@ -352,7 +352,14 @@ def remember(mapping: dict) -> int:
             data[k] = v
     tmp = CACHE_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, CACHE_PATH)
+    try:
+        os.replace(tmp, CACHE_PATH)
+    except OSError:
+        CACHE_PATH.write_text(tmp.read_text(encoding="utf-8"), encoding="utf-8")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     _cache.update(key=None)  # 下次 _load_cache 重新读
     return len(data)
 

@@ -72,6 +72,17 @@ def test_clear_key_disables():
     assert ai_config.public(cfg)["key_set"] is False
 
 
+def test_save_falls_back_when_replace_cross_device():
+    """单文件 bind mount 下 os.replace 会 EXDEV；必须退化为直接覆盖。"""
+    from unittest.mock import patch
+    _reset_file()
+    with patch("engine.ai_config.os.replace", side_effect=OSError(18, "Invalid cross-device link")):
+        cfg = ai_config.save({"daily_limit": 7})
+    assert cfg["daily_limit"] == 7
+    assert json.loads(ai_config.settings_path().read_text(encoding="utf-8"))["daily_limit"] == 7
+    assert not ai_config.settings_path().with_suffix(".json.tmp").exists()
+
+
 def test_validate_rejects_bad_values():
     for patch in ({"mode": "yolo"}, {"daily_limit": 0}, {"daily_limit": "abc"},
                   {"base_url": "ftp://x"}, {"model": "  "}):

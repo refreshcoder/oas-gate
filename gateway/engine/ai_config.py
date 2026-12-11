@@ -128,8 +128,18 @@ def save(patch: dict) -> dict:
     p = settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
+    data = json.dumps(cfg, ensure_ascii=False, indent=2)
+    tmp.write_text(data, encoding="utf-8")
+    try:
+        os.replace(tmp, p)
+    except OSError:
+        # 单容器把 ai-settings.json 单文件 bind mount 进容器，
+        # overlay 里的 tmp -> 挂载点会 EXDEV；直接覆盖目标文件。
+        p.write_text(data, encoding="utf-8")
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
     try:
         os.chmod(p, 0o600)  # 里面有 key，只给运行 gateway 的用户
     except OSError:
