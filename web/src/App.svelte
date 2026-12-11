@@ -466,10 +466,27 @@
   const SHEET_TABS = ['logs', 'history', 'config'] as const;
   type SheetTab = typeof SHEET_TABS[number] | 'detail' | 'service';
   let sheet = $state<SheetTab | null>(null);
+  let connInfoOpen = $state(false);
+  let statusInfo = $state<any>(null);
   let detailData = $state<RunDetail | null>(null);
   let detailLoading = $state(false);
   /** 从时间轴/日志跳到历史时只看某个任务；普通打开历史则为 null */
   let historyTask = $state<string | null>(null);
+
+  function openStatusInfo(a: Account) {
+    const ds = displayState(a);
+    statusInfo = {
+      name: a.name,
+      state: ds === 'STANDBY' ? '待命' : STATE_TEXT[a.state],
+      raw: a.state,
+      task: a.current?.task && a.current.task !== '—' ? (a.current.task_label || a.current.task) : '—',
+      step: a.current?.step || '—',
+      progress: Math.round((a.current?.progress || 0) * 100),
+      next: a.next && a.next.task !== '—' ? `${a.next.label || a.next.task} · ${a.next.at}` : '无',
+      issue: a.issue || null,
+      health: a.health || [],
+    };
+  }
 
   function openSheet(t: SheetTab) {
     if (!acc) return;
@@ -790,6 +807,56 @@
       </div>
     </div>
   {/if}
+  {#if statusInfo}
+    <div class="fixed inset-0 z-[70] bg-black/45 flex items-center justify-center p-4" role="presentation" tabindex="-1"
+      onclick={() => (statusInfo = null)}
+      onkeydown={(e) => { if (e.key === 'Escape') statusInfo = null; }}>
+      <div class="w-full max-w-[460px] rounded-[var(--r)] border border-[var(--line2)] bg-[var(--panel)] shadow-2xl"
+        role="dialog" aria-modal="true" aria-label="账号状态详情" tabindex="-1"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => e.stopPropagation()}>
+        <div class="flex items-center gap-2 px-4 py-3 border-b border-[var(--line)]">
+          <span class="text-[14px] font-semibold">{statusInfo.name}</span>
+          <span class={statusInfo.raw === 'NEEDS_HUMAN' ? 'text-[var(--red)]' : statusInfo.raw === 'RUNNING' ? 'text-[var(--green)]' : 'text-[var(--dim)]'}>{statusInfo.state}</span>
+          <span class="text-[10.5px] text-[var(--dim2)] font-mono">{statusInfo.raw}</span>
+          <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (statusInfo = null)} aria-label="关闭">✕</button>
+        </div>
+        <div class="p-4 space-y-2 text-[11.5px]">
+          <div class="grid grid-cols-[72px_1fr] gap-y-1 gap-x-2">
+            <span class="text-[var(--dim2)]">当前任务</span><span class="text-[var(--text)]">{statusInfo.task}</span>
+            <span class="text-[var(--dim2)]">当前步骤</span><span class="text-[var(--dim)]">{statusInfo.step}</span>
+            <span class="text-[var(--dim2)]">进度</span><span class="font-mono">{statusInfo.progress}%</span>
+            <span class="text-[var(--dim2)]">下一步</span><span class="text-[var(--dim)]">{statusInfo.next}</span>
+          </div>
+          {#if statusInfo.issue}
+            <div class="rounded-lg border border-[var(--red)]/40 bg-[rgba(248,113,113,.06)] p-2.5">
+              <div class="text-[var(--red)] font-medium">{statusInfo.issue.title}</div>
+              <div class="text-[var(--dim)] mt-0.5 whitespace-pre-wrap">{statusInfo.issue.desc}</div>
+              {#if statusInfo.issue.history_hint?.text}
+                <div class="text-[10.5px] text-[var(--dim2)] mt-1">{statusInfo.issue.history_hint.text}</div>
+              {/if}
+            </div>
+          {/if}
+          {#if statusInfo.health.length}
+            <div>
+              <div class="text-[10px] text-[var(--dim2)] mb-1">健康检查</div>
+              {#each statusInfo.health as h}
+                <div class="flex gap-2 font-mono text-[10.5px]">
+                  <span class={h[1] === 'ok' ? 'text-[var(--green)]' : h[1] === 'warn' ? 'text-[var(--amber)]' : 'text-[var(--red)]'}>{h[1]}</span>
+                  <span class="text-[var(--dim2)]">{h[0]}</span>
+                  <span class="text-[var(--dim)] truncate">{h[2]}</span>
+                </div>
+              {/each}
+            </div>
+          {/if}
+          {#if !statusInfo.issue && !statusInfo.health.length}
+            <div class="text-[var(--dim2)]">没有额外的错误/健康信息；状态正常。</div>
+          {/if}
+        </div>
+      </div>
+    </div>
+  {/if}
+
   {#if toast}
     <!-- toast 抬高到批次条之上（sticky 条约 44px 高），避免遮挡配置页底栏 -->
     <div class="fixed bottom-[60px] left-1/2 -translate-x-1/2 z-50 max-w-[90vw] px-4 py-2 rounded-lg bg-[var(--panel2)] border border-[var(--line2)] text-[13px] shadow-lg">{toast}</div>
@@ -825,14 +892,37 @@
       <span class="w-1.5 h-1.5 rounded-full {aiStatus?.enabled ? 'bg-[var(--violet)]' : 'bg-[var(--dim2)]'}"></span>
       <span class="hidden sm:inline">AI {aiStatus?.enabled ? (aiStatus.mode === 'auto' ? '自动执行' : '仅建议') : '未启用'}</span>
     </button>
-    <span
+    <button
       class="top-btn text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}"
-      title={stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}
+      title="连接详情（点击查看原因）"
+      aria-label="连接状态详情"
+      onclick={() => (connInfoOpen = !connInfoOpen)}
     >
-      <span class="hidden sm:inline">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}</span>
+      <span class="hidden sm:inline">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'连接异常'}</span>
       <span class="sm:hidden" aria-hidden="true">{stream.conn==='online'?'●':stream.conn==='connecting'?'◐':'▲'}</span>
-    </span>
+    </button>
   </header>
+
+  {#if connInfoOpen}
+    <div class="fixed top-[58px] right-3 z-[60] w-[320px] rounded-[var(--r)] border border-[var(--line2)] bg-[var(--panel)] shadow-2xl p-3 text-[11.5px]">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="font-medium text-[12px]">事件流连接</span>
+        <span class="px-1.5 py-0.5 rounded {stream.conn==='online'?'text-[var(--green)] bg-[var(--green)]/10':stream.conn==='connecting'?'text-[var(--dim)] bg-[var(--panel2)]':'text-[var(--amber)] bg-[var(--amber)]/10'}">{stream.conn}</span>
+        <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (connInfoOpen = false)} aria-label="关闭">✕</button>
+      </div>
+      <div class="space-y-1 font-mono text-[10.5px] text-[var(--dim)]">
+        <div>API: {stream.apiBase || '同源'}</div>
+        <div>重连尝试: {stream.attempts}{stream.nextRetryMs ? ` · 下次 ${Math.round(stream.nextRetryMs/1000)}s 后` : ''}</div>
+        <div>已同步遗漏事件: {stream.syncedCount}</div>
+        <div>服务端时间: {stream.serverTime || '—'}</div>
+        {#if stream.lastError}<div class="text-[var(--amber)] whitespace-pre-wrap break-all">错误: {stream.lastError}</div>{/if}
+      </div>
+      <div class="flex gap-2 mt-2">
+        <button class="px-2 py-1 rounded border border-[var(--line)]" onclick={() => { stream.connect(); connInfoOpen = false; }}>立即重连</button>
+        <button class="px-2 py-1 rounded border border-[var(--line)]" onclick={() => { stream.connect(); }}>重连并保持</button>
+      </div>
+    </div>
+  {/if}
 
   <div class="flex flex-1 min-h-0 min-w-0 {r.name === 'account' ? 'pt-[42px] md:pt-0' : ''}">
     <!-- rail -->
@@ -847,10 +937,17 @@
         {#each accounts as a}
           <button class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[var(--panel2)] {a.id === r.id ? 'bg-[var(--panel2)]' : ''}" onclick={() => go('#/a/'+a.id+'/overview')}>
             <div class="flex items-center gap-2 text-[13px]">
-              <span class="w-2 h-2 rounded-full {dotForState(displayState(a))}"></span>
+              <span class="w-2 h-2 rounded-full cursor-pointer {dotForState(displayState(a))}" role="button" tabindex="0" title="点击查看状态详情"
+                onclick={(e) => { e.stopPropagation(); openStatusInfo(a); }}
+                onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openStatusInfo(a); } }}></span>
               <span class="font-medium">{a.name}</span>
             </div>
-            <div class="text-[11px] text-[var(--dim2)] ml-4 truncate"><StatusIcon state={displayState(a)} size={10} /></div>
+            <span class="inline-block text-[11px] text-[var(--dim2)] ml-4 truncate text-left cursor-pointer" title="点击查看状态详情"
+                role="button" tabindex="0"
+                onclick={(e) => { e.stopPropagation(); openStatusInfo(a); }}
+                onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openStatusInfo(a); } }}>
+                <StatusIcon state={displayState(a)} size={10} />
+              </span>
           </button>
         {/each}
       </div>
@@ -935,9 +1032,12 @@
             <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-[var(--card-pad)] flex flex-col gap-[var(--card-gap)]">
               <div class="flex items-center justify-between gap-2 min-w-0">
                 <div class="flex items-center gap-2 min-w-0">
-                  <span class="w-2 h-2 rounded-full shrink-0 {dotForState(displayState(a))}"></span>
+                  <span class="w-2 h-2 rounded-full shrink-0 cursor-pointer {dotForState(displayState(a))}" role="button" tabindex="0" title="点击查看状态详情"
+                    onclick={(e) => { e.stopPropagation(); openStatusInfo(a); }}
+                    onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openStatusInfo(a); } }}></span>
                   <span class="font-semibold text-[15px] truncate">{a.name}</span>
-                  <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0"><StatusIcon state={displayState(a)} size={11} /></span>
+                  <button class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0" title="点击查看状态详情"
+                    onclick={(e) => { e.stopPropagation(); openStatusInfo(a); }}><StatusIcon state={displayState(a)} size={11} /></button>
                 </div>
                 <button class="text-[var(--dim2)] hover:text-[var(--text)] shrink-0 p-0.5" title={`打开 ${a.name}`} aria-label={`打开 ${a.name}`}
                   onclick={() => go('#/a/'+a.id+'/overview')}>
@@ -985,7 +1085,8 @@
         <div class="mb-3">
           <div class="flex items-center gap-3 mb-1 flex-wrap">
             <h1 class="text-[22px] font-semibold">{acc.name}</h1>
-            <StatusIcon state={displayState(acc)} size={14} />
+            <button class="inline-flex" title="点击查看状态详情" aria-label="状态详情"
+              onclick={() => openStatusInfo(acc)}><StatusIcon state={displayState(acc)} size={14} /></button>
             <div class="flex-1 min-w-4"></div>
             {#if stream.canControl}
               <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"

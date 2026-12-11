@@ -24,6 +24,11 @@ export function createStream() {
   let conn = $state<Conn>('connecting');
   let serverTime = $state<string>('');
   let syncedCount = $state(0);
+  /** 连接诊断：点击顶栏连接状态时展示，不用再靠猜 */
+  let lastError = $state('');
+  let attempts = $state(0);
+  let nextRetryMs = $state(0);
+  let connectedAt = $state(0);
   /**
    * 原始事件环形缓冲（最近 200 条），仅供调试面板（⌘⇧D）查看。
    * 不进主路径：正常界面不读它，避免为调试功能增加日常开销。
@@ -189,7 +194,8 @@ export function createStream() {
       ws = new WebSocket(HTTP_BASE.replace(/^http/, 'ws') + '/api/stream');
     } catch { scheduleReconnect(); return; }
     ws.onopen = () => {
-      conn = 'online'; retryMs = 2000;
+      conn = 'online'; retryMs = 2000; attempts = 0; lastError = '';
+      nextRetryMs = 0; connectedAt = Date.now();
       ws?.send(JSON.stringify({ type: 'hello', v: 1, client: '0.1.0' }));
     };
     ws.onmessage = (e) => {
@@ -213,14 +219,23 @@ export function createStream() {
       } else if (msg.type === 'event') applyEvent(msg.event);
       else if (msg.type === 'ping') ws?.send(JSON.stringify({ type: 'pong' }));
     };
-    ws.onclose = () => { conn = 'offline'; scheduleReconnect(); };
-    ws.onerror = () => { try { ws?.close(); } catch {} };
+    ws.onclose = (e) => {
+      conn = 'offline';
+      attempts += 1;
+      lastError = `WebSocket 已断开${e?.code ? `（code ${e.code}${e.reason ? ', ' + e.reason : ''}）` : ''}`;
+      scheduleReconnect();
+    };
+    ws.onerror = () => {
+      lastError = 'WebSocket 连接/握手失败（检查代理是否转发 /api）';
+      try { ws?.close(); } catch {}
+    };
   }
 
   function scheduleReconnect() {
     if (reconnectTimer) clearTimeout(reconnectTimer);
     conn = 'offline';
     reconnectTimer = setTimeout(connect, retryMs);
+    nextRetryMs = retryMs;
     retryMs = Math.min(retryMs * 1.5, 10000);
   }
 
@@ -268,6 +283,11 @@ export function createStream() {
     get conn() { return conn; },
     get serverTime() { return serverTime; },
     get syncedCount() { return syncedCount; },
+    get lastError() { return lastError; },
+    get attempts() { return attempts; },
+    get nextRetryMs() { return nextRetryMs; },
+    get connectedAt() { return connectedAt; },
+    get apiBase() { return HTTP_BASE; },
     get logLines() { return logLines; },
     get rawEvents() { return rawEvents; },
     get actionResults() { return actionResults; },
