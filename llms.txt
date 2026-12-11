@@ -41,11 +41,13 @@
 - `GET /api/accounts/{aid}/runs/{rid}` — 单次任务详情
 - `GET /api/report/daily?format=json` — 日报
 - `POST /api/oas/action` / `POST /api/oas/update` — OAS 启停/更新（token）
+- `GET /api/oas/versions` — 版本/tag/落后领先/切换历史（token）
+- `POST /api/oas/version` — 切换到 tag/commit，默认重启并回滚（token）
 - `WS /api/stream` — 实时事件流
 
 ## 禁止
 
 - 不操作 `vaultwarden`、`redroid*`、`dsh`
 - 不在 OAS 任务运行时重启/更新（除非用户明确 force）
-- 不设置 `OAS_PROC_MODE=1`（容器模式会双跑 OAS）
+- 不在 gateway 里再起第二份 OAS server（账号启停只走 OAS HTTP）
 - 不把 8765 暴露到公网（除 `/api/oas/*` 外无鉴权）

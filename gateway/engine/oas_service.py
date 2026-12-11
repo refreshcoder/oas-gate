@@ -383,6 +383,8 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
     before = repo_state(cfg)
     if not before.get("ok"):
         return before
+    if before.get("branch") == "HEAD":
+        return {"ok": False, "error": "当前处于 detached HEAD（版本切换后），先切回分支再更新"}
     prev = _git_out(cfg, "rev-parse", "HEAD")
     p = pull_ff(cfg, remote, branch)
     if not p["ok"]:

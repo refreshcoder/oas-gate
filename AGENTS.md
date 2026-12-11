@@ -43,6 +43,8 @@ OAS 引擎（Docker 或原生，Python 3.10） --tap--> NDJSON 事件 --> gatewa
 | 重启 gateway | `python gateway/agent_cli.py gateway restart`（跨平台）；旧方式 `pkill -f '[u]vicorn.run'; setsid ./scripts/gateway.sh ...` |
 | 重启 OAS | `POST /api/oas/action` `{"action":"restart"}`，带 `X-OAS-Token`；有任务时会被拒绝（可 `force`） |
 | 更新 OAS | `POST /api/oas/update` `{"remote":"origin","branch":"local-patches"}` |
+| 查看 OAS 版本 | `GET /api/oas/versions?remote=origin&branch=local-patches`，带 token |
+| 切换 OAS 版本 | `POST /api/oas/version` `{"ref":"tag/commit","restart":true}`，带 token |
 | 启停账号 | `POST /api/accounts/{aid}/runs` / `DELETE /api/accounts/{aid}/runs/current` |
 | 读账号 | `GET /api/accounts` |
 | 读配置 schema | `GET /api/accounts/{aid}/schema` |

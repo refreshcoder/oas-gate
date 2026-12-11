@@ -80,6 +80,15 @@ def test_checkout_refuses_busy():
     assert not r["ok"] and "正在运行" in r["error"]
 
 
+def test_update_refuses_detached_head():
+    root = make_repo()
+    cfg = cfg_for(root)
+    S.checkout_version(cfg, "v1", restart=False, server_url=None, idle=True)
+    r = S.update(cfg, "origin", "local-patches", restart=False, server_url=None,
+                 idle=True)
+    assert not r["ok"] and "detached" in r["error"]
+
+
 def test_versions_requires_remote_ref():
     root = make_repo()
     cfg = cfg_for(root)
