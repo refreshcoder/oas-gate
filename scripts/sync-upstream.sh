@@ -157,7 +157,7 @@ if grep -q '^def func(config: str, state_queue: multiprocessing.Queue, log_pipe_
         "$OAS/module/server/script_process.py" 2>/dev/null; then
   printf '    ✓ script_process.func 签名\n'
 else
-  printf '    ✗ script_process.func 签名变了（oas_runner.py 会失效）\n'
+  printf '    ✗ script_process.func 签名变了（OAS server 脚本接口可能不兼容）\n'
   FAILED=1
 fi
 

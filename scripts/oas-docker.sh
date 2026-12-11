@@ -10,8 +10,8 @@
 #   - 容器与宿主机共享 vendor/oas 目录（rw），日志自然落到宿主机
 #   - oas-tap 通过 PYTHONPATH 挂进容器，不改 OAS 一行
 #   - gateway 在宿主机，通过 OAS_EVENT_ROOT 读容器的 log/events
-#   - 直接跑 OAS 自己的 server.py（保留 OASX 调度/HTTP API），不再用
-#     gateway 的 oas_runner.py；gateway 通过 OAS_SERVER_URL 控制账号。
+#   - 直接跑 OAS 自己的 server.py（保留 OASX 调度/HTTP API）；
+#     gateway 通过 OAS_SERVER_URL 控制账号。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

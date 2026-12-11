@@ -1,9 +1,7 @@
 """在 gateway 自己的容器里托管 OAS server（单容器 / 自持代码模式）。
 
-和 ProcManager 的区别：
-- ProcManager 起的是「每个账号一个 script.py」的旧执行面；
-- 这里起的是 **OAS 自己的 server.py**，保留 OASX 的调度/队列/HTTP API，
-  gateway 仍然通过 127.0.0.1:22267 和它通信。
+这里起的是 **OAS 自己的 server.py**，保留 OASX 的调度/队列/HTTP API，
+gateway 仍然通过 127.0.0.1:22267 和它通信；账号启停也走同一个 HTTP API。
 
 为什么由 gateway 托管：
 - 单容器部署里没有 docker，服务页的「重启 OAS」不能再操作容器；
