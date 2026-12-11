@@ -16,6 +16,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from engine import oas_patches
+
 DEFAULTS = {
     "path": "/mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript",
     "container": "oas",
@@ -123,11 +125,60 @@ def repo_state(cfg: dict) -> dict:
         parts = line.split()
         if len(parts) >= 3 and parts[2] == "(fetch)":
             remotes.append({"name": parts[0], "url": parts[1]})
+    try:
+        patch_state = oas_patches.status(path)
+    except Exception as e:  # noqa: BLE001 - 补丁状态不能拖垮仓库状态
+        patch_state = {"ok": False, "state": "error", "error": f"{type(e).__name__}: {e}",
+                       "base": "", "head": "", "total": 0, "applied": 0, "patches": []}
     return {
         "ok": True, "path": path, "branch": branch, "head": head, "subject": subject,
         "dirty": bool(dirty), "dirty_files": dirty.splitlines()[:20],
-        "remotes": remotes,
+        "remotes": remotes, "patches": patch_state,
     }
+
+
+def patches(cfg: dict) -> dict:
+    """只读补丁状态；写操作走 apply_patches。"""
+    return oas_patches.status(cfg["path"])
+
+
+def apply_patches(cfg: dict, *, restart: bool, server_url: str | None,
+                  idle: bool, force: bool = False, restart_fn=None) -> dict:
+    """从 manifest base clean 状态应用补丁；失败/重启失败回滚工作区。"""
+    if not idle and not force:
+        return {"ok": False, "error": "账号正在运行任务，拒绝应用补丁（可先停任务或强制）"}
+    st = oas_patches.status(cfg["path"])
+    if not st.get("ok"):
+        return st
+    if st.get("state") == "applied":
+        return {**st, "ok": True, "message": "补丁已全部应用"}
+    if st.get("state") != "clean":
+        return {**st, "ok": False,
+                "error": f"当前补丁状态为 {st.get('state')}，只允许从 base clean 状态应用"}
+    prev = _git_out(cfg, "rev-parse", "HEAD")
+    applied = oas_patches.apply(cfg["path"])
+    if not applied.get("ok"):
+        return applied
+    if not restart:
+        _remember(cfg, {"action": "patches", "commit": prev[:7], "applied": applied.get("applied")})
+        return {**applied, "restarted": False}
+    if restart_fn is not None:
+        ok, msg = restart_fn()
+        d = {"ok": ok, "error": "" if ok else msg}
+    else:
+        d = docker_action(cfg, "restart")
+    if not d["ok"]:
+        _git(cfg, "reset", "--hard", prev)
+        return {"ok": False, "error": f"重启失败：{d['error']}，已回滚补丁"}
+    if not oas_healthy(server_url):
+        _git(cfg, "reset", "--hard", prev)
+        if restart_fn is not None:
+            restart_fn()
+        else:
+            docker_action(cfg, "restart")
+        return {"ok": False, "error": "补丁应用后 OAS 健康检查失败，已回滚"}
+    _remember(cfg, {"action": "patches", "commit": prev[:7], "applied": applied.get("applied")})
+    return {**applied, "restarted": True}
 
 
 def branches(cfg: dict) -> dict:
@@ -272,6 +323,7 @@ def versions(cfg: dict, remote: str = "origin", branch: str = "", *,
             "head": remote_head, "commit": remote_commit, "subject": remote_subject,
             "ahead": ahead, "behind": behind,
         },
+        "patches": oas_patches.status(cfg["path"]),
         "tags": tags(cfg, limit),
         "commits": _log_lines(cfg, remote_ref or "HEAD", limit),
         "history": list(cfg.get("history") or [])[:20],
@@ -279,7 +331,8 @@ def versions(cfg: dict, remote: str = "origin", branch: str = "", *,
 
 
 def checkout_version(cfg: dict, ref: str, *, restart: bool, server_url: str | None,
-                     idle: bool, force: bool = False, restart_fn=None) -> dict:
+                     idle: bool, force: bool = False, restart_fn=None,
+                     use_patches: bool = False) -> dict:
     """切到指定 tag/commit/分支；失败回滚到切换前的引用并重启。"""
     if not idle and not force:
         return {"ok": False, "error": "账号正在运行任务，拒绝切换版本（可先停任务或强制）"}
@@ -293,6 +346,12 @@ def checkout_version(cfg: dict, ref: str, *, restart: bool, server_url: str | No
     if not verify["ok"]:
         return {"ok": False, "error": f"引用不存在：{ref}（先 fetch / 刷新版本）"}
     target = verify["stdout"].strip()
+    if use_patches:
+        m = oas_patches.load()
+        if not m.get("ok"):
+            return {"ok": False, "error": m.get("error") or "补丁 manifest 不可用"}
+        if target != m["base"]:
+            return {"ok": False, "error": f"目标 {ref} 不是 manifest base，拒绝带补丁切换"}
     prev = _git_out(cfg, "rev-parse", "HEAD")
     prev_branch = state.get("branch") or ""
     is_branch = _git(cfg, "show-ref", "--verify", "--quiet", f"refs/heads/{ref}")["ok"]
@@ -304,12 +363,21 @@ def checkout_version(cfg: dict, ref: str, *, restart: bool, server_url: str | No
                 "subject": _git_out(cfg, "log", "-1", "--pretty=%s"),
                 "branch": _git_out(cfg, "rev-parse", "--abbrev-ref", "HEAD"),
                 "detached": not is_branch}
-
     def rollback() -> None:
+        # 补丁应用在工作区里；先清掉再切回原引用。
+        _git(cfg, "reset", "--hard", "HEAD")
         if prev_branch and prev_branch != "HEAD":
             _git(cfg, "checkout", prev_branch)
         else:
             _git(cfg, "checkout", "--detach", prev)
+
+    if use_patches:
+        applied = oas_patches.apply(cfg["path"])
+        if not applied.get("ok"):
+            rollback()
+            return {"ok": False, "error": f"补丁应用失败，已回滚：{applied.get('error', '')}",
+                    "patches": applied}
+        switched["patches"] = applied
 
     if not restart:
         _remember(cfg, {"action": "switch", "ref": ref, "commit": switched["head"],
@@ -386,7 +454,8 @@ def oas_healthy(server_url: str | None, timeout: float = 60.0) -> bool:
 
 
 def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: str | None,
-           idle: bool, force: bool = False, restart_fn=None) -> dict:
+           idle: bool, force: bool = False, restart_fn=None,
+           use_patches: bool = False) -> dict:
     if not idle and not force:
         return {"ok": False, "error": "账号正在运行任务，拒绝重启 OAS（可先停任务或强制）"}
     before = repo_state(cfg)
@@ -398,10 +467,24 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
     p = pull_ff(cfg, remote, branch)
     if not p["ok"]:
         return p
+    patch_result = None
+    if use_patches:
+        m = oas_patches.load()
+        if not m.get("ok"):
+            _git(cfg, "reset", "--hard", prev)
+            return {"ok": False, "error": m.get("error") or "补丁 manifest 不可用"}
+        if _git_out(cfg, "rev-parse", "HEAD") != m["base"]:
+            _git(cfg, "reset", "--hard", prev)
+            return {"ok": False, "error": "更新目标不是 manifest base，拒绝应用补丁"}
+        patch_result = oas_patches.apply(cfg["path"])
+        if not patch_result.get("ok"):
+            _git(cfg, "reset", "--hard", prev)
+            return {"ok": False, "error": f"补丁应用失败，已回滚：{patch_result.get('error', '')}",
+                    "patches": patch_result}
     if not restart:
         _remember(cfg, {"action": "update", "ref": branch, "commit": p.get("head"),
                         "subject": p.get("subject"), "detached": False})
-        return {"ok": True, **p, "restarted": False}
+        return {"ok": True, **p, "restarted": False, "patches": patch_result}
     if restart_fn is not None:
         ok, msg = restart_fn()
         d = {"ok": ok, "error": "" if ok else msg}
@@ -421,4 +504,5 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
     _remember(cfg, {"action": "update", "ref": branch, "commit": p.get("head"),
                     "subject": p.get("subject"), "detached": False})
     return {"ok": True, **p, "restarted": True, "rolled_back": False,
-            "head_before": prev[:7], "head_after": p.get("head")}
+            "head_before": prev[:7], "head_after": p.get("head"),
+            "patches": patch_result}

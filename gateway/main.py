@@ -1492,6 +1492,9 @@ async def oas_overview():
     else:
         container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
     repo_public = {k: repo.get(k) for k in ("ok", "branch", "head", "subject", "dirty")}
+    ps = repo.get("patches") or {}
+    repo_public["patches"] = {k: ps.get(k) for k in
+                              ("ok", "state", "base", "head", "applied", "total", "error")}
     return {"repo": repo_public, "container": container, "idle": _accounts_idle(),
             "mode": (container or {}).get("status")}
 
@@ -1506,6 +1509,23 @@ async def oas_status():
         container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
     return {"repo": repo, "container": container, "idle": _accounts_idle(),
             "token_set": bool(cfg.get("token")), "server_url": OAS_SERVER or ""}
+
+
+@app.get("/api/oas/patches", dependencies=[Depends(_require_service_token)])
+async def oas_patches_status():
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(OAS_SVC.patches, cfg)
+
+
+@app.post("/api/oas/patches/apply", dependencies=[Depends(_require_service_token)])
+async def oas_patches_apply(payload: dict = Body(default={})):
+    """从 manifest base clean 状态应用补丁；默认重启并健康检查。"""
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(
+        OAS_SVC.apply_patches, cfg,
+        restart=bool(payload.get("restart", True)), server_url=OAS_SERVER,
+        idle=_accounts_idle(), force=bool(payload.get("force")),
+        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
 
 
 @app.get("/api/oas/branches", dependencies=[Depends(_require_service_token)])
@@ -1580,7 +1600,8 @@ async def oas_version(payload: dict = Body(default={})):
         OAS_SVC.checkout_version, OAS_SVC.load(), ref,
         restart=bool(payload.get("restart", True)), server_url=OAS_SERVER,
         idle=_accounts_idle(), force=bool(payload.get("force")),
-        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
+        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None),
+        use_patches=bool(payload.get("patches")))
 
 
 @app.post("/api/oas/update", dependencies=[Depends(_require_service_token)])
@@ -1593,6 +1614,7 @@ async def oas_update(payload: dict = Body(default={})):
         restart=bool(payload.get("restart", True)),
         server_url=OAS_SERVER, idle=_accounts_idle(), force=bool(payload.get("force")),
         restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None),
+        use_patches=bool(payload.get("patches")),
     )
 
 

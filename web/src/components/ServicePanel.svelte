@@ -25,6 +25,7 @@
   let showLogs = $state(false);
   let restart = $state(true);
   let force = $state(false);
+  let usePatches = $state(false);
 
   const KEY = 'oasServiceToken';
 
@@ -132,11 +133,24 @@
     });
   }
 
+  async function doApplyPatches() {
+    await run('patches', async () => {
+      const d = await call('/api/oas/patches/apply', {
+        method: 'POST',
+        body: JSON.stringify({ restart, force }),
+      });
+      onmessage(d.ok
+        ? `补丁已应用：${d.applied}/${d.total}${d.restarted ? '（已重启 OAS）' : ''}`
+        : `补丁应用失败：${d.error}`);
+      await load();
+    });
+  }
+
   async function doUpdate() {
     await run('update', async () => {
       const d = await call('/api/oas/update', {
         method: 'POST',
-        body: JSON.stringify({ remote, branch, restart, force }),
+        body: JSON.stringify({ remote, branch, restart, force, patches: usePatches }),
       });
       onmessage(d.ok
         ? `更新完成：${d.head_before} → ${d.head}${d.restarted ? '（已重启 OAS）' : ''}`
@@ -160,7 +174,7 @@
     await run('switch', async () => {
       const d = await call('/api/oas/version', {
         method: 'POST',
-        body: JSON.stringify({ ref, restart, force }),
+        body: JSON.stringify({ ref, restart, force, patches: usePatches }),
       });
       onmessage(d.ok
         ? `已切换到 ${ref}（${d.switched?.head}）${d.restarted ? '，OAS 已重启' : ''}`
@@ -262,6 +276,47 @@
       </div>
     </div>
 
+    {#if status.repo?.patches}
+      {@const ps = status.repo.patches}
+      <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+        <div class="flex items-center gap-2 mb-2 flex-wrap">
+          <span class="text-[12.5px] font-medium">外部补丁</span>
+          <span class="text-[10px] px-1.5 py-0.5 rounded {ps.state === 'applied' ? 'bg-[var(--green)]/15 text-[var(--green)]' : ps.state === 'clean' ? 'bg-[var(--blue)]/15 text-[var(--blue)]' : 'bg-[var(--amber)]/15 text-[var(--amber)]'}">
+            {ps.state}
+          </span>
+          <span class="text-[10.5px] text-[var(--dim2)] font-mono">{ps.applied}/{ps.total} applied</span>
+          <span class="ml-auto text-[10px] text-[var(--dim2)] font-mono truncate" title={ps.dir}>{ps.dir}</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 text-[10.5px] font-mono text-[var(--dim2)]">
+          <div>base <span class="text-[var(--dim)]">{ps.base?.slice(0, 12)}</span></div>
+          <div>HEAD <span class="text-[var(--dim)]">{ps.head?.slice(0, 12)}</span></div>
+        </div>
+        {#if ps.state === 'unmanaged'}
+          <div class="text-[10.5px] text-[var(--amber)] mt-2">
+            当前 HEAD 不是 manifest base：补丁集未启用。切到 base 后再应用，或继续使用 local-patches。
+          </div>
+        {:else if ps.error}
+          <div class="text-[10.5px] text-[var(--red)] mt-2">{ps.error}</div>
+        {/if}
+        <div class="mt-2 space-y-1">
+          {#each ps.patches ?? [] as p}
+            <div class="flex items-center gap-2 text-[10.5px]">
+              <span class={p.applied ? 'text-[var(--green)]' : 'text-[var(--dim2)]'}>{p.applied ? '✓' : '·'}</span>
+              <span class="font-mono text-[var(--dim2)]">{p.file}</span>
+              <span class="truncate text-[var(--dim)]">{p.description}</span>
+            </div>
+          {/each}
+        </div>
+        {#if ps.state === 'clean'}
+          <div class="mt-2 flex items-center gap-2">
+            <button class="text-[11px] px-2.5 py-1 rounded border border-[var(--violet)]/50 text-[var(--violet)]"
+              disabled={!!busy} onclick={doApplyPatches}>应用补丁并重启</button>
+            <span class="text-[10px] text-[var(--dim2)]">要求账号空闲；失败会自动回滚</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
       <div class="text-[12.5px] font-medium mb-2">仓库与分支</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -303,6 +358,7 @@
       <div class="flex flex-wrap items-center gap-3 mt-2 text-[10.5px] text-[var(--dim2)]">
         <label class="flex items-center gap-1"><input type="checkbox" bind:checked={restart} /> 更新后重启 OAS</label>
         <label class="flex items-center gap-1"><input type="checkbox" bind:checked={force} /> 有任务也强制重启</label>
+        <label class="flex items-center gap-1"><input type="checkbox" bind:checked={usePatches} /> 更新/切换后应用外部补丁</label>
         <span>更新只做 fast-forward，分叉会拒绝。</span>
       </div>
       {#if busy}<div class="text-[10.5px] text-[var(--dim2)] mt-2">执行中：{busy}…</div>{/if}

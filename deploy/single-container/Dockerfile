@@ -21,6 +21,7 @@ ENV PYTHONUNBUFFERED=1 \
     OAS_SERVER_URL=http://127.0.0.1:22267 \
     OAS_SUPERVISED=1 \
     OAS_PYTHON=/usr/local/bin/python3 \
+    OAS_PATCHES_DIR=/opt/oas-gate/oas-patches \
     OAS_TAP_DIR=/opt/oas-tap \
     OAS_WEB_HOST=127.0.0.1 \
     OAS_WEB_PORT=22267 \
@@ -31,6 +32,7 @@ WORKDIR /opt/oas-gate
 
 COPY gateway /opt/oas-gate/gateway
 COPY web/dist /opt/oas-gate/web/dist
+COPY oas-patches /opt/oas-gate/oas-patches
 COPY oas-tap /opt/oas-tap
 
 # gateway 独立 venv：OAS 的依赖和 gateway 的依赖互不污染
