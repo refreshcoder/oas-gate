@@ -1,0 +1,51 @@
+# 单容器部署：OAS + gateway 在同一个容器里（两个进程）
+#
+# 前提：
+#   1. 已构建 yys-oas:local（OAS 依赖 + adb 的底座）
+#   2. 已构建前端：cd web && npm ci && npm run build
+#   3. 宿主机上旧的 gateway 进程和旧的 oas 容器已停止
+#
+# 构建/启动：
+#   docker compose -f deploy/single-container/docker-compose.yml build
+#   docker compose -f deploy/single-container/docker-compose.yml up -d
+#
+# 说明：
+#   - network_mode: host：OAS 要直连模拟器 ADB；gateway 监听宿主 8765
+#   - OAS server 只监听 127.0.0.1:22267（不暴露 OASX）
+#   - 服务页的「重启/更新 OAS」依赖 docker，本模式不可用；更新走重建镜像
+services:
+  oas-gate:
+    build:
+      context: ../..
+      dockerfile: deploy/single-container/Dockerfile
+    image: oas-gate:local
+    container_name: oas-gate
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+      OAS_ACCOUNTS: "LEVEL MAVEL"
+      OAS_WEB_HOST: "127.0.0.1"
+      OAS_WEB_PORT: "22267"
+      # OAS server 与 gateway 在同一容器，直接用 localhost
+      OAS_SERVER_URL: "http://127.0.0.1:22267"
+      # 不要设置 OAS_PROC_MODE：本模式由 OAS server 管理脚本进程
+    volumes:
+      # OAS 代码/配置/日志（沿用现有目录，迁移不搬数据）
+      - /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript:/app/OnmyojiAutoScript:rw
+      # gateway 运行数据（事件历史 / AI 配置 / 服务 token）
+      - /root/oas-gate/gateway/engine/cockpit.db:/opt/oas-gate/gateway/engine/cockpit.db
+      - /root/oas-gate/gateway/ai-settings.json:/opt/oas-gate/gateway/ai-settings.json
+      - /root/oas-gate/gateway/oas-service.json:/opt/oas-gate/gateway/oas-service.json
+      - /root/oas-gate/log:/opt/oas-gate/log
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

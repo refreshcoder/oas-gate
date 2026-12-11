@@ -1,0 +1,162 @@
+# 单容器部署：OAS + gateway（迁移指南）
+
+> 目标：一个容器里同时跑 **OAS server** 和 **gateway**，不再单独跑 `oas` 容器。
+> 仍然是**两个进程、两套 Python venv**：OAS 用 3.10，gateway 用它自己的 venv，
+> 只通过 `127.0.0.1:22267` 的 HTTP + 共享的 `log/events` 文件通信。
+>
+> **不要**把 gateway 和 OAS 合成一个 Python 进程（依赖冲突、崩溃域耦合）。
+> 也不建议用 `OAS_PROC_MODE=1`（见文末“另一种理解”）。
+
+## 架构
+
+```
+┌──────────────────────────── oas-gate 容器 ────────────────────────────┐
+│                                                                       │
+│  OAS server (python 3.10)  ←──PYTHONPATH oas-tap──  gateway (venv)    │
+│  :22267 (127.0.0.1)                                 :8765 (0.0.0.0)   │
+│         │                                                  │          │
+│         └──── log/events (共享卷，tap 写 / gateway 读) ─────┘          │
+│                                                                       │
+│  挂载：OAS 代码/配置/日志、gateway 的 cockpit.db / ai-settings / token  │
+└───────────────────────────────────────────────────────────────────────┘
+                              │ host network
+                        模拟器 ADB (192.168.1.206/207:5555)
+```
+
+## 0. 迁移前备份
+
+```bash
+tar czf oas-migration-$(date +%F).tgz \
+  /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript/config \
+  /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript/log/events \
+  /root/oas-gate/gateway/engine/cockpit.db \
+  /root/oas-gate/gateway/ai-settings.json \
+  /root/oas-gate/gateway/oas-service.json
+```
+
+## 1. 停掉旧的两套
+
+```bash
+# 宿主机 gateway 进程
+pkill -f 'uvicorn main:app' || true
+pkill -f '[u]vicorn.run' || true
+
+# 旧 OAS 容器（compose 栈 yys）
+cd /mnt/disk1/appdata/yys-unraid-redroid
+docker compose stop oas
+```
+
+确认 8765 / 22267 都没人监听：
+
+```bash
+ss -ltnp | grep -E ':8765|:22267' || echo clear
+```
+
+## 2. 构建前端和镜像
+
+```bash
+cd /root/oas-gate
+(cd web && npm ci && npm run build)          # 必须先生成 web/dist
+
+docker build -f deploy/single-container/Dockerfile -t oas-gate:local .
+```
+
+镜像底座直接复用现有 `yys-oas:local`（已含 Python 3.10、OAS 依赖、adb），
+只额外加 gateway venv 和 `web/dist`。
+
+## 3. 准备挂载文件
+
+如果这些文件不存在，先创建空文件（否则 Docker 会建成目录）：
+
+```bash
+touch /root/oas-gate/gateway/engine/cockpit.db
+[ -f /root/oas-gate/gateway/ai-settings.json ] || echo '{}' > /root/oas-gate/gateway/ai-settings.json
+[ -f /root/oas-gate/gateway/oas-service.json ] || echo '{}' > /root/oas-gate/gateway/oas-service.json
+mkdir -p /root/oas-gate/log
+```
+
+## 4. 启动
+
+```bash
+cd /root/oas-gate
+docker compose -f deploy/single-container/docker-compose.yml up -d
+docker logs -f oas-gate
+```
+
+正常日志顺序：
+
+```
+[entrypoint] OAS_ROOT=/app/OnmyojiAutoScript accounts='LEVEL MAVEL' ...
+Start scheduler loop: LEVEL
+Start scheduler loop: MAVEL
+INFO: Uvicorn running on http://0.0.0.0:8765
+```
+
+OAS server 只监听 `127.0.0.1:22267`，**不会**把 OASX 暴露到局域网；
+需要 OASX 时把 `OAS_WEB_HOST` 改 `0.0.0.0` 并自行加端口映射/防火墙。
+
+## 5. 验收
+
+```bash
+curl -s http://127.0.0.1:8765/api/health | python3 -m json.tool | head -30
+curl -s http://127.0.0.1:8765/api/accounts | python3 -m json.tool | head
+
+# 宿主机上的 doctor：容器名不一样了
+OAS_CONTAINER=oas-gate ./scripts/doctor.sh --json
+./scripts/smoke.sh --json
+```
+
+期望：
+
+- `/api/health` 的 `oas_mode` 为 `native`（容器内没有 docker，但 OAS HTTP 通）；
+- 账号能列出来，时间轴/日志开始有事件；
+- `doctor` 的 `oas_container` 可能为 `null`（没 docker），只要 `oas_server` 通就不算错。
+
+服务 token 在宿主机同一个 bind mount：
+
+```bash
+cat /root/oas-gate/gateway/oas-service.json   # token 字段
+```
+
+## 6. 已知边界（迁移前必须接受）
+
+| 能力 | 单容器模式 |
+|---|---|
+| gateway Web / API | ✅ `:8765` |
+| 账号 start/stop / AI / 日志 / 历史 | ✅ |
+| 配置页 / schema / 热加载 | ✅（走容器内 127.0.0.1:22267） |
+| 弹窗模板学习 | ✅（写 OAS 挂载目录） |
+| 服务页「重启 OAS 容器 / 更新并重启」 | ❌ 容器内没有 docker；需要重建镜像/重启容器 |
+| OASX（OAS 自己的 WebUI） | 默认不暴露（127.0.0.1） |
+| 更新 OAS 代码 | 重建镜像（或临时进容器 git pull + 重启容器） |
+| 更新 gateway | 重建镜像 |
+
+如果一定要在面板里更新/重启 OAS，需要把 `/var/run/docker.sock` 挂进容器（等于给 web 进程 root 权限），不建议；更安全的是重建镜像。
+
+## 7. 回滚
+
+```bash
+cd /root/oas-gate
+docker compose -f deploy/single-container/docker-compose.yml down
+# 回到旧模式
+cd /mnt/disk1/appdata/yys-unraid-redroid && docker compose up -d oas
+cd /root/oas-gate && gateway/.venv/bin/python gateway/agent_cli.py gateway start
+```
+
+## 8. “gate 内置 OAS”的另一种理解：ProcManager 模式
+
+如果你指的是 **gateway 直接拉起 OAS 脚本进程**（不在容器里跑 OAS server），那是：
+
+```yaml
+environment:
+  OAS_PROC_MODE: "1"
+  OAS_PYTHON: /opt/oas-venv/bin/python
+```
+
+但有硬伤：
+
+- gateway 的配置页、schema、热加载都依赖 OAS 的 HTTP API，没有 OAS server 就不可用；
+- 账号启停由 `ProcManager` 管，但 OAS 内部的调度/队列/ws 状态都没有了；
+- 无法从面板重启/更新 OAS。
+
+因此**不推荐**。单容器正确姿势是本文的“双进程”：OAS server 管账号，gateway 管展示与控制。

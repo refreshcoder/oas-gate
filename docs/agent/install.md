@@ -7,6 +7,7 @@
 | Linux 原生 gateway + Docker OAS | 当前实机，推荐 | 本文 |
 | Linux 原生 gateway + 原生 OAS | 宿主机已有 Python 3.10 | [native-oas.md](native-oas.md) |
 | Windows 原生 gateway + 原生 OAS | Windows 游戏机 | [native-oas.md](native-oas.md) |
+| 单容器（OAS + gateway） | 不想维护两个容器 | [single-container.md](single-container.md) |
 
 本文按 Docker OAS 写；原生 OAS 的步骤、环境变量和边界见 native-oas.md。
 

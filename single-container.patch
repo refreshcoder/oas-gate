@@ -1,0 +1,606 @@
+diff --git a/.dockerignore b/.dockerignore
+new file mode 100644
+index 0000000..e07dd82
+--- /dev/null
++++ b/.dockerignore
+@@ -0,0 +1,20 @@
++.git
++**/.venv
++**/__pycache__
++**/*.pyc
++node_modules
++web/node_modules
++web/src
++web/tests
++gateway/engine/cockpit.db
++gateway/engine/cockpit.db-*
++gateway/ai-settings.json
++gateway/oas-service.json
++gateway/.gateway.pid
++log/
++events/
++vendor/oas
++oas-cockpit
++docs
++*.md
++!docs/agent
+diff --git a/AGENTS.md b/AGENTS.md
+index f3de305..9354877 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -92,6 +92,7 @@ curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
+ 
+ - Linux + Docker OAS：当前实机，见 [install.md](docs/agent/install.md)；
+ - Linux/Windows + 原生 OAS：见 [native-oas.md](docs/agent/native-oas.md)；
++- 单容器（OAS + gateway 同容器）：见 [single-container.md](docs/agent/single-container.md)；
+ - 原生模式没有 `oas` 容器，`health` 的 `oas_mode=native`；服务页的容器重启/更新不可用。
+ 
+ ## 6. 安装 / 升级 / 卸载
+diff --git a/deploy/single-container/Dockerfile b/deploy/single-container/Dockerfile
+new file mode 100644
+index 0000000..d510293
+--- /dev/null
++++ b/deploy/single-container/Dockerfile
+@@ -0,0 +1,39 @@
++# 单容器：OAS + gateway 同容器（两个进程、两套 venv）
++#
++# 构建前先在本机构建前端：
++#   cd web && npm ci && npm run build
++#
++# 构建：
++#   docker build -f deploy/single-container/Dockerfile -t oas-gate:local .
++#
++# 说明：
++#   - 底座用现有 yys-oas:local（Python 3.10 + OAS 依赖 + adb）
++#   - gateway 用独立 venv，仍然只通过 HTTP/文件与 OAS 通信
++#   - OAS server 只监听 127.0.0.1:22267，不额外暴露 OASX
++FROM yys-oas:local
++
++ENV PYTHONUNBUFFERED=1 \
++    PYTHONDONTWRITEBYTECODE=1 \
++    LANG=C.UTF-8 \
++    TZ=Asia/Shanghai \
++    OAS_ROOT=/app/OnmyojiAutoScript \
++    OAS_EVENT_ROOT=/app/OnmyojiAutoScript/log/events \
++    OAS_SERVER_URL=http://127.0.0.1:22267 \
++    PYTHONPATH=/opt/oas-tap
++
++WORKDIR /opt/oas-gate
++
++COPY gateway /opt/oas-gate/gateway
++COPY web/dist /opt/oas-gate/web/dist
++COPY oas-tap /opt/oas-tap
++
++# gateway 独立 venv：OAS 的依赖和 gateway 的依赖互不污染
++RUN python3 -m venv /opt/oas-gate/gateway/.venv \
++    && /opt/oas-gate/gateway/.venv/bin/pip install --no-cache-dir -q --upgrade pip \
++    && /opt/oas-gate/gateway/.venv/bin/pip install --no-cache-dir -q -r /opt/oas-gate/gateway/requirements.txt
++
++COPY deploy/single-container/entrypoint.sh /entrypoint.sh
++RUN chmod +x /entrypoint.sh
++
++EXPOSE 8765
++ENTRYPOINT ["/entrypoint.sh"]
+diff --git a/deploy/single-container/docker-compose.yml b/deploy/single-container/docker-compose.yml
+new file mode 100644
+index 0000000..c85569a
+--- /dev/null
++++ b/deploy/single-container/docker-compose.yml
+@@ -0,0 +1,51 @@
++# 单容器部署：OAS + gateway 在同一个容器里（两个进程）
++#
++# 前提：
++#   1. 已构建 yys-oas:local（OAS 依赖 + adb 的底座）
++#   2. 已构建前端：cd web && npm ci && npm run build
++#   3. 宿主机上旧的 gateway 进程和旧的 oas 容器已停止
++#
++# 构建/启动：
++#   docker compose -f deploy/single-container/docker-compose.yml build
++#   docker compose -f deploy/single-container/docker-compose.yml up -d
++#
++# 说明：
++#   - network_mode: host：OAS 要直连模拟器 ADB；gateway 监听宿主 8765
++#   - OAS server 只监听 127.0.0.1:22267（不暴露 OASX）
++#   - 服务页的「重启/更新 OAS」依赖 docker，本模式不可用；更新走重建镜像
++services:
++  oas-gate:
++    build:
++      context: ../..
++      dockerfile: deploy/single-container/Dockerfile
++    image: oas-gate:local
++    container_name: oas-gate
++    restart: unless-stopped
++    network_mode: host
++    environment:
++      TZ: Asia/Shanghai
++      OAS_ACCOUNTS: "LEVEL MAVEL"
++      OAS_WEB_HOST: "127.0.0.1"
++      OAS_WEB_PORT: "22267"
++      # OAS server 与 gateway 在同一容器，直接用 localhost
++      OAS_SERVER_URL: "http://127.0.0.1:22267"
++      # 不要设置 OAS_PROC_MODE：本模式由 OAS server 管理脚本进程
++    volumes:
++      # OAS 代码/配置/日志（沿用现有目录，迁移不搬数据）
++      - /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript:/app/OnmyojiAutoScript:rw
++      # gateway 运行数据（事件历史 / AI 配置 / 服务 token）
++      - /root/oas-gate/gateway/engine/cockpit.db:/opt/oas-gate/gateway/engine/cockpit.db
++      - /root/oas-gate/gateway/ai-settings.json:/opt/oas-gate/gateway/ai-settings.json
++      - /root/oas-gate/gateway/oas-service.json:/opt/oas-gate/gateway/oas-service.json
++      - /root/oas-gate/log:/opt/oas-gate/log
++    healthcheck:
++      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=3)"]
++      interval: 30s
++      timeout: 5s
++      retries: 3
++      start_period: 60s
++    logging:
++      driver: json-file
++      options:
++        max-size: "10m"
++        max-file: "3"
+diff --git a/deploy/single-container/entrypoint.sh b/deploy/single-container/entrypoint.sh
+new file mode 100755
+index 0000000..3998f66
+--- /dev/null
++++ b/deploy/single-container/entrypoint.sh
+@@ -0,0 +1,39 @@
++#!/usr/bin/env bash
++# 单容器入口：先起 OAS server（带 tap），再起 gateway；任一退出则整体退出。
++set -euo pipefail
++
++export OAS_ROOT="${OAS_ROOT:-/app/OnmyojiAutoScript}"
++export OAS_EVENT_ROOT="${OAS_EVENT_ROOT:-$OAS_ROOT/log/events}"
++export OAS_SERVER_URL="${OAS_SERVER_URL:-http://127.0.0.1:22267}"
++export OAS_WEB_HOST="${OAS_WEB_HOST:-127.0.0.1}"
++export OAS_WEB_PORT="${OAS_WEB_PORT:-22267}"
++export OAS_ACCOUNTS="${OAS_ACCOUNTS:-LEVEL MAVEL}"
++export PYTHONPATH="/opt/oas-tap:${PYTHONPATH:-}"
++export OAS_TAP=1
++mkdir -p "$OAS_EVENT_ROOT"
++
++echo "[entrypoint] OAS_ROOT=$OAS_ROOT accounts='$OAS_ACCOUNTS' web=$OAS_WEB_HOST:$OAS_WEB_PORT"
++
++cd "$OAS_ROOT"
++# shellcheck disable=SC2086
++python server.py --host "$OAS_WEB_HOST" --port "$OAS_WEB_PORT" --run $OAS_ACCOUNTS &
++OAS_PID=$!
++
++cd /opt/oas-gate/gateway
++/opt/oas-gate/gateway/.venv/bin/python -m uvicorn main:app \
++  --host 0.0.0.0 --port 8765 --proxy-headers &
++GW_PID=$!
++
++cleanup() {
++  trap - INT TERM
++  kill -TERM "$OAS_PID" "$GW_PID" 2>/dev/null || true
++  wait "$OAS_PID" "$GW_PID" 2>/dev/null || true
++}
++trap cleanup INT TERM
++
++# 任何一个进程退出，整体退出（由 restart 策略拉起）
++set +e
++wait -n "$OAS_PID" "$GW_PID"
++CODE=$?
++cleanup
++exit "$CODE"
+diff --git a/docs/agent/install.md b/docs/agent/install.md
+index e87bcfd..cd24be9 100644
+--- a/docs/agent/install.md
++++ b/docs/agent/install.md
+@@ -7,6 +7,7 @@
+ | Linux 原生 gateway + Docker OAS | 当前实机，推荐 | 本文 |
+ | Linux 原生 gateway + 原生 OAS | 宿主机已有 Python 3.10 | [native-oas.md](native-oas.md) |
+ | Windows 原生 gateway + 原生 OAS | Windows 游戏机 | [native-oas.md](native-oas.md) |
++| 单容器（OAS + gateway） | 不想维护两个容器 | [single-container.md](single-container.md) |
+ 
+ 本文按 Docker OAS 写；原生 OAS 的步骤、环境变量和边界见 native-oas.md。
+ 
+diff --git a/docs/agent/manifest.json b/docs/agent/manifest.json
+index a279d6d..6d79491 100644
+--- a/docs/agent/manifest.json
++++ b/docs/agent/manifest.json
+@@ -57,7 +57,8 @@
+   "deployment_modes": {
+     "linux_docker_oas": {"gateway": "linux-native", "oas": "docker", "verified": true},
+     "linux_native_oas": {"gateway": "linux-native", "oas": "native", "verified": false},
+-    "windows_native_oas": {"gateway": "windows-native", "oas": "native", "verified": false}
++    "windows_native_oas": {"gateway": "windows-native", "oas": "native", "verified": false},
++    "single_container": {"gateway": "container", "oas": "container-same", "verified": false}
+   },
+   "env": {
+     "OAS_ROOT": "OAS 代码目录（默认 /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript）",
+diff --git a/docs/agent/single-container.md b/docs/agent/single-container.md
+new file mode 100644
+index 0000000..233d99d
+--- /dev/null
++++ b/docs/agent/single-container.md
+@@ -0,0 +1,162 @@
++# 单容器部署：OAS + gateway（迁移指南）
++
++> 目标：一个容器里同时跑 **OAS server** 和 **gateway**，不再单独跑 `oas` 容器。
++> 仍然是**两个进程、两套 Python venv**：OAS 用 3.10，gateway 用它自己的 venv，
++> 只通过 `127.0.0.1:22267` 的 HTTP + 共享的 `log/events` 文件通信。
++>
++> **不要**把 gateway 和 OAS 合成一个 Python 进程（依赖冲突、崩溃域耦合）。
++> 也不建议用 `OAS_PROC_MODE=1`（见文末“另一种理解”）。
++
++## 架构
++
++```
++┌──────────────────────────── oas-gate 容器 ────────────────────────────┐
++│                                                                       │
++│  OAS server (python 3.10)  ←──PYTHONPATH oas-tap──  gateway (venv)    │
++│  :22267 (127.0.0.1)                                 :8765 (0.0.0.0)   │
++│         │                                                  │          │
++│         └──── log/events (共享卷，tap 写 / gateway 读) ─────┘          │
++│                                                                       │
++│  挂载：OAS 代码/配置/日志、gateway 的 cockpit.db / ai-settings / token  │
++└───────────────────────────────────────────────────────────────────────┘
++                              │ host network
++                        模拟器 ADB (192.168.1.206/207:5555)
++```
++
++## 0. 迁移前备份
++
++```bash
++tar czf oas-migration-$(date +%F).tgz \
++  /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript/config \
++  /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript/log/events \
++  /root/oas-gate/gateway/engine/cockpit.db \
++  /root/oas-gate/gateway/ai-settings.json \
++  /root/oas-gate/gateway/oas-service.json
++```
++
++## 1. 停掉旧的两套
++
++```bash
++# 宿主机 gateway 进程
++pkill -f 'uvicorn main:app' || true
++pkill -f '[u]vicorn.run' || true
++
++# 旧 OAS 容器（compose 栈 yys）
++cd /mnt/disk1/appdata/yys-unraid-redroid
++docker compose stop oas
++```
++
++确认 8765 / 22267 都没人监听：
++
++```bash
++ss -ltnp | grep -E ':8765|:22267' || echo clear
++```
++
++## 2. 构建前端和镜像
++
++```bash
++cd /root/oas-gate
++(cd web && npm ci && npm run build)          # 必须先生成 web/dist
++
++docker build -f deploy/single-container/Dockerfile -t oas-gate:local .
++```
++
++镜像底座直接复用现有 `yys-oas:local`（已含 Python 3.10、OAS 依赖、adb），
++只额外加 gateway venv 和 `web/dist`。
++
++## 3. 准备挂载文件
++
++如果这些文件不存在，先创建空文件（否则 Docker 会建成目录）：
++
++```bash
++touch /root/oas-gate/gateway/engine/cockpit.db
++[ -f /root/oas-gate/gateway/ai-settings.json ] || echo '{}' > /root/oas-gate/gateway/ai-settings.json
++[ -f /root/oas-gate/gateway/oas-service.json ] || echo '{}' > /root/oas-gate/gateway/oas-service.json
++mkdir -p /root/oas-gate/log
++```
++
++## 4. 启动
++
++```bash
++cd /root/oas-gate
++docker compose -f deploy/single-container/docker-compose.yml up -d
++docker logs -f oas-gate
++```
++
++正常日志顺序：
++
++```
++[entrypoint] OAS_ROOT=/app/OnmyojiAutoScript accounts='LEVEL MAVEL' ...
++Start scheduler loop: LEVEL
++Start scheduler loop: MAVEL
++INFO: Uvicorn running on http://0.0.0.0:8765
++```
++
++OAS server 只监听 `127.0.0.1:22267`，**不会**把 OASX 暴露到局域网；
++需要 OASX 时把 `OAS_WEB_HOST` 改 `0.0.0.0` 并自行加端口映射/防火墙。
++
++## 5. 验收
++
++```bash
++curl -s http://127.0.0.1:8765/api/health | python3 -m json.tool | head -30
++curl -s http://127.0.0.1:8765/api/accounts | python3 -m json.tool | head
++
++# 宿主机上的 doctor：容器名不一样了
++OAS_CONTAINER=oas-gate ./scripts/doctor.sh --json
++./scripts/smoke.sh --json
++```
++
++期望：
++
++- `/api/health` 的 `oas_mode` 为 `native`（容器内没有 docker，但 OAS HTTP 通）；
++- 账号能列出来，时间轴/日志开始有事件；
++- `doctor` 的 `oas_container` 可能为 `null`（没 docker），只要 `oas_server` 通就不算错。
++
++服务 token 在宿主机同一个 bind mount：
++
++```bash
++cat /root/oas-gate/gateway/oas-service.json   # token 字段
++```
++
++## 6. 已知边界（迁移前必须接受）
++
++| 能力 | 单容器模式 |
++|---|---|
++| gateway Web / API | ✅ `:8765` |
++| 账号 start/stop / AI / 日志 / 历史 | ✅ |
++| 配置页 / schema / 热加载 | ✅（走容器内 127.0.0.1:22267） |
++| 弹窗模板学习 | ✅（写 OAS 挂载目录） |
++| 服务页「重启 OAS 容器 / 更新并重启」 | ❌ 容器内没有 docker；需要重建镜像/重启容器 |
++| OASX（OAS 自己的 WebUI） | 默认不暴露（127.0.0.1） |
++| 更新 OAS 代码 | 重建镜像（或临时进容器 git pull + 重启容器） |
++| 更新 gateway | 重建镜像 |
++
++如果一定要在面板里更新/重启 OAS，需要把 `/var/run/docker.sock` 挂进容器（等于给 web 进程 root 权限），不建议；更安全的是重建镜像。
++
++## 7. 回滚
++
++```bash
++cd /root/oas-gate
++docker compose -f deploy/single-container/docker-compose.yml down
++# 回到旧模式
++cd /mnt/disk1/appdata/yys-unraid-redroid && docker compose up -d oas
++cd /root/oas-gate && gateway/.venv/bin/python gateway/agent_cli.py gateway start
++```
++
++## 8. “gate 内置 OAS”的另一种理解：ProcManager 模式
++
++如果你指的是 **gateway 直接拉起 OAS 脚本进程**（不在容器里跑 OAS server），那是：
++
++```yaml
++environment:
++  OAS_PROC_MODE: "1"
++  OAS_PYTHON: /opt/oas-venv/bin/python
++```
++
++但有硬伤：
++
++- gateway 的配置页、schema、热加载都依赖 OAS 的 HTTP API，没有 OAS server 就不可用；
++- 账号启停由 `ProcManager` 管，但 OAS 内部的调度/队列/ws 状态都没有了；
++- 无法从面板重启/更新 OAS。
++
++因此**不推荐**。单容器正确姿势是本文的“双进程”：OAS server 管账号，gateway 管展示与控制。
+diff --git a/docs/agent/troubleshoot.md b/docs/agent/troubleshoot.md
+index 126714b..7bfe562 100644
+--- a/docs/agent/troubleshoot.md
++++ b/docs/agent/troubleshoot.md
+@@ -78,6 +78,14 @@ tail -100 /tmp/gateway.log
+ - token 不存在：首次启动会生成；`cat gateway/oas-service.json`；
+ - 401：请求头 `X-OAS-Token` 是否与文件一致；gateway 重启后 token 不变。
+ 
++### `OAS_STRAY`
++
++- 现象：`doctor` 报「僵死 OAS 进程：仍持有账号日志但长时间无写入」；
++- 含义：OAS 里还有一个脚本进程卡在日志管道（通常是 stop→start 失败留下的孤儿），
++  OAS 的 `/ws/{acc}` 可能已经报 INACTIVE，但进程还活着；
++- 处理：优先重启 `oas` 容器（会打断其他账号）；或进容器 `kill <pid>` 后重新启动该账号；
++- 不要直接点「开始」——可能再起一个进程和孤儿抢模拟器。
++
+ ### `DISK`
+ 
+ - 剩余 < 2GB：清理旧事件（`OAS_RETENTION_DAYS` 默认 30）或旧日志/截图；
+@@ -95,6 +103,8 @@ tail -100 /tmp/gateway.log
+ | `404 RUN_NOT_FOUND` | 运行记录被保留期清理 | 正常，换一条记录 |
+ | `409` 配置写入 | `base_rev` 过期（别人改过） | 重新 `GET schema` 再写 |
+ | `START_FAILED`（外部模式） | OAS `/{acc}/start` 失败 | 检查账号名、OAS 日志 |
++| `409 OAS_ALREADY_RUNNING` | OAS 报告账号在跑，拒绝重复 start | 等空闲或先 stop；这条就是防“stop→start 把进程搞坏” |
++| `action.requested` 事件 | 谁在何时点了 start/stop/action（含 client/UA） | 用来回答“谁结束的”；以前没有落库 |
+ 
+ ## 3. OAS 侧错误码（面板处方卡）
+ 
+diff --git a/gateway/agent_cli.py b/gateway/agent_cli.py
+index 968c175..9cde0db 100644
+--- a/gateway/agent_cli.py
++++ b/gateway/agent_cli.py
+@@ -138,6 +138,52 @@ def token_set() -> bool:
+         return False
+ 
+ 
++_STRAY_CODE = r"""
++import glob,json,os,re,time
++now=time.time(); out=[]
++for fd in glob.glob('/proc/[0-9]*/fd/*'):
++    try: link=os.readlink(fd)
++    except Exception: continue
++    m=re.search(r'/(\d{4}-\d{2}-\d{2})_([^/]+)\.txt$', link)
++    if not m: continue
++    pid=fd.split('/')[2]
++    if pid == '1': continue
++    try: age=int(now-os.stat(link).st_mtime)
++    except Exception: continue
++    out.append({'pid': int(pid), 'account': m.group(2), 'age_s': age, 'log': os.path.basename(link)})
++print(json.dumps(out))
++"""
++
++
++def stray_processes(container: str | None) -> list[dict] | None:
++    """找出「仍持有账号日志、但很久没写入」的 OAS 进程。
++
++    OAS 正常等待任务时也会每分钟写 RES_SNAPSHOT；超过 15 分钟无写入
++    基本就是日志管道/进程卡死（12-10 LEVEL 就是这种状态）。
++    """
++    script = _STRAY_CODE
++    if container and shutil.which("docker"):
++        rc, out, _ = run(["docker", "exec", container, "python", "-c", script], timeout=12)
++        if rc != 0:
++            return None
++        try:
++            items = json.loads(out)
++        except Exception:  # noqa: BLE001
++            return None
++    elif platform.system() != "Windows":
++        try:
++            import subprocess as _sp
++            proc = _sp.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=12)
++            if proc.returncode != 0:
++                return None
++            items = json.loads(proc.stdout or "[]")
++        except Exception:  # noqa: BLE001
++            return None
++    else:
++        return None
++    return [x for x in items if int(x.get("age_s", 0)) > 900]
++
++
+ def _host_info() -> dict:
+     return {
+         "hostname": socket.gethostname(),
+@@ -220,6 +266,16 @@ def cmd_doctor(args) -> int:
+     except Exception as e:  # noqa: BLE001
+         add("disk", None, severity="warn", error=str(e))
+ 
++    stray = stray_processes(env("OAS_CONTAINER", "oas") if oas_mode == "docker" else None)
++    if stray is None:
++        add("oas_stray", None, severity="warn", hint="原生 Windows 或无法读取容器进程，跳过")
++    elif stray:
++        add("oas_stray", False, severity="warn",
++            accounts=[f"{x['account']}(pid={x['pid']}, {x['age_s']//60}min 无日志)" for x in stray],
++            error="发现僵死 OAS 进程：仍持有账号日志但长时间无写入")
++    else:
++        add("oas_stray", True, severity="warn")
++
+     adb = shutil.which("adb")
+     if adb:
+         rc, out, _ = run(["adb", "devices"], timeout=5)
+diff --git a/gateway/main.py b/gateway/main.py
+index d828b6f..1977698 100644
+--- a/gateway/main.py
++++ b/gateway/main.py
+@@ -1,5 +1,5 @@
+ import asyncio, json, time, uuid
+-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
++from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, Request
+ from fastapi.middleware.cors import CORSMiddleware
+ from fastapi.staticfiles import StaticFiles
+ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+@@ -879,18 +879,46 @@ async def create_account(payload: dict = Body(default={})):
+     return {"id": aid, "name": name, "config_file": created_file}
+ 
+ 
++async def _audit_control(acc: str, action: str, request: Request | None, **extra):
++    """把用户/接口发起的控制动作落库，回答「谁在什么时候点了什么」。"""
++    client = ""
++    ua = ""
++    if request is not None:
++        client = getattr(request.client, "host", "") or ""
++        ua = (request.headers.get("user-agent") or "")[:120]
++    ev = _emit_synthetic(acc, "action.requested", {
++        "action": action,
++        "by": "user",
++        "client": client,
++        "user_agent": ua,
++        **extra,
++    })
++    await _publish(acc, ev)
++
++
+ @app.post("/api/accounts/{aid}/runs", status_code=202)
+ async def start_run(aid: str, payload: dict = Body(default={}),
+-                    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
++                    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
++                    request: Request = None):
+     a = _acc_or_404(aid)
+     # 幂等优先：同一 key 的重复请求必须返回同一回执，哪怕状态已变
+     run_id, created = IDEMPOTENCY.get_or_create(idempotency_key)
+     if not created:
+         return {"accepted": True, "run_id": run_id, "replayed": True}
+     if a["state"] in ("RUNNING", "PREPARING"):
++        await _audit_control(aid, "start", request, rejected="already_running")
+         raise HTTPException(status_code=409, detail={"code": "ALREADY_RUNNING",
+                                                      "message": "该账号已在运行", "hint": ""})
++    # 投影可能滞后：直接问 OAS 一次，避免“正在跑又被 start”导致 OAS 先停后起失败。
++    oas_state = await _oas_state(aid) if OAS_SERVER else None
++    if oas_state == "RUNNING":
++        await _audit_control(aid, "start", request, rejected="oas_running")
++        raise HTTPException(status_code=409, detail={
++            "code": "OAS_ALREADY_RUNNING",
++            "message": "OAS 报告该账号正在运行，已拒绝重复启动",
++            "hint": "等它空闲，或先停止再启动；不要重复点开始"})
+     if created:
++        await _audit_control(aid, "start", request, oas_state=oas_state)
+         if PROC is not None:
+             ok, msg = PROC.start(aid)
+             if not ok:
+@@ -920,13 +948,15 @@ async def start_run(aid: str, payload: dict = Body(default={}),
+ 
+ 
+ @app.delete("/api/accounts/{aid}/runs/current", status_code=202)
+-async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
++async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
++                   request: Request = None):
+     a = _acc_or_404(aid)
+     if a["state"] in ("IDLE", "NEEDS_HUMAN"):
+         raise HTTPException(status_code=409, detail={"code": "NOT_RUNNING",
+                                                      "message": "该账号当前没有在运行", "hint": ""})
+     _, created = IDEMPOTENCY.get_or_create(idempotency_key)
+     if created:
++        await _audit_control(aid, "stop", request)
+         if PROC is not None:
+             PROC.stop(aid)
+         elif OAS_SERVER:
+@@ -942,12 +972,17 @@ async def stop_run(aid: str, idempotency_key: str | None = Header(default=None,
+ 
+ 
+ @app.post("/api/accounts/{aid}/actions/{act}", status_code=202)
+-async def run_action(aid: str, act: str, payload: dict = Body(default={})):
++async def run_action(aid: str, act: str, payload: dict = Body(default={}),
++                     request: Request = None):
+     a = _acc_or_404(aid)
+     if act not in VALID_ACTIONS:
+         raise HTTPException(status_code=400, detail={"code": "INVALID_ACTION",
+                                                      "message": f"未知动作 {act}", "hint": ""})
+     span = payload.get("span") or f"acc:{aid}"
++    if str(span).startswith("ai:"):
++        await _audit_control(aid, act, request, by="ai", span=str(span)[:80])
++    else:
++        await _audit_control(aid, act, request, span=str(span)[:80])
+     dup = ACTIONS_DEDUP.seen(str(span), act)
+     if dup:
+         return {"accepted": True, "deduped": True, "executed": False,
+@@ -990,9 +1025,14 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
+             message = "已停止 OAS 脚本进程" if ok else msg
+         elif how == "restart":
+             if act in ("retry", "resume", "reconnect"):
+-                ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
+-                executed = ok
+-                message = "已重启 OAS 脚本进程" if ok else msg
++                st = await _oas_state(aid)
++                if st == "RUNNING":
++                    executed = False
++                    message = "OAS 已在运行，未重复启动"
++                else:
++                    ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
++                    executed = ok
++                    message = "已重启 OAS 脚本进程" if ok else msg
+             else:
+                 executed = False
+                 message = f"容器模式不支持「{act}」，请用 OAS 面板或服务页重启容器"
+diff --git a/llms.txt b/llms.txt
+index 4887024..601331c 100644
+--- a/llms.txt
++++ b/llms.txt
+@@ -15,6 +15,7 @@
+ - [AGENTS.md](AGENTS.md): 入口契约、安全红线、常用任务、完成标准
+ - [docs/agent/install.md](docs/agent/install.md): 安装（Linux + Docker OAS）
+ - [docs/agent/native-oas.md](docs/agent/native-oas.md): Linux/Windows 原生 OAS 部署
++- [docs/agent/single-container.md](docs/agent/single-container.md): OAS + gateway 单容器迁移
+ - [docs/agent/operate.md](docs/agent/operate.md): 日常启停、配置、日志、备份
+ - [docs/agent/troubleshoot.md](docs/agent/troubleshoot.md): doctor 错误码与 API 错误码处置
+ - [docs/agent/upgrade.md](docs/agent/upgrade.md): gateway/OAS 升级、回滚、分叉处理

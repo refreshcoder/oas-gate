@@ -92,6 +92,7 @@ curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
 
 - Linux + Docker OAS：当前实机，见 [install.md](docs/agent/install.md)；
 - Linux/Windows + 原生 OAS：见 [native-oas.md](docs/agent/native-oas.md)；
+- 单容器（OAS + gateway 同容器）：见 [single-container.md](docs/agent/single-container.md)；
 - 原生模式没有 `oas` 容器，`health` 的 `oas_mode=native`；服务页的容器重启/更新不可用。
 
 ## 6. 安装 / 升级 / 卸载

@@ -57,7 +57,8 @@
   "deployment_modes": {
     "linux_docker_oas": {"gateway": "linux-native", "oas": "docker", "verified": true},
     "linux_native_oas": {"gateway": "linux-native", "oas": "native", "verified": false},
-    "windows_native_oas": {"gateway": "windows-native", "oas": "native", "verified": false}
+    "windows_native_oas": {"gateway": "windows-native", "oas": "native", "verified": false},
+    "single_container": {"gateway": "container", "oas": "container-same", "verified": false}
   },
   "env": {
     "OAS_ROOT": "OAS 代码目录（默认 /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript）",
