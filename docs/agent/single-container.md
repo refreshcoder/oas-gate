@@ -6,7 +6,8 @@
 > 目标：一个容器里跑 **gateway（supervisor）** 和 **OAS server（子进程）**，不再单独跑 `oas` 容器。
 > OAS server 由 gateway 的 `OasSupervisor` 拉起/重启，所以面板里的「重启/更新 OAS」
 > 仍然可用，不需要 docker socket。仍然是**两套 Python venv**：OAS 用 3.10 依赖，
-> gateway 用独立 venv，只通过 `127.0.0.1:22267` HTTP + 共享 `log/events` 通信。
+> gateway 用独立 venv，只通过 `127.0.0.1:22267` HTTP + 共享 `log/events` 通信；
+> OASX 默认监听 `0.0.0.0:22267`，可用 `OAS_WEB_HOST` 收回本机。
 >
 > **不要**把 gateway 和 OAS 合成一个 Python 进程（依赖冲突、崩溃域耦合）。
 > `OAS_PROC_MODE=1`/ProcManager 已移除；见文末。
@@ -17,7 +18,7 @@
 ┌──────────────────────────── oas-gate 容器 ────────────────────────────┐
 │                                                                       │
 │  gateway (venv, supervisor) ──spawn──▶ OAS server (python 3.10)        │
-│  :8765 (0.0.0.0)                      :22267 (127.0.0.1)              │
+│  :8765 (0.0.0.0)                      :22267 (0.0.0.0, OASX)          │
 │         │                                                  │          │
 │         └──── log/events (共享卷，tap 写 / gateway 读) ─────┘          │
 │                                                                       │
@@ -96,8 +97,8 @@ Start scheduler loop: MAVEL
 INFO: Uvicorn running on http://0.0.0.0:8765
 ```
 
-OAS server 只监听 `127.0.0.1:22267`，**不会**把 OASX 暴露到局域网；
-需要 OASX 时把 `OAS_WEB_HOST` 改 `0.0.0.0` 并自行加端口映射/防火墙。
+OASX 默认监听 `0.0.0.0:22267`（host network 下即宿主机端口）；
+不需要 OASX 时把 compose 的 `OAS_WEB_HOST` 改成 `127.0.0.1`，并在防火墙层面限制 22267。
 
 ## 5. 验收
 
@@ -132,7 +133,7 @@ cat /root/oas-gate/gateway/oas-service.json   # token 字段
 | 弹窗模板学习 | ✅（写 OAS 挂载目录） |
 | 服务页「重启 / 更新 OAS」 | ✅ gateway 直接重启 OAS server 子进程（不需要 docker） |
 | OAS 代码更新 | ✅ 服务页 fetch/checkout/ff-only + 重启 OAS server |
-| OASX（OAS 自己的 WebUI） | 默认不暴露（127.0.0.1） |
+| OASX（OAS 自己的 WebUI） | 默认 `0.0.0.0:22267`；可改 127.0.0.1 关闭 |
 | 重启整个容器 | ❌ 面板不能重启自己；用 docker restart / compose |
 | 改 OAS requirements | ❌ 需要重建镜像（依赖装在镜像里） |
 | 更新 gateway | 重建镜像 |
