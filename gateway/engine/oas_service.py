@@ -437,17 +437,24 @@ def logs(cfg: dict, tail: int = 120) -> dict:
 
 
 def oas_healthy(server_url: str | None, timeout: float = 60.0) -> bool:
-    """重启后等 OAS 的 HTTP 起来（/script/test）。"""
+    """重启后等 OAS 端口可连接。
+
+    OAS server 的 HTTP 路由会随版本变化，部分版本对 /script/test 也返回 404；
+    HTTP 状态码不能代表进程是否起来，改用 TCP 探活。
+    """
     if not server_url:
         return True
-    import urllib.request
+    import socket
+    from urllib.parse import urlsplit
+    u = urlsplit(server_url)
+    host = u.hostname or "127.0.0.1"
+    port = u.port or (443 if u.scheme == "https" else 80)
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(server_url.rstrip("/") + "/script/test", timeout=3) as r:
-                if r.status < 500:
-                    return True
-        except Exception:  # noqa: BLE001
+            with socket.create_connection((host, port), timeout=3):
+                return True
+        except OSError:
             pass
         time.sleep(2)
     return False
