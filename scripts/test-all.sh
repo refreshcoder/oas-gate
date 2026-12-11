@@ -32,7 +32,7 @@ run_gateway() {
   fi
 
   # submodule 依赖的测试：CI 里若没检出 vendor/oas 会失败，这里给明确原因
-  local needs_submodule=(tests_schema tests_runner tests_env tests_screens)
+  local needs_submodule=(tests_schema tests_env tests_screens)
   local has_submodule=0
   [ -f "$ROOT/vendor/oas/script.py" ] && has_submodule=1
 

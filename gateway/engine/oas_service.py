@@ -22,6 +22,7 @@ DEFAULTS = {
     "remote": "origin",
     "branch": "",          # 空 = 当前分支
     "token": "",
+    "history": [],         # 最近切换/更新的版本（最多 20 条）
 }
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._/-]+$")
@@ -185,6 +186,148 @@ def pull_ff(cfg: dict, remote: str, branch: str) -> dict:
             "subject": _git_out(cfg, "log", "-1", "--pretty=%s")}
 
 
+def _remember(cfg: dict, entry: dict) -> None:
+    hist = list(cfg.get("history") or [])
+    hist.insert(0, {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **entry})
+    cfg["history"] = hist[:20]
+    save(cfg)
+
+
+def _log_lines(cfg: dict, ref: str, limit: int = 20) -> list[dict]:
+    r = _git(cfg, "log", ref, f"-n{max(1, min(limit, 100))}",
+             "--pretty=%h|%cs|%s")
+    out = []
+    if not r["ok"]:
+        return out
+    for line in r["stdout"].splitlines():
+        parts = line.split("|", 2)
+        if len(parts) == 3:
+            out.append({"ref": parts[0], "date": parts[1], "subject": parts[2]})
+    return out
+
+
+def tags(cfg: dict, limit: int = 40) -> list[dict]:
+    r = _git(cfg, "for-each-ref", "--sort=-creatordate",
+             "--format=%(refname:short)|%(objectname:short)|%(creatordate:short)|%(subject)",
+             "refs/tags")
+    out = []
+    if not r["ok"]:
+        return out
+    for line in r["stdout"].splitlines()[:max(1, limit)]:
+        parts = line.split("|", 3)
+        if len(parts) == 4:
+            out.append({"ref": parts[0], "commit": parts[1], "date": parts[2], "subject": parts[3]})
+    return out
+
+
+def versions(cfg: dict, remote: str = "origin", branch: str = "", *,
+             fetch_first: bool = False, limit: int = 20) -> dict:
+    """版本总览：当前 HEAD、远端最新、领先/落后、最近 tag 与提交、切换历史。"""
+    state = repo_state(cfg)
+    if not state.get("ok"):
+        return state
+    remote = _valid_name(remote, "remote")
+    if fetch_first:
+        f = fetch(cfg, remote)
+        if not f["ok"]:
+            return f
+    cur_ref = state.get("branch") or ""
+    # detached HEAD 时 branch=HEAD，退回调用方给的分支
+    target_branch = branch or (cur_ref if cur_ref and cur_ref != "HEAD" else "")
+    target_branch = _valid_name(target_branch, "branch") if target_branch else ""
+    remote_ref = f"{remote}/{target_branch}" if target_branch else ""
+    ahead = behind = 0
+    remote_head = ""
+    remote_subject = ""
+    remote_commit = ""
+    if remote_ref:
+        verify = _git(cfg, "rev-parse", "--verify", "--quiet", f"{remote_ref}^{{commit}}")
+        if not verify["ok"]:
+            return {"ok": False, "error": f"远端引用不存在：{remote_ref}（先 fetch）"}
+        remote_commit = verify["stdout"].strip()
+        remote_head = _git_out(cfg, "rev-parse", "--short", remote_ref)
+        remote_subject = _git_out(cfg, "log", "-1", "--pretty=%s", remote_ref)
+        counts = _git_out(cfg, "rev-list", "--left-right", "--count", f"HEAD...{remote_ref}")
+        parts = counts.split()
+        if len(parts) == 2:
+            ahead, behind = int(parts[0]), int(parts[1])
+    return {
+        "ok": True,
+        "current": {
+            "branch": cur_ref, "head": state.get("head"),
+            "subject": state.get("subject"), "dirty": state.get("dirty"),
+            "ref": _git_out(cfg, "rev-parse", "HEAD"),
+        },
+        "remote": {
+            "name": remote, "branch": target_branch, "ref": remote_ref,
+            "head": remote_head, "commit": remote_commit, "subject": remote_subject,
+            "ahead": ahead, "behind": behind,
+        },
+        "tags": tags(cfg, limit),
+        "commits": _log_lines(cfg, remote_ref or "HEAD", limit),
+        "history": list(cfg.get("history") or [])[:20],
+    }
+
+
+def checkout_version(cfg: dict, ref: str, *, restart: bool, server_url: str | None,
+                     idle: bool, force: bool = False, restart_fn=None) -> dict:
+    """切到指定 tag/commit/分支；失败回滚到切换前的引用并重启。"""
+    if not idle and not force:
+        return {"ok": False, "error": "账号正在运行任务，拒绝切换版本（可先停任务或强制）"}
+    ref = _valid_name(ref, "ref")
+    state = repo_state(cfg)
+    if not state.get("ok"):
+        return state
+    if state.get("dirty"):
+        return {"ok": False, "error": "工作区有未提交改动，先处理再切换版本"}
+    verify = _git(cfg, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    if not verify["ok"]:
+        return {"ok": False, "error": f"引用不存在：{ref}（先 fetch / 刷新版本）"}
+    target = verify["stdout"].strip()
+    prev = _git_out(cfg, "rev-parse", "HEAD")
+    prev_branch = state.get("branch") or ""
+    is_branch = _git(cfg, "show-ref", "--verify", "--quiet", f"refs/heads/{ref}")["ok"]
+    checkout_args = ("checkout", ref) if is_branch else ("checkout", "--detach", ref)
+    r = _git(cfg, *checkout_args, timeout=60)
+    if not r["ok"]:
+        return {"ok": False, "error": r["stderr"] or "checkout 失败"}
+    switched = {"head": _git_out(cfg, "rev-parse", "--short", "HEAD"),
+                "subject": _git_out(cfg, "log", "-1", "--pretty=%s"),
+                "branch": _git_out(cfg, "rev-parse", "--abbrev-ref", "HEAD"),
+                "detached": not is_branch}
+
+    def rollback() -> None:
+        if prev_branch and prev_branch != "HEAD":
+            _git(cfg, "checkout", prev_branch)
+        else:
+            _git(cfg, "checkout", "--detach", prev)
+
+    if not restart:
+        _remember(cfg, {"action": "switch", "ref": ref, "commit": switched["head"],
+                        "subject": switched["subject"], "detached": switched["detached"]})
+        return {"ok": True, "switched": switched, "restarted": False}
+
+    if restart_fn is not None:
+        ok, msg = restart_fn()
+        d = {"ok": ok, "error": "" if ok else msg}
+    else:
+        d = docker_action(cfg, "restart")
+    if not d["ok"]:
+        rollback()
+        return {"ok": False, "error": f"重启失败：{d['error']}，已回滚到 {prev[:7]}"}
+    if not oas_healthy(server_url):
+        rollback()
+        if restart_fn is not None:
+            restart_fn()
+        else:
+            docker_action(cfg, "restart")
+        return {"ok": False, "error": "切换后 OAS 健康检查失败，已回滚并重启"}
+    _remember(cfg, {"action": "switch", "ref": ref, "commit": switched["head"],
+                    "subject": switched["subject"], "detached": switched["detached"]})
+    return {"ok": True, "switched": switched, "restarted": True,
+            "head_before": prev[:7], "rolled_back": False}
+
+
 def container_state(cfg: dict) -> dict:
     name = cfg["container"]
     r = _run(["docker", "inspect", name, "--format",
@@ -245,6 +388,8 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
     if not p["ok"]:
         return p
     if not restart:
+        _remember(cfg, {"action": "update", "ref": branch, "commit": p.get("head"),
+                        "subject": p.get("subject"), "detached": False})
         return {"ok": True, **p, "restarted": False}
     if restart_fn is not None:
         ok, msg = restart_fn()
@@ -262,5 +407,7 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
         else:
             docker_action(cfg, "restart")
         return {"ok": False, "error": "重启后健康检查失败，已回滚到更新前 commit 并重启"}
+    _remember(cfg, {"action": "update", "ref": branch, "commit": p.get("head"),
+                    "subject": p.get("subject"), "detached": False})
     return {"ok": True, **p, "restarted": True, "rolled_back": False,
             "head_before": prev[:7], "head_after": p.get("head")}

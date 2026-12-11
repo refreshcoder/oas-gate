@@ -19,6 +19,8 @@
   let branch = $state('');
   let remoteUrl = $state('');
   let logs = $state<string[]>([]);
+  let versions = $state<any>(null);
+  let selectedRef = $state('');
   let showLogs = $state(false);
   let restart = $state(true);
   let force = $state(false);
@@ -51,6 +53,7 @@
       remote = status?.repo?.remotes?.[0]?.name || 'origin';
       branch = status?.repo?.branch || bs.current || '';
       syncRemoteUrl();
+      await loadVersions(false);
     } catch (e: any) {
       if (e?.message !== '401') err = String(e?.message ?? e);
     }
@@ -130,6 +133,30 @@
       onmessage(d.ok
         ? `更新完成：${d.head_before} → ${d.head}${d.restarted ? '（已重启 OAS）' : ''}`
         : `更新失败：${d.error}`);
+      await load();
+    });
+  }
+
+  async function loadVersions(fetchFirst = false) {
+    try {
+      const q = new URLSearchParams({ remote: remote || 'origin', branch: branch || '', fetch: fetchFirst ? '1' : '0' });
+      versions = await call(`/api/oas/versions?${q.toString()}`);
+      if (!selectedRef) selectedRef = versions?.remote?.head || versions?.current?.head || '';
+    } catch (e: any) {
+      if (e?.message !== '401') err = String(e?.message ?? e);
+    }
+  }
+
+  async function doSwitchVersion(ref: string) {
+    if (!ref) return;
+    await run('switch', async () => {
+      const d = await call('/api/oas/version', {
+        method: 'POST',
+        body: JSON.stringify({ ref, restart, force }),
+      });
+      onmessage(d.ok
+        ? `已切换到 ${ref}（${d.switched?.head}）${d.restarted ? '，OAS 已重启' : ''}`
+        : `切换失败：${d.error}`);
       await load();
     });
   }
@@ -243,6 +270,65 @@
         <span>更新只做 fast-forward，分叉会拒绝。</span>
       </div>
       {#if busy}<div class="text-[10.5px] text-[var(--dim2)] mt-2">执行中：{busy}…</div>{/if}
+    </div>
+
+    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-[12.5px] font-medium">版本管理</span>
+        <span class="text-[10.5px] text-[var(--dim2)] font-mono">
+          {versions?.current?.head || status.repo?.head}
+        </span>
+        {#if versions?.remote}
+          <span class="text-[10.5px] text-[var(--dim2)]">
+            远端 {versions.remote.name}/{versions.remote.branch}
+            {#if versions.remote.behind > 0}<span class="text-[var(--amber)]">落后 {versions.remote.behind}</span>{/if}
+            {#if versions.remote.ahead > 0}<span class="text-[var(--violet)]">领先 {versions.remote.ahead}</span>{/if}
+          </span>
+        {/if}
+        <button class="ml-auto text-[10.5px] px-2 py-1 rounded border border-[var(--line)]"
+          disabled={!!busy} onclick={() => loadVersions(true)}>刷新版本</button>
+      </div>
+      <div class="text-[10.5px] text-[var(--dim2)] mb-2 truncate">
+        {versions?.current?.subject || status.repo?.subject}
+        {#if versions?.current?.branch === 'HEAD'}<span class="text-[var(--amber)]">（detached）</span>{/if}
+      </div>
+      <div class="flex flex-wrap gap-2 items-center">
+        <select bind:value={selectedRef}
+          class="flex-1 min-w-[220px] bg-[var(--panel2)] border border-[var(--line)] rounded-md px-2 py-1.5 text-[11.5px] font-mono">
+          {#if versions?.remote?.head}
+            <option value={versions.remote.head}>远端最新 {versions.remote.head} · {versions.remote.subject}</option>
+          {/if}
+          {#each versions?.tags ?? [] as t}
+            <option value={t.ref}>tag {t.ref} · {t.commit} · {t.subject}</option>
+          {/each}
+          {#each versions?.commits ?? [] as c}
+            <option value={c.ref}>{c.ref} · {c.date} · {c.subject}</option>
+          {/each}
+        </select>
+        <button class="text-[11.5px] px-2.5 py-1.5 rounded border border-[var(--violet)]/50 text-[var(--violet)]"
+          disabled={!!busy || !selectedRef} onclick={() => doSwitchVersion(selectedRef)}>切换并重启</button>
+      </div>
+      <div class="mt-3">
+        <div class="text-[10.5px] text-[var(--dim2)] mb-1">最近切换</div>
+        {#if (versions?.history ?? []).length === 0}
+          <div class="text-[10.5px] text-[var(--dim2)]">还没有记录</div>
+        {:else}
+          <div class="space-y-1 max-h-[120px] overflow-y-auto">
+            {#each versions.history as h}
+              <div class="flex items-center gap-2 text-[10.5px]">
+                <span class="font-mono text-[var(--dim)]">{h.commit || '?'}</span>
+                <span class="text-[var(--dim2)]">{h.action === 'switch' ? '切换' : '更新'}</span>
+                <span class="truncate flex-1">{h.subject}</span>
+                <span class="text-[var(--dim2)]">{h.at?.slice(0, 16)}</span>
+                {#if h.commit}
+                  <button class="px-1.5 py-0.5 rounded border border-[var(--line)]"
+                    disabled={!!busy} onclick={() => doSwitchVersion(h.commit)}>回到</button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
+      </div>
     </div>
 
     {#if showLogs}

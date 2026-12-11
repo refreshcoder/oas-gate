@@ -27,7 +27,7 @@ OAS 引擎（Docker 或原生，Python 3.10） --tap--> NDJSON 事件 --> gatewa
 
 - **gateway**：FastAPI，`/openapi.json` 有全部接口；负责事件投影、配置、启停、OAS 服务管理；
 - **OAS**：游戏自动化引擎；可以是 Docker 容器 `oas`，也可以是原生进程（Linux/Windows）；
-- **一条硬规则**：gateway 默认**不会**再起一份 OAS 进程；不要设置 `OAS_PROC_MODE=1`，否则可能出现两个同名账号抢模拟器。
+- **一条硬规则**：gateway 不再直接拉起「每账号一个脚本进程」；账号启停只走 OAS server HTTP。单容器模式下 OAS server 由 gateway 的 supervisor 托管（`OAS_SUPERVISED=1`）。
 
 机器可读清单见 [manifest.json](docs/agent/manifest.json)。
 
@@ -72,7 +72,7 @@ curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
 - 在 OAS 有任务运行时重启/更新 OAS（除非用户明确 force）；
 - 直接把 8765 暴露到公网；除 `/api/oas/*` 外的接口目前**没有鉴权**；
 - 用自由 shell 改 OAS 代码、`git reset --hard`、删除 `log/events` 或 `cockpit.db`；
-- `OAS_PROC_MODE=1`（容器模式会双跑）。
+- 在 gateway 里再起第二份 OAS server。
 
 **验证义务**
 

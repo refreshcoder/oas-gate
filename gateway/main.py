@@ -10,7 +10,6 @@ from engine.tap import tail_loop
 from engine import retention
 from engine import projection
 from engine.commands import IdempotencyStore, ActionDeduper, CommandError
-from engine.proc import ProcManager
 from engine.actions import plan as plan_action, PROCESS_ACTIONS, NON_EXECUTABLE
 from engine.schema import build_form_schema, load_i18n
 from engine.hotload import fetch_menu, fetch_args, set_arg, split_key, script_action
@@ -143,16 +142,10 @@ def restore_runtime():
     con.close()
 
 EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OAS_EVENT_ROOT") else None
-# 执行面：默认**不管进程**。OAS 现在是 docker 里的常驻服务，gateway 再起一个
-# 宿主进程会和容器里的同名账号抢模拟器。只有显式 OAS_PROC_MODE=1（无容器、
-# gateway 自己拉起 OAS 的部署）才启用 ProcManager。
+# 执行面：gateway 不再自己拉起「每账号一个脚本进程」。
+# 账号启停一律走 OAS server 的 HTTP API；单容器模式下 OAS server 本身由
+# SUPERVISOR 托管。这样不会出现宿主进程和容器内同名账号抢模拟器。
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
-# OAS_PYTHON：用哪个解释器起 OAS。宿主有 conda/pyenv 环境时必设，
-# 否则 python3 可能不是 3.10，OAS 依赖装不上。
-PROC = ProcManager(
-    oas_root=_Path(_OAS_ROOT),
-    python=_os.environ.get("OAS_PYTHON") or "python3",
-) if (_OAS_ROOT and _os.environ.get("OAS_PROC_MODE") == "1") else None
 
 # 单容器模式：OAS server 由 gateway 自己托管（不依赖 docker）
 SUPERVISOR = None
@@ -191,8 +184,6 @@ AI = AiOps(
 
 @app.on_event("shutdown")
 async def shutdown():
-    if PROC is not None:
-        PROC.shutdown()
     if SUPERVISOR is not None:
         SUPERVISOR.shutdown()
 
@@ -251,9 +242,6 @@ async def on_tap_event(acc: str, evt: dict):
     # 在这里补 task_label，日志/时间轴/处方卡片就能一致地显示中文。
     if isinstance(d, dict) and d.get("task") and not d.get("task_label"):
         d["task_label"] = I18N.tr_text(str(d["task"]))
-    # 就绪信号：引擎真的开始干活了（不是「进程起来了」）
-    if PROC is not None and t in ("state.changed", "task.started", "task.step", "schedule.changed"):
-        PROC.mark_ready(acc)
     if t == "state.changed":
         ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
         ACCOUNTS[acc]["state"] = d.get("to", ACCOUNTS[acc]["state"])
@@ -657,7 +645,7 @@ async def health():
     return {
         "status": status,
         "checked_at": _dt.now().astimezone().isoformat(timespec="seconds"),
-        "gateway": {"version": app.version, "proc_mode": "managed" if PROC else "external",
+        "gateway": {"version": app.version, "proc_mode": "supervised" if SUPERVISOR is not None else "external",
                     "port": 8765, "oas_server": OAS_SERVER or "", "oas_mode": oas_mode},
         "accounts": {"total": len(ACCOUNTS), "running": running,
                      "by_state": {s: sum(1 for a in ACCOUNTS.values() if a.get("state") == s)
@@ -946,16 +934,14 @@ async def start_run(aid: str, payload: dict = Body(default={}),
             "hint": "等它空闲，或先停止再启动；不要重复点开始"})
     if created:
         await _audit_control(aid, "start", request, oas_state=oas_state)
-        if PROC is not None:
-            ok, msg = PROC.start(aid)
-            if not ok:
-                raise HTTPException(status_code=409, detail={"code": "START_FAILED",
-                                                             "message": msg, "hint": ""})
-        elif OAS_SERVER:
-            ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
-            if not ok:
-                raise HTTPException(status_code=409, detail={"code": "START_FAILED",
-                                                             "message": msg, "hint": ""})
+        if not OAS_SERVER:
+            raise HTTPException(status_code=409, detail={
+                "code": "OAS_NOT_READY", "message": "OAS server 不可达，无法启动账号",
+                "hint": "检查 OAS_SERVER_URL / OAS_SUPERVISED / OAS 日志"})
+        ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
+        if not ok:
+            raise HTTPException(status_code=409, detail={"code": "START_FAILED",
+                                                         "message": msg, "hint": ""})
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": "PREPARING", "by": "user",
                                "reason": "用户点击开始", "_run": run_id})
@@ -963,15 +949,8 @@ async def start_run(aid: str, payload: dict = Body(default={}),
         await _publish(aid, evt)
         # 必须有下文：否则界面永远停在「PREPARING」，
         # 正是 UI-SPEC §6.1 禁止的"点了没反应"。
-        if PROC is not None:
-            asyncio.create_task(_watch_action_result(aid, "start", "start",
-                                                     timeout=START_READY_TIMEOUT))
-        elif OAS_SERVER:
-            asyncio.create_task(_watch_external_start(aid, timeout=START_READY_TIMEOUT))
-        else:
-            # 没有进程管理能力时如实告知，而不是假装在启动
-            asyncio.create_task(_fail_run(aid, "未启用进程管理（OAS_ROOT/OAS_PYTHON 未配好）"))
-    return {"accepted": True, "run_id": run_id, "managed": PROC is not None or bool(OAS_SERVER)}
+        asyncio.create_task(_watch_external_start(aid, timeout=START_READY_TIMEOUT))
+    return {"accepted": True, "run_id": run_id, "managed": bool(OAS_SERVER)}
 
 
 @app.delete("/api/accounts/{aid}/runs/current", status_code=202)
@@ -984,18 +963,18 @@ async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, 
     _, created = IDEMPOTENCY.get_or_create(idempotency_key)
     if created:
         await _audit_control(aid, "stop", request)
-        if PROC is not None:
-            PROC.stop(aid)
-        elif OAS_SERVER:
-            ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "stop")
-            if not ok:
-                raise HTTPException(status_code=502, detail={"code": "STOP_FAILED",
-                                                              "message": msg, "hint": ""})
+        if not OAS_SERVER:
+            raise HTTPException(status_code=409, detail={
+                "code": "OAS_NOT_READY", "message": "OAS server 不可达，无法停止账号", "hint": ""})
+        ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "stop")
+        if not ok:
+            raise HTTPException(status_code=502, detail={"code": "STOP_FAILED",
+                                                          "message": msg, "hint": ""})
         evt = _emit_synthetic(aid, "state.changed",
                               {"from": a["state"], "to": "IDLE", "by": "user", "reason": "用户停止"})
         a["state"] = "IDLE"
         await _publish(aid, evt)
-    return {"accepted": True, "managed": PROC is not None or bool(OAS_SERVER)}
+    return {"accepted": True, "managed": bool(OAS_SERVER)}
 
 
 @app.post("/api/accounts/{aid}/actions/{act}", status_code=202)
@@ -1024,27 +1003,8 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={}),
     executed = False
     message = ""
 
-    if PROC is not None:
-        if how == "restart":
-            # 先停（若有），再起；停止失败不阻断启动尝试
-            if PROC.is_running(aid):
-                PROC.stop(aid)
-            ok, msg = PROC.start(aid)
-            executed = ok
-            message = msg
-            if not ok:
-                raise HTTPException(status_code=409, detail={"code": "ACTION_FAILED",
-                                                             "message": msg, "hint": ""})
-        elif how == "stop":
-            if PROC.is_running(aid):
-                ok, msg = PROC.stop(aid)
-                executed = ok
-                message = msg
-            else:
-                message = "进程本就没有在运行"
-                executed = True
-    elif OAS_SERVER:
-        # 容器模式：只做「脚本进程」的启停；重启游戏/模拟器没有对应 OAS API，
+    if OAS_SERVER:
+        # 只做「脚本进程」的启停；重启游戏/模拟器没有对应 OAS API，
         # 不假装执行，避免和 OASX 的按钮抢操作。
         if how == "stop":
             ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "stop")
@@ -1062,9 +1022,9 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={}),
                     message = "已重启 OAS 脚本进程" if ok else msg
             else:
                 executed = False
-                message = f"容器模式不支持「{act}」，请用 OAS 面板或服务页重启容器"
+                message = f"OAS 不支持「{act}」，请用 OAS 面板或服务页重启"
     else:
-        message = "未启用进程管理（OAS_ROOT 未设置），仅更新状态"
+        message = "OAS server 不可达，动作未执行"
 
     # 状态流转仍以事件驱动，且只在动作真正生效时改
     if how == "restart":
@@ -1082,13 +1042,11 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={}),
         await _publish(aid, evt)
 
     # 异步补发结果事件：202 只是"受理"，真正的成败要等引擎给证据
-    if PROC is not None and executed:
-        asyncio.create_task(_watch_action_result(aid, act, how))
-    elif OAS_SERVER and executed and how == "restart":
+    if OAS_SERVER and executed and how == "restart":
         asyncio.create_task(_watch_external_start(aid, timeout=START_READY_TIMEOUT))
 
     return {"accepted": True, "deduped": False, "executed": executed,
-            "managed": PROC is not None, "message": message, "pending_result": executed}
+            "managed": bool(OAS_SERVER), "message": message, "pending_result": executed}
 
 
 async def _watch_external_start(aid: str, timeout: float = 20.0):
@@ -1115,81 +1073,6 @@ async def _fail_run(aid: str, reason: str):
                          {"action": "start", "ok": False, "reason": reason, "duration_ms": 0})
     await _publish(aid, ev)
     await _ensure_needs_human(aid, reason)
-
-
-async def _watch_action_result(aid: str, act: str, how: str, timeout: float = 20.0):
-    """等待动作**真正生效**，然后发 action.result 事件。
-
-    这是对「202 之后没有下文」的补足：用户点完重连，界面应该从
-    「重连中…」变成「重连成功，已从中断点继续」或「重连失败：原因」，
-    而不是一直悬着。
-    """
-    started = time.monotonic()
-    # 给 mark_ready 一个基准：只认这次动作之后的事件
-    base = PROC._ready.get(aid, 0.0) if PROC else 0.0
-    ok = False
-    reason = ""
-    try:
-        if how == "start":
-            # 等「引擎真的吐出第一条事件」或「进程挂了」，谁先来算谁
-            deadline = started + timeout
-            while time.monotonic() < deadline:
-                code = PROC.exit_code(aid)
-                if code is not None:
-                    ok = False
-                    reason = f"进程启动后退出（code {code}）"
-                    break
-                if PROC.marked_ready(aid, base):
-                    ok = True
-                    reason = "引擎已就绪"
-                    break
-                await asyncio.sleep(0.4)
-            else:
-                # 超时：进程还活着就认为起来了（有些账号首次启动慢）
-                if PROC.is_running(aid):
-                    ok = True
-                    reason = "已启动（尚未收到事件，可能正在初始化）"
-                else:
-                    reason = "启动超时且进程已不在"
-        elif how == "restart":
-            deadline = started + timeout
-            while time.monotonic() < deadline:
-                code = PROC.exit_code(aid)
-                if code is not None:
-                    reason = f"进程启动后退出（code {code}）"
-                    ok = False
-                    break
-                if PROC._ready.get(aid, 0.0) > base:
-                    ok = True
-                    reason = "引擎已就绪"
-                    break
-                await asyncio.sleep(0.2)
-            else:
-                reason = f"{int(timeout)} 秒内未见引擎事件"
-        elif how == "stop":
-            ok = not PROC.is_running(aid)
-            reason = "进程已退出" if ok else "进程仍在运行"
-    except Exception as e:  # noqa: BLE001
-        reason = f"观察失败：{e}"
-
-    evt = _emit_synthetic(aid, "action.result",
-                          {"action": act, "ok": ok, "reason": reason,
-                           "duration_ms": int((time.monotonic() - started) * 1000)})
-    await _publish(aid, evt)
-    # 状态必须跟着走：成功 -> RUNNING，失败 -> NEEDS_HUMAN。
-    # 少了这一步，界面会永远停在「准备中」。
-    if act == "start":
-        if ok:
-            cur = (ACCOUNTS.get(aid) or {}).get("state")
-            if cur != "RUNNING":
-                ACCOUNTS.setdefault(aid, {"id": aid, "name": aid, "emu": "", "state": "IDLE"})
-                ev2 = _emit_synthetic(aid, "state.changed",
-                                      {"from": cur, "to": "RUNNING", "by": "engine",
-                                       "reason": reason})
-                ACCOUNTS[aid]["state"] = "RUNNING"
-                await _publish(aid, ev2)
-        else:
-            await _ensure_needs_human(aid, reason)
 
 
 @app.get("/api/accounts/{aid}/schema")
@@ -1628,6 +1511,30 @@ async def oas_logs(tail: int = 120):
     if SUPERVISOR is not None:
         return {"ok": True, "lines": SUPERVISOR.log_tail(tail)}
     return await asyncio.to_thread(OAS_SVC.logs, OAS_SVC.load(), tail)
+
+
+@app.get("/api/oas/versions", dependencies=[Depends(_require_service_token)])
+async def oas_versions(remote: str = "origin", branch: str = "", fetch: bool = False,
+                       limit: int = 20):
+    """版本总览：当前 HEAD / 远端最新 / 领先落后 / tags / 最近提交 / 切换历史。"""
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(
+        OAS_SVC.versions, cfg, remote or "origin", branch,
+        fetch_first=bool(fetch), limit=max(1, min(int(limit or 20), 50)))
+
+
+@app.post("/api/oas/version", dependencies=[Depends(_require_service_token)])
+async def oas_version(payload: dict = Body(default={})):
+    """切换到指定 tag/commit/分支；默认重启并做健康检查，失败回滚。"""
+    ref = str(payload.get("ref") or "").strip()
+    if not ref:
+        raise HTTPException(status_code=400, detail={"code": "BAD_REF",
+                                                     "message": "缺少 ref（tag/commit/分支）", "hint": ""})
+    return await asyncio.to_thread(
+        OAS_SVC.checkout_version, OAS_SVC.load(), ref,
+        restart=bool(payload.get("restart", True)), server_url=OAS_SERVER,
+        idle=_accounts_idle(), force=bool(payload.get("force")),
+        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
 
 
 @app.post("/api/oas/update", dependencies=[Depends(_require_service_token)])

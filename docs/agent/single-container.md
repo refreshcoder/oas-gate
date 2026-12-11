@@ -6,7 +6,7 @@
 > gateway 用独立 venv，只通过 `127.0.0.1:22267` HTTP + 共享 `log/events` 通信。
 >
 > **不要**把 gateway 和 OAS 合成一个 Python 进程（依赖冲突、崩溃域耦合）。
-> 也不建议用 `OAS_PROC_MODE=1`（见文末“另一种理解”）。
+> `OAS_PROC_MODE=1`/ProcManager 已移除；见文末。
 
 ## 架构
 
@@ -162,20 +162,11 @@ volumes:
 这样代码完全由容器/gateway 维护；配置和日志也在这个卷里。
 迁移旧环境时仍建议先用宿主机目录 bind mount，确认能跑再换成命名卷。
 
-## 9. “gate 内置 OAS”的另一种理解：ProcManager 模式
+## 9. ProcManager 已移除
 
-如果你指的是 **gateway 直接拉起 OAS 脚本进程**（不在容器里跑 OAS server），那是：
+`OAS_PROC_MODE=1` 以及 gateway 直接拉起每账号脚本的 `ProcManager` 已删除。
+原因：它会绕过 OAS server 的调度/队列/HTTP API，配置页和热加载都不可用，
+还容易和 OAS server 抢同一个模拟器。现在只有两种执行面：
 
-```yaml
-environment:
-  OAS_PROC_MODE: "1"
-  OAS_PYTHON: /opt/oas-venv/bin/python
-```
-
-但有硬伤：
-
-- gateway 的配置页、schema、热加载都依赖 OAS 的 HTTP API，没有 OAS server 就不可用；
-- 账号启停由 `ProcManager` 管，但 OAS 内部的调度/队列/ws 状态都没有了；
-- 无法从面板重启/更新 OAS。
-
-因此**不推荐**。单容器正确姿势是本文的“双进程”：OAS server 管账号，gateway 管展示与控制。
+- `OAS_SUPERVISED=1`：gateway 托管 OAS server（单容器，推荐）；
+- 外部 OAS server：gateway 通过 `OAS_SERVER_URL` 调用（Docker/原生）。

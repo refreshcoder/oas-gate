@@ -87,7 +87,8 @@ export OAS_SERVER_URL=http://172.31.99.2:22267
 export OAS_CONTAINER=oas
 ```
 
-**不要设置 `OAS_PROC_MODE=1`**（容器模式会双跑 OAS）。
+账号启停只走 OAS server HTTP；gateway 不再直接拉起 OAS 脚本进程。
+单容器部署用 `OAS_SUPERVISED=1`，由 gateway 托管 OAS server。
 
 ## 4. 启动 gateway
 

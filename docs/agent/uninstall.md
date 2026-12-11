@@ -59,7 +59,7 @@ rm -rf /root/oas-gate/web/node_modules /root/oas-gate/web/dist
 
 - 如果开了端口/反代，移除 8765 的映射；
 - 如果装过每日同步 timer，停用并删除；
-- 确认没有残留进程：`ps aux | grep -E 'uvicorn|oas_runner'`；
+- 确认没有残留进程：`ps aux | grep -E 'uvicorn|server.py'`；
 - 确认容器：`docker ps -a --filter name=oas`。
 
 ## 6. 卸载后验证

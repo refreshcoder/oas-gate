@@ -3,7 +3,7 @@ import sys, tempfile, os
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from engine import env_probe
-from engine.env_probe import probe, reset_cache, _resolve_python
+from engine.env_probe import probe, reset_cache
 
 OAS = Path(__file__).resolve().parents[1] / "vendor" / "oas"
 
@@ -15,21 +15,13 @@ def test_no_oas_root_means_no_capabilities():
     assert "OAS_ROOT" in r["checks"]["process"]["reason"]
 
 
-def test_host_python_lacks_oas_deps():
-    """本机 python3 没有 rich/cv2，必须如实探测为不可用。"""
+def test_process_requires_server():
+    """账号控制只走 OAS server；没配 URL 就不能假装能启停。"""
     reset_cache()
     r = probe(str(OAS), "python3", "", None)
     assert r["checks"]["process"]["ok"] is False
-    reason = r["checks"]["process"]["reason"]
-    assert "依赖" in reason or "无法加载" in reason, reason
+    assert "OAS_SERVER_URL" in r["checks"]["process"]["reason"]
     assert "process" not in r["capabilities"]
-
-
-def test_missing_interpreter():
-    reset_cache()
-    r = probe(str(OAS), "definitely-not-a-python", "", None)
-    assert r["checks"]["process"]["ok"] is False
-    assert "不存在" in r["checks"]["process"]["reason"]
 
 
 def test_config_dir_write_and_screenshot():
@@ -94,11 +86,6 @@ def test_hotload_ok_when_root_is_404():
     finally:
         srv.shutdown()
         reset_cache()
-
-
-def test_resolve_python_absolute():
-    p = _resolve_python("python3")
-    assert os.path.isabs(p), p
 
 
 def test_cache_and_refresh():

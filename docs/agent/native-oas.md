@@ -15,7 +15,7 @@
 
 - OAS 必须开 HTTP API（默认 `:22267`）；
 - tap 通过 `PYTHONPATH` 注入，事件写 `<OAS_ROOT>/log/events/<账号>/`；
-- gateway 的 `OAS_PROC_MODE` **不要设**（外部模式），起停账号走 OAS 的 `/{acc}/start|stop`；
+- 起停账号走 OAS 的 `/{acc}/start|stop`；gateway 不再直接拉起 OAS 脚本进程；
 - 原生模式下没有 `oas` 容器，服务页的「重启容器/更新并重启」不可用，见第 6 节。
 
 ## 1. Linux 原生 OAS
@@ -49,7 +49,6 @@ OAS 会在 `22267` 起 HTTP；账号名必须与 `config/<账号>.json` 一致�
 export OAS_ROOT=/opt/OnmyojiAutoScript
 export OAS_EVENT_ROOT=$OAS_ROOT/log/events
 export OAS_SERVER_URL=http://127.0.0.1:22267
-# 不要设 OAS_PROC_MODE
 cd /opt/oas-gate
 gateway/.venv/bin/python gateway/agent_cli.py gateway start
 ```
@@ -102,7 +101,6 @@ cd D:\oas-gate
 $env:OAS_ROOT = "D:\OnmyojiAutoScript"
 $env:OAS_EVENT_ROOT = "$env:OAS_ROOT\log\events"
 $env:OAS_SERVER_URL = "http://127.0.0.1:22267"
-# 不要设 OAS_PROC_MODE
 .\scripts\gateway.ps1 start
 ```
 

@@ -56,14 +56,11 @@ def test_start_run_has_followup():
     """
     import inspect, main
     src = inspect.getsource(main.start_run)
-    # 两个分支（有/无进程管理）都必须有下文
-    assert 'if PROC is not None:' in src, "start_run 需要按有无 PROC 分支"
-    assert '_watch_action_result' in src, "有 PROC 时必须观察结果"
-    assert '_fail_run' in src, "无 PROC 时必须如实告知失败"
-    # watcher 里必须有 start 分支与状态迁移
-    w = inspect.getsource(main._watch_action_result)
-    assert 'how == "start"' in w, "watcher 需要处理 start"
-    assert 'if act == "start"' in w, "watcher 需要为 start 迁移状态"
+    # 账号启停统一走 OAS HTTP；没有 OAS server 时必须明确拒绝
+    assert 'OAS_NOT_READY' in src, "OAS 不可达时必须明确拒绝"
+    assert '_watch_external_start' in src, "启动后必须有结果观察"
+    w = inspect.getsource(main._watch_external_start)
+    assert '_fail_run' in w, "启动失败必须有下文"
 
 
 if __name__ == "__main__":
