@@ -14,6 +14,7 @@
   let busy = $state('');
   let err = $state('');
   let status = $state<any>(null);
+  let overview = $state<any>(null);
   let branches = $state<string[]>([]);
   let remote = $state('origin');
   let branch = $state('');
@@ -41,6 +42,13 @@
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d?.detail?.hint || d?.detail?.code || d?.error || `HTTP ${r.status}`);
     return d;
+  }
+
+  async function loadOverview() {
+    try {
+      const r = await fetch(`${API_BASE}/api/oas/overview`);
+      if (r.ok) overview = await r.json();
+    } catch { /* 概览失败不阻塞令牌登录 */ }
   }
 
   async function load() {
@@ -170,6 +178,7 @@
   }
 
   $effect(() => {
+    void loadOverview();
     const t = localStorage.getItem(KEY);
     if (t) { token = t; void load(); }
   });
@@ -180,12 +189,39 @@
     <div class="text-[12px] text-[var(--red)] border border-[var(--red)]/40 rounded-md px-3 py-2">{err}</div>
   {/if}
 
+  {#if !saved && overview}
+    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+      <div class="flex items-center gap-2 mb-2 flex-wrap">
+        <span class="text-[12.5px] font-medium">OAS 当前状态</span>
+        <span class="text-[10.5px] px-1.5 py-0.5 rounded {overview.container?.running ? 'bg-[var(--green)]/15 text-[var(--green)]' : 'bg-[var(--red)]/15 text-[var(--red)]'}">
+          {overview.container?.status || 'unknown'}
+        </span>
+        {#if overview.container?.supervised}
+          <span class="text-[10.5px] text-[var(--violet)]">gateway 托管</span>
+        {/if}
+        <span class="ml-auto text-[10.5px] text-[var(--dim2)]">
+          {overview.idle ? '账号空闲' : '有任务在跑'}
+        </span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
+        <div><div class="text-[10px] text-[var(--dim2)]">分支</div><div class="font-mono truncate">{overview.repo?.branch}</div></div>
+        <div><div class="text-[10px] text-[var(--dim2)]">HEAD</div><div class="font-mono">{overview.repo?.head}</div></div>
+        <div><div class="text-[10px] text-[var(--dim2)]">工作区</div><div class={overview.repo?.dirty ? 'text-[var(--amber)]' : 'text-[var(--green)]'}>{overview.repo?.dirty ? '有改动' : '干净'}</div></div>
+        <div><div class="text-[10px] text-[var(--dim2)]">当前提交</div><div class="truncate" title={overview.repo?.subject}>{overview.repo?.subject}</div></div>
+      </div>
+      <div class="text-[10.5px] text-[var(--dim2)] mt-2">
+        输入访问令牌后可执行：重启/停止 · 仓库与分支 · 版本管理（tag/commit 切换、回滚） · 日志 · 更新并重启。
+      </div>
+    </div>
+  {/if}
+
   {#if !saved}
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
       <div class="text-[12.5px] font-medium mb-1">访问令牌</div>
       <div class="text-[11px] text-[var(--dim2)] mb-2">
-        网关默认监听 0.0.0.0，所以启停/更新 OAS 需要 token。
-        在宿主机查看：<code class="font-mono">cat /root/oas-gate/gateway/oas-service.json</code> 里的 <code class="font-mono">token</code>。
+        状态/分支/版本只读信息上方已展示；重启、更新、切分支、切版本需要 token。
+        宿主机执行：<code class="font-mono">cat /root/oas-gate/gateway/oas-service.json</code>，
+        取 <code class="font-mono">token</code> 字段粘贴到下面，保存后才会出现完整管理面板（仓库、版本、日志）。
       </div>
       <div class="flex gap-2">
         <input type="password" bind:value={token} placeholder="粘贴 token"

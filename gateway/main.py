@@ -1477,6 +1477,23 @@ def _accounts_idle() -> bool:
     return not any((a.get("state") in ("RUNNING", "PREPARING")) for a in ACCOUNTS.values())
 
 
+@app.get("/api/oas/overview")
+async def oas_overview():
+    """无 token 的只读概览：证明 OAS 管理入口在，且不泄露路径/remote URL。
+
+    写操作（重启/更新/切分支/切版本）仍然需要 X-OAS-Token。
+    """
+    cfg = OAS_SVC.load()
+    repo = await asyncio.to_thread(OAS_SVC.repo_state, cfg)
+    if SUPERVISOR is not None:
+        container = SUPERVISOR.status()
+    else:
+        container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
+    repo_public = {k: repo.get(k) for k in ("ok", "branch", "head", "subject", "dirty")}
+    return {"repo": repo_public, "container": container, "idle": _accounts_idle(),
+            "mode": (container or {}).get("status")}
+
+
 @app.get("/api/oas/status", dependencies=[Depends(_require_service_token)])
 async def oas_status():
     cfg = OAS_SVC.load()
