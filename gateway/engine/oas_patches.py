@@ -90,6 +90,25 @@ def _reverse_check(root: str, patch: dict) -> bool:
     return bool(r["ok"])
 
 
+def _marker_check(root: str, patch: dict) -> bool | None:
+    """用 manifest 的 markers 判断补丁是否已应用。
+
+    多个补丁改同一文件时，逐个 reverse --check 会受后续补丁影响，
+    例如 script.py 上 0002/0003/0004 互相覆盖上下文；markers 更可靠。
+    """
+    markers = [str(x) for x in (patch.get("markers") or []) if str(x)]
+    if not markers:
+        return None
+    for path in patch.get("touches") or []:
+        try:
+            text = (Path(root) / str(path)).read_text(encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            continue
+        if all(m in text for m in markers):
+            return True
+    return False
+
+
 def _validate_touches(m: dict) -> str:
     for p in m["patches"]:
         for path in p.get("touches") or []:
@@ -130,10 +149,11 @@ def status(root: str) -> dict:
                 "total": total, "applied": 0, "patches": patch_info,
                 "error": "当前 OAS HEAD 不是 manifest base；补丁集未启用"}
     # 逐个反向检查，判断已应用数量
-    applied_flags = []
-    for p in reversed(m["patches"]):
-        applied_flags.append(_reverse_check(root, p))
-    applied_flags.reverse()  # 与 patches 顺序对齐
+    flags = []
+    for p in m["patches"]:
+        marked = _marker_check(root, p)
+        flags.append(_reverse_check(root, p) if marked is None else marked)
+    applied_flags = flags
     for info, flag in zip(patch_info, applied_flags):
         info["applied"] = bool(flag)
     count = sum(1 for x in applied_flags if x)

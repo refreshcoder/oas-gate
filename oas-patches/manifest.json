@@ -14,6 +14,9 @@
       "source_commit": "d2d3c92c",
       "touches": [
         "tasks/GameUi/navigator.py"
+      ],
+      "markers": [
+        "def learned_closers()"
       ]
     },
     {
@@ -23,6 +26,9 @@
       "source_commit": "1cd0c5a1",
       "touches": [
         "script.py"
+      ],
+      "markers": [
+        "def _yys_res_snapshot(self)"
       ]
     },
     {
@@ -33,6 +39,9 @@
       "touches": [
         "script.py",
         "tests/test_scheduler_survive.py"
+      ],
+      "markers": [
+        "def pending_during_wait(self)"
       ]
     },
     {
@@ -43,6 +52,9 @@
       "touches": [
         "script.py",
         "tests/test_scheduler_survive.py"
+      ],
+      "markers": [
+        "_wait_break_signature"
       ]
     }
   ],
