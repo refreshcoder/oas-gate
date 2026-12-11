@@ -124,7 +124,22 @@ $env:OAS_SERVER_URL = "http://127.0.0.1:22267"
 .\scripts\smoke.ps1 --json
 ```
 
-### 2.6 Windows 注意
+### 2.6 Git Bash / WSL 与 .ps1
+
+- **Git Bash**：可以跑 `.sh`（仓库里的 wrapper 已同时识别 `.venv/Scripts/python.exe`），
+  这时 `.ps1` 只是可选的便捷入口，不是必须；
+- **WSL**：不要用它跑 Windows 原生 OAS。WSL 是独立的文件系统/网络/ADB 命名空间，
+  `OAS_ROOT`、事件目录、`adb`、防火墙都和 Windows 原生不是一套；
+- **PowerShell / cmd**：不装 bash 也能用，直接：
+
+  ```powershell
+  python gateway\agent_cli.py doctor --json
+  python gateway\agent_cli.py gateway start
+  ```
+
+  `.ps1` 只是把这些命令包了一层，方便记忆。
+
+### 2.7 Windows 注意
 
 - 路径用反斜杠，`.sh` 不能用；用 `.ps1` 或 `python gateway\agent_cli.py ...`；
 - 原生模式下 gateway 不管理 OAS 进程，OAS 由你自己（或任务计划）启动；

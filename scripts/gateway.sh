@@ -10,4 +10,6 @@ export OAS_ROOT="${OAS_ROOT:-/mnt/user/appdata/yys-unraid-redroid/OnmyojiAutoScr
 export OAS_EVENT_ROOT="${OAS_EVENT_ROOT:-$OAS_ROOT/log/events}"
 export OAS_SERVER_URL="${OAS_SERVER_URL:-http://172.31.99.2:22267}"
 cd gateway
-exec .venv/bin/python -c "import uvicorn; uvicorn.run('main:app', host='0.0.0.0', port=8765, reload=False)"
+PY=".venv/bin/python"
+[ -x "$PY" ] || PY=".venv/Scripts/python.exe"
+exec "$PY" -c "import uvicorn; uvicorn.run('main:app', host='0.0.0.0', port=8765, reload=False)"

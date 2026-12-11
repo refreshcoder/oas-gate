@@ -3,5 +3,8 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="$ROOT/gateway/.venv/bin/python"
-[ -x "$PY" ] || PY=python3
+[ -x "$PY" ] || PY="$ROOT/gateway/.venv/Scripts/python.exe"
+if [ ! -x "$PY" ]; then
+  if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
+fi
 exec "$PY" "$ROOT/gateway/agent_cli.py" doctor "$@"
