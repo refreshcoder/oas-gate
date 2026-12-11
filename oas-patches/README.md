@@ -29,3 +29,8 @@ done
 - `0003` 在 nearaura/dev 的 `wait_until` 上与 upstream 新增的到期检查有重叠，已合并两边逻辑；
 - 不要直接应用 `local-patches` 的原始 53 个提交；
 - 更新 upstream 后必须重新验证补丁可应用性。
+
+## 0005 report OCR
+
+在 Hunt / DemonEncounter / WantedQuests / Delegation 的关键界面做一次全屏 OCR，
+只记录 `REPORT_OCR` 原始文本；gateway 负责解析伤害/评分/奖励。识别失败不会影响任务。

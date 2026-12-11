@@ -103,6 +103,60 @@ def _unique(items: list[dict], key) -> list[dict]:
     return out
 
 
+def _ocr_texts(logs: list[dict], task: str) -> list[str]:
+    out = []
+    for x in _by_task(logs, task):
+        text = x["text"]
+        if not text.startswith("REPORT_OCR "):
+            continue
+        try:
+            payload = json.loads(text[len("REPORT_OCR "):])
+        except Exception:  # noqa: BLE001
+            continue
+        for t in payload.get("texts") or []:
+            t = str(t).strip()
+            if t:
+                out.append(t)
+    return out
+
+
+def _pick_damage(texts: list[str]) -> int | None:
+    best = None
+    for t in texts:
+        m = re.search(r"(?:总伤害|伤害)[^\d]{0,12}([\d,]{3,})", t)
+        if not m:
+            continue
+        try:
+            n = int(m.group(1).replace(",", ""))
+        except ValueError:
+            continue
+        if n > 0 and (best is None or n > best):
+            best = n
+    return best
+
+
+def _pick_rating(texts: list[str]) -> tuple[str, int | None] | None:
+    for i, t in enumerate(texts):
+        if "评分" not in t and "评价" not in t:
+            continue
+        joined = " ".join(texts[i:i + 3])
+        m = re.search(r"([SABCD])(?:\s|$)", joined)
+        n = re.search(r"(\d{2,})", joined)
+        if m or n:
+            return (m.group(1) if m else "—", int(n.group(1)) if n else None)
+    return None
+
+
+def _pick_reward(texts: list[str]) -> str:
+    for t in texts:
+        if re.search(r"奖励|获得", t) and re.search(r"\d", t):
+            return re.sub(r"\s+", " ", t).strip()
+    for t in texts:
+        if re.search(r"勾玉|体力|金币|蓝票|厕纸|荣誉|勋章", t) and re.search(r"\d", t):
+            return re.sub(r"\s+", " ", t).strip()
+    return ""
+
+
 def _parse_hang(logs: list[dict]) -> list[dict]:
     items = []
     for x in _by_task(logs, "KekkaiActivation"):
@@ -306,6 +360,32 @@ def build_account(acc: str, day: date, logs: list[dict] | None = None) -> dict:
     if team:
         sections["team"] = " ".join(
             f"{x['label']} {'/'.join(x['friends']) or '—'} × {x['wins']}" for x in team)
+
+    # 第二层本地补丁的原始 OCR。字段拿不到时保持第一层的 —。
+    ocr = {}
+    hunt_texts = _ocr_texts(logs, "Hunt")
+    if hunt_texts:
+        dmg = _pick_damage(hunt_texts)
+        if dmg is not None:
+            ocr["hunt_damage"] = dmg
+            sections["hunt"] = f"伤害 {dmg}"
+    demon_texts = _ocr_texts(logs, "DemonEncounter")
+    if demon_texts:
+        rt = _pick_rating(demon_texts)
+        if rt:
+            grade, score = rt
+            ocr["demon_rating"], ocr["demon_score"] = grade, score
+            count = _parse_demon(logs) or {}
+            sections["demon"] = f"评分 {grade} {score if score is not None else '—'}" + (
+                f"（挑战 {count.get('count')}）" if count.get("count") else "")
+    wanted_reward = _pick_reward(_ocr_texts(logs, "WantedQuests"))
+    if wanted_reward and wanted:
+        ocr["wanted_reward"] = wanted_reward
+        sections["wanted"] = sections.get("wanted", "") + f" 奖励: {wanted_reward}"
+    delegation_reward = _pick_reward(_ocr_texts(logs, "Delegation"))
+    if delegation_reward and delegation:
+        ocr["delegation_reward"] = delegation_reward
+        sections["delegation"] = sections.get("delegation", "") + f" 奖励: {delegation_reward}"
     r = {
         "id": acc,
         "date": day.isoformat(),
@@ -316,6 +396,7 @@ def build_account(acc: str, day: date, logs: list[dict] | None = None) -> dict:
         "resources": {k: (gain[k]["delta"] if k in gain else None) for k in ("gold", "jade", "ap")},
         "resource_line": " ".join(parts),
         "sections": sections,
+        "ocr": ocr,
     }
     r["text"] = _render_account(r)
     return r

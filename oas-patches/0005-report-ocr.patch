@@ -1,0 +1,127 @@
+diff --git a/module/report_ocr.py b/module/report_ocr.py
+new file mode 100644
+index 00000000..360c9883
+--- /dev/null
++++ b/module/report_ocr.py
+@@ -0,0 +1,27 @@
++"""日报 OCR 采样钩子（本地补丁）。
++
++只记录原始识别文本，不生成日报、不做业务判断。gateway 从
++REPORT_OCR 日志里解析需要的字段；识别失败时返回 []，绝不影响任务。
++"""
++import json
++from module.logger import logger
++
++
++def report_ocr(task: str, image, tag: str = "") -> list:
++    try:
++        from module.atom.ocr import RuleOcr
++        rule = RuleOcr(roi=(0, 0, 1280, 720), area=(0, 0, 1280, 720),
++                       mode="Full", method="Default", keyword="", name="report_ocr")
++        results = rule.detect_and_ocr(image) or []
++        texts = []
++        for r in results:
++            text = (getattr(r, "ocr_text", "") or "").strip()
++            if text:
++                texts.append(text)
++        if texts:
++            logger.info("REPORT_OCR " + json.dumps(
++                {"task": task, "tag": tag, "texts": texts}, ensure_ascii=False))
++        return texts
++    except Exception as e:  # noqa: BLE001
++        logger.warning(f"REPORT_OCR {task}/{tag} failed: {type(e).__name__}: {e}")
++        return []
+diff --git a/tasks/Delegation/script_task.py b/tasks/Delegation/script_task.py
+index f5d43d9e..66ff3f9e 100644
+--- a/tasks/Delegation/script_task.py
++++ b/tasks/Delegation/script_task.py
+@@ -6,6 +6,7 @@ from datetime import time, datetime, timedelta
+ 
+ from module.logger import logger
+ from module.exception import TaskEnd
++from module.report_ocr import report_ocr
+ from module.base.timer import Timer
+ 
+ from tasks.GameUi.game_ui import GameUi
+@@ -96,6 +97,7 @@ class ScriptTask(GameUi, DelegationAssets):
+             if self.ocr_appear_click(self.O_D_NAME, interval=3):
+                 continue
+         # 进入委派  fefe e  fe
++        report_ocr('Delegation', self.device.image, tag='detail')
+         logger.info(f'Enter Delegation: {name}')
+         ui_click(self.C_D_1, self.I_D_SELECT_1)
+         ui_click(self.C_D_2, self.I_D_SELECT_2)
+diff --git a/tasks/DemonEncounter/script_task.py b/tasks/DemonEncounter/script_task.py
+index 46ddca64..b7ce8ef9 100644
+--- a/tasks/DemonEncounter/script_task.py
++++ b/tasks/DemonEncounter/script_task.py
+@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
+ 
+ from module.logger import logger
+ from module.exception import GameStuckError, TaskEnd
++from module.report_ocr import report_ocr
+ from module.base.timer import Timer
+ 
+ from tasks.Component.SwitchSoul.switch_soul import SwitchSoul
+@@ -560,6 +561,7 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
+         while 1:
+             self.screenshot()
+             if self.appear(self.I_DE_WIN):
++                report_ocr('DemonEncounter', self.device.image, tag='win')
+                 logger.info('Appear [demon encounter] win button')
+                 self.ui_click_until_disappear(self.I_DE_WIN)
+                 check_timer = Timer(3)
+@@ -571,6 +573,7 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
+                 check_timer.start()
+                 continue
+             if self.appear(self.I_REWARD):
++                report_ocr('DemonEncounter', self.device.image, tag='reward')
+                 logger.info('Win battle')
+                 self.ui_click_until_disappear(self.I_REWARD)
+                 return True
+diff --git a/tasks/Hunt/script_task.py b/tasks/Hunt/script_task.py
+index 7342e9a1..e36b017f 100644
+--- a/tasks/Hunt/script_task.py
++++ b/tasks/Hunt/script_task.py
+@@ -6,6 +6,7 @@ from datetime import timedelta, datetime, time
+ from cached_property import cached_property
+ 
+ from module.exception import TaskEnd
++from module.report_ocr import report_ocr
+ from module.logger import logger
+ from module.base.timer import Timer
+ 
+@@ -167,11 +168,13 @@ class ScriptTask(GameUi, GeneralBattle, GeneralInvite, SwitchSoul, HuntAssets):
+         while 1:
+             self.screenshot()
+             if self.appear(self.I_WIN):
++                report_ocr('Hunt', self.device.image, tag='battle_win')
+                 logger.info('Battle win')
+                 self.ui_click_until_disappear(self.I_WIN)
+                 return True
+             # 如果出现失败 就点击，返回False
+             if self.appear(self.I_FALSE, threshold=0.8):
++                report_ocr('Hunt', self.device.image, tag='battle_false')
+                 logger.info("Battle result is false")
+                 self.ui_click_until_disappear(self.I_FALSE)
+                 return False
+diff --git a/tasks/WantedQuests/script_task.py b/tasks/WantedQuests/script_task.py
+index 20061f56..231c2404 100644
+--- a/tasks/WantedQuests/script_task.py
++++ b/tasks/WantedQuests/script_task.py
+@@ -14,6 +14,7 @@ from module.atom.image import RuleImage
+ from module.atom.ocr import RuleOcr
+ from module.base.timer import Timer
+ from module.exception import TaskEnd
++from module.report_ocr import report_ocr
+ from module.logger import logger
+ from tasks.Component.Costume.config import MainType
+ from tasks.Component.GeneralBattle.config_general_battle import GeneralBattleConfig
+@@ -318,6 +319,7 @@ class ScriptTask(WQExplore, SecretScriptTask, WantedQuestsAssets):
+             self.ui_click(self.I_TRACE_TRUE, self.I_TRACE_FALSE)
+             return False
+         # 跳过不想打的
++        report_ocr('WantedQuests', self.device.image, tag='detail')
+         monster_name = self.O_WQ_MONSTER_TYPE.detect_text(self.device.image)
+         # 识别串可能带前缀动词(如需要击败/击杀), 用子串包含匹配而非整串相等
+         if any(name in monster_name for name in self.unwanted_boss_name_list):

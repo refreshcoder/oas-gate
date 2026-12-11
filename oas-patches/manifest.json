@@ -56,10 +56,26 @@
       "markers": [
         "_wait_break_signature"
       ]
+    },
+    {
+      "file": "0005-report-ocr.patch",
+      "sha256": "a5109a960734953e7524cc45af6cd3b4f062aeea27049b52e209360266a1c997",
+      "description": "OAS report OCR sampling: Hunt damage / Demon rating / Wanted+Delegation reward screens",
+      "source_commit": "local-report-ocr",
+      "touches": [
+        "module/report_ocr.py",
+        "tasks/Hunt/script_task.py",
+        "tasks/DemonEncounter/script_task.py",
+        "tasks/WantedQuests/script_task.py",
+        "tasks/Delegation/script_task.py"
+      ],
+      "markers": [
+        "def report_ocr(task: str, image"
+      ]
     }
   ],
   "tested_on": [
     "349ab823"
   ],
-  "notes": "Only four verified local patches. Apply in listed order. The scheduler patch includes a conflict resolution against nearaura/dev wait_until; do not apply the original local-patches commits directly."
+  "notes": "Apply all patches in listed order. 0003 includes a wait_until conflict resolution against nearaura/dev. 0005 adds optional REPORT_OCR sampling; gateway report_v2 consumes it."
 }

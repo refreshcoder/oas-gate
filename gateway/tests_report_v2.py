@@ -61,6 +61,27 @@ def test_wanted_and_report_structure():
 
 
 
+def test_report_ocr_fields():
+    logs = [
+        _log(1, "Hunt", 'REPORT_OCR {"task":"Hunt","texts":["总伤害 25902344"]}'),
+        _log(2, "DemonEncounter", 'REPORT_OCR {"task":"DemonEncounter","texts":["评分 S 4000"]}'),
+        _log(3, "WantedQuests", 'REPORT_OCR {"task":"WantedQuests","texts":["奖励 30体力"]}'),
+        _log(4, "Delegation", 'REPORT_OCR {"task":"Delegation","texts":["奖励 100体力"]}'),
+    ]
+    old_stats, old_gains = V.daily_stats, V.daily_gains
+    V.daily_stats = lambda *a, **k: {"totals": {"total": 0, "ok": 0, "fail": 0}}
+    V.daily_gains = lambda *a, **k: {"fields": {}}
+    try:
+        r = V.build_account("A", DAY, logs=logs)
+    finally:
+        V.daily_stats, V.daily_gains = old_stats, old_gains
+    text = r["text"]
+    assert "狩猎战 伤害 25902344" in text
+    assert "评分 S 4000" in text
+    assert r["ocr"]["hunt_damage"] == 25902344
+    assert r["ocr"]["demon_rating"] == "S"
+
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn()
