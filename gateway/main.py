@@ -250,6 +250,16 @@ async def on_tap_event(acc: str, evt: dict):
     # 在这里补 task_label，日志/时间轴/处方卡片就能一致地显示中文。
     if isinstance(d, dict) and d.get("task") and not d.get("task_label"):
         d["task_label"] = I18N.tr_text(str(d["task"]))
+    # schedule.changed 里的 pending/waiting 是 {name,next_run}，没有 label；
+    # 前端会直接用它重建时间轴，必须在这里补中文，否则时间轴退回英文任务名。
+    if t == "schedule.changed" and isinstance(d, dict):
+        def _label(item):
+            if isinstance(item, dict) and item.get("name") and not item.get("label"):
+                item["label"] = I18N.tr_text(str(item["name"]))
+        _label(d.get("running"))
+        for key in ("pending", "waiting"):
+            for item in d.get(key) or []:
+                _label(item)
     if t == "state.changed":
         ACCOUNTS.setdefault(acc, {"id": acc, "name": acc, "emu": "", "state": "IDLE"})
         ACCOUNTS[acc]["state"] = d.get("to", ACCOUNTS[acc]["state"])

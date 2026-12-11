@@ -43,3 +43,26 @@ main,[data-scroll]{-webkit-overflow-scrolling:touch}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 }
+
+/* 顶栏同名按钮统一尺寸：以前 .ghost 没定义，服务/命令是无内边距的裸文本，
+   和通知/AI 按钮高度不一致。 */
+.ghost, .top-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+.ghost:hover, .top-btn:hover {
+  color: var(--text);
+  border-color: var(--line2);
+  background: var(--panel2);
+}

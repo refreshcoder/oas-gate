@@ -801,14 +801,12 @@
       OAS Cockpit <small class="text-[var(--dim2)] font-medium text-[11px]">v2</small>
     </button>
     <div class="flex-1 min-w-4"></div>
-    <button class="ghost shrink-0" onclick={openService} title="OAS 服务（启停/更新/仓库分支）" aria-label="OAS 服务">
-      <span class="hidden sm:inline">服务</span><span class="sm:hidden">⚙</span>
-    </button>
-    <button class="ghost shrink-0" onclick={openPalette} title="命令面板">
-      <span class="kbd hidden sm:inline">{modKey()}K</span> 命令
+    <button class="ghost top-btn shrink-0" onclick={openService}
+      title="OAS 管理（启停/更新/仓库分支/版本）" aria-label="OAS 管理">
+      <span class="hidden sm:inline">OAS</span><span class="sm:hidden">⚙</span>
     </button>
     <button
-      class="relative px-2 py-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] shrink-0"
+      class="top-btn relative px-2 py-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] shrink-0"
       onclick={openNotifications}
       aria-label={unread ? `通知，${unread} 条未读` : '通知'}
       title="通知"
@@ -819,7 +817,7 @@
       {/if}
     </button>
     <button
-      class="flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-md border whitespace-nowrap shrink-0 {aiStatus?.enabled ? 'border-[var(--violet)]/50 text-[var(--violet)] bg-[var(--violet)]/10' : 'border-[var(--line)] text-[var(--dim2)]'}"
+      class="top-btn flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-md border whitespace-nowrap shrink-0 {aiStatus?.enabled ? 'border-[var(--violet)]/50 text-[var(--violet)] bg-[var(--violet)]/10' : 'border-[var(--line)] text-[var(--dim2)]'}"
       title="AI 托管设置"
       aria-label={aiStatus?.enabled ? 'AI 托管设置（已启用）' : 'AI 托管设置（未启用）'}
       onclick={() => (aiOpen = true)}
@@ -828,7 +826,7 @@
       <span class="hidden sm:inline">AI {aiStatus?.enabled ? (aiStatus.mode === 'auto' ? '自动执行' : '仅建议') : '未启用'}</span>
     </button>
     <span
-      class="text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}"
+      class="top-btn text-[11.5px] px-2 py-0.5 rounded-md border whitespace-nowrap shrink-0 {stream.conn==='online'?'border-[#1f5a3a] text-[var(--green)]':stream.conn==='connecting'?'border-[var(--line2)] text-[var(--dim2)]':'border-[#4a3a1c] text-[var(--amber)]'}"
       title={stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}
     >
       <span class="hidden sm:inline">{stream.conn==='online'?'事件流已连接':stream.conn==='connecting'?'连接引擎中…':'离线快照'}</span>

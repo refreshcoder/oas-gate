@@ -129,6 +129,18 @@ def test_task_names():
     assert i18n.TASKS["AbyssShadows"] == "狭间暗域"
 
 
+def test_schedule_projection_has_chinese_label():
+    from engine.projection import project_schedule
+    from datetime import datetime, timedelta
+    now = datetime.now()
+    d = {"pending": [{"name": "KekkaiUtilize", "next_run": (now + timedelta(hours=1)).isoformat()},
+                     {"name": "AbyssShadows", "next_run": (now + timedelta(hours=2)).isoformat()}]}
+    got = project_schedule(d, now=now)
+    labels = {x["task"]: x.get("label") for x in got}
+    assert labels["KekkaiUtilize"] == "结界蹭卡", labels
+    assert labels["AbyssShadows"] == "狭间暗域", labels
+
+
 def test_official_wins_over_builtin_task():
     _reset()
     old = i18n._oas
