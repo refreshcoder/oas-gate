@@ -18,6 +18,7 @@ from engine import notifications as NOTIF
 from engine import env_probe
 from engine import issue_text
 from engine import report as REPORT
+from engine import report_v2 as REPORT_V2
 from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
 from engine import ai_ops, ai_config
@@ -232,6 +233,8 @@ async def startup():
         db_path=DB,
         days=RETENTION_DAYS,
     ))
+    print("[report] v2 日报定时 00:05 Asia/Shanghai", flush=True)
+    asyncio.create_task(REPORT_V2.schedule_loop(lambda: list(ACCOUNTS)))
 
 
 async def on_tap_event(acc: str, evt: dict):
@@ -1671,6 +1674,28 @@ async def get_daily_report(date: str | None = None, aid: str | None = None, form
     rep = REPORT.build_report(day, [aid] if aid else list(ACCOUNTS))
     if format == "text":
         return PlainTextResponse(rep["text"])
+    return rep
+
+
+@app.get("/api/report/daily/v2")
+async def get_daily_report_v2(date: str | None = None, format: str = "json"):
+    """日报 v2：账号资源变化 + 任务明细，缺失字段显示 —。
+
+    - format=text：纯文本 Markdown/文本
+    - 定时任务每天 00:05 生成前一天的 /data/reports/YYYY-MM-DD.{json,md}
+    """
+    from datetime import date as _date, datetime, timedelta
+    day = None
+    if date:
+        try:
+            day = _date.fromisoformat(date)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="date 需要 YYYY-MM-DD")
+    else:
+        day = (datetime.now(REPORT_V2._tz()).date() - timedelta(days=1))
+    rep = await asyncio.to_thread(REPORT_V2.build, day, list(ACCOUNTS))
+    if format == "text":
+        return PlainTextResponse(REPORT_V2.render(rep))
     return rep
 
 
