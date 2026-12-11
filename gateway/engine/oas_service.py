@@ -453,9 +453,82 @@ def oas_healthy(server_url: str | None, timeout: float = 60.0) -> bool:
     return False
 
 
+def _update_patches(cfg: dict, remote: str, branch: str, *, restart: bool,
+                   server_url: str | None, idle: bool, force: bool,
+                   restart_fn=None) -> dict:
+    """补丁模式更新：只允许更新到 manifest.base，reset 后重新应用补丁。"""
+    if not idle and not force:
+        return {"ok": False, "error": "账号正在运行任务，拒绝重启 OAS（可先停任务或强制）"}
+    m = oas_patches.load()
+    if not m.get("ok"):
+        return {"ok": False, "error": m.get("error") or "补丁 manifest 不可用"}
+    st = oas_patches.status(cfg["path"])
+    if not st.get("ok"):
+        return st
+    if st.get("state") not in ("clean", "applied"):
+        return {"ok": False, "state": st.get("state"),
+                "error": "当前工作区不在 manifest base（如仍是 local-patches），先切到 base 再更新"}
+    branch = branch or (m.get("manifest", {}).get("base", {}) or {}).get("branch") or ""
+    if not branch:
+        return {"ok": False, "error": "补丁模式更新需要 branch（manifest 未提供 base.branch）"}
+    f = fetch(cfg, remote)
+    if not f["ok"]:
+        return f
+    target_ref = f"{remote}/{branch}"
+    verify = _git(cfg, "rev-parse", "--verify", "--quiet", f"{target_ref}^{{commit}}")
+    if not verify["ok"]:
+        return {"ok": False, "error": f"远端引用不存在：{target_ref}（先 fetch）"}
+    target = verify["stdout"].strip()
+    if target != m["base"]:
+        return {"ok": False, "error": f"远端 {target_ref} 不是 manifest base {m['base'][:7]}，"
+                                     "拒绝自动更新；先更新补丁 manifest 并验证"}
+    prev = _git_out(cfg, "rev-parse", "HEAD")
+    prev_applied = st.get("state") == "applied"
+    _git(cfg, "reset", "--hard", target)
+    applied = oas_patches.apply(cfg["path"])
+    if not applied.get("ok"):
+        _git(cfg, "reset", "--hard", prev)
+        if prev_applied:
+            oas_patches.apply(cfg["path"])
+        return {"ok": False, "error": f"补丁应用失败，已回滚：{applied.get('error', '')}",
+                "patches": applied}
+    if not restart:
+        _remember(cfg, {"action": "update", "ref": branch, "commit": applied.get("head_short"),
+                        "subject": "patched base"})
+        return {"ok": True, "head": applied.get("head_short"), "subject": "patched base",
+                "restarted": False, "patches": applied}
+    if restart_fn is not None:
+        ok, msg = restart_fn()
+        d = {"ok": ok, "error": "" if ok else msg}
+    else:
+        d = docker_action(cfg, "restart")
+    if not d["ok"]:
+        _git(cfg, "reset", "--hard", prev)
+        if prev_applied:
+            oas_patches.apply(cfg["path"])
+        return {"ok": False, "error": f"重启失败：{d['error']}，已回滚代码"}
+    if not oas_healthy(server_url):
+        _git(cfg, "reset", "--hard", prev)
+        if prev_applied:
+            oas_patches.apply(cfg["path"])
+        if restart_fn is not None:
+            restart_fn()
+        else:
+            docker_action(cfg, "restart")
+        return {"ok": False, "error": "重启后健康检查失败，已回滚到更新前 commit 并重启"}
+    _remember(cfg, {"action": "update", "ref": branch, "commit": applied.get("head_short"),
+                    "subject": "patched base"})
+    return {"ok": True, "head": applied.get("head_short"), "subject": "patched base",
+            "restarted": True, "patches": applied, "head_before": prev[:7],
+            "head_after": applied.get("head_short")}
+
+
 def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: str | None,
            idle: bool, force: bool = False, restart_fn=None,
            use_patches: bool = False) -> dict:
+    if use_patches:
+        return _update_patches(cfg, remote, branch, restart=restart, server_url=server_url,
+                               idle=idle, force=force, restart_fn=restart_fn)
     if not idle and not force:
         return {"ok": False, "error": "账号正在运行任务，拒绝重启 OAS（可先停任务或强制）"}
     before = repo_state(cfg)
@@ -468,19 +541,6 @@ def update(cfg: dict, remote: str, branch: str, *, restart: bool, server_url: st
     if not p["ok"]:
         return p
     patch_result = None
-    if use_patches:
-        m = oas_patches.load()
-        if not m.get("ok"):
-            _git(cfg, "reset", "--hard", prev)
-            return {"ok": False, "error": m.get("error") or "补丁 manifest 不可用"}
-        if _git_out(cfg, "rev-parse", "HEAD") != m["base"]:
-            _git(cfg, "reset", "--hard", prev)
-            return {"ok": False, "error": "更新目标不是 manifest base，拒绝应用补丁"}
-        patch_result = oas_patches.apply(cfg["path"])
-        if not patch_result.get("ok"):
-            _git(cfg, "reset", "--hard", prev)
-            return {"ok": False, "error": f"补丁应用失败，已回滚：{patch_result.get('error', '')}",
-                    "patches": patch_result}
     if not restart:
         _remember(cfg, {"action": "update", "ref": branch, "commit": p.get("head"),
                         "subject": p.get("subject"), "detached": False})
