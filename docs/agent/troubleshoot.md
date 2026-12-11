@@ -78,6 +78,14 @@ tail -100 /tmp/gateway.log
 - token 不存在：首次启动会生成；`cat gateway/oas-service.json`；
 - 401：请求头 `X-OAS-Token` 是否与文件一致；gateway 重启后 token 不变。
 
+### `OAS_STRAY`
+
+- 现象：`doctor` 报「僵死 OAS 进程：仍持有账号日志但长时间无写入」；
+- 含义：OAS 里还有一个脚本进程卡在日志管道（通常是 stop→start 失败留下的孤儿），
+  OAS 的 `/ws/{acc}` 可能已经报 INACTIVE，但进程还活着；
+- 处理：优先重启 `oas` 容器（会打断其他账号）；或进容器 `kill <pid>` 后重新启动该账号；
+- 不要直接点「开始」——可能再起一个进程和孤儿抢模拟器。
+
 ### `DISK`
 
 - 剩余 < 2GB：清理旧事件（`OAS_RETENTION_DAYS` 默认 30）或旧日志/截图；
@@ -95,6 +103,8 @@ tail -100 /tmp/gateway.log
 | `404 RUN_NOT_FOUND` | 运行记录被保留期清理 | 正常，换一条记录 |
 | `409` 配置写入 | `base_rev` 过期（别人改过） | 重新 `GET schema` 再写 |
 | `START_FAILED`（外部模式） | OAS `/{acc}/start` 失败 | 检查账号名、OAS 日志 |
+| `409 OAS_ALREADY_RUNNING` | OAS 报告账号在跑，拒绝重复 start | 等空闲或先 stop；这条就是防“stop→start 把进程搞坏” |
+| `action.requested` 事件 | 谁在何时点了 start/stop/action（含 client/UA） | 用来回答“谁结束的”；以前没有落库 |
 
 ## 3. OAS 侧错误码（面板处方卡）
 

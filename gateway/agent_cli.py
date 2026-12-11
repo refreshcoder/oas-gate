@@ -138,6 +138,52 @@ def token_set() -> bool:
         return False
 
 
+_STRAY_CODE = r"""
+import glob,json,os,re,time
+now=time.time(); out=[]
+for fd in glob.glob('/proc/[0-9]*/fd/*'):
+    try: link=os.readlink(fd)
+    except Exception: continue
+    m=re.search(r'/(\d{4}-\d{2}-\d{2})_([^/]+)\.txt$', link)
+    if not m: continue
+    pid=fd.split('/')[2]
+    if pid == '1': continue
+    try: age=int(now-os.stat(link).st_mtime)
+    except Exception: continue
+    out.append({'pid': int(pid), 'account': m.group(2), 'age_s': age, 'log': os.path.basename(link)})
+print(json.dumps(out))
+"""
+
+
+def stray_processes(container: str | None) -> list[dict] | None:
+    """找出「仍持有账号日志、但很久没写入」的 OAS 进程。
+
+    OAS 正常等待任务时也会每分钟写 RES_SNAPSHOT；超过 15 分钟无写入
+    基本就是日志管道/进程卡死（12-10 LEVEL 就是这种状态）。
+    """
+    script = _STRAY_CODE
+    if container and shutil.which("docker"):
+        rc, out, _ = run(["docker", "exec", container, "python", "-c", script], timeout=12)
+        if rc != 0:
+            return None
+        try:
+            items = json.loads(out)
+        except Exception:  # noqa: BLE001
+            return None
+    elif platform.system() != "Windows":
+        try:
+            import subprocess as _sp
+            proc = _sp.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=12)
+            if proc.returncode != 0:
+                return None
+            items = json.loads(proc.stdout or "[]")
+        except Exception:  # noqa: BLE001
+            return None
+    else:
+        return None
+    return [x for x in items if int(x.get("age_s", 0)) > 900]
+
+
 def _host_info() -> dict:
     return {
         "hostname": socket.gethostname(),
@@ -219,6 +265,16 @@ def cmd_doctor(args) -> int:
         add("disk", du.free > 2 * 1024**3, severity="warn", free_gb=round(du.free / 1024**3, 1))
     except Exception as e:  # noqa: BLE001
         add("disk", None, severity="warn", error=str(e))
+
+    stray = stray_processes(env("OAS_CONTAINER", "oas") if oas_mode == "docker" else None)
+    if stray is None:
+        add("oas_stray", None, severity="warn", hint="原生 Windows 或无法读取容器进程，跳过")
+    elif stray:
+        add("oas_stray", False, severity="warn",
+            accounts=[f"{x['account']}(pid={x['pid']}, {x['age_s']//60}min 无日志)" for x in stray],
+            error="发现僵死 OAS 进程：仍持有账号日志但长时间无写入")
+    else:
+        add("oas_stray", True, severity="warn")
 
     adb = shutil.which("adb")
     if adb:

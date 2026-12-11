@@ -1,5 +1,5 @@
 import asyncio, json, time, uuid
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
@@ -879,18 +879,46 @@ async def create_account(payload: dict = Body(default={})):
     return {"id": aid, "name": name, "config_file": created_file}
 
 
+async def _audit_control(acc: str, action: str, request: Request | None, **extra):
+    """把用户/接口发起的控制动作落库，回答「谁在什么时候点了什么」。"""
+    client = ""
+    ua = ""
+    if request is not None:
+        client = getattr(request.client, "host", "") or ""
+        ua = (request.headers.get("user-agent") or "")[:120]
+    ev = _emit_synthetic(acc, "action.requested", {
+        "action": action,
+        "by": "user",
+        "client": client,
+        "user_agent": ua,
+        **extra,
+    })
+    await _publish(acc, ev)
+
+
 @app.post("/api/accounts/{aid}/runs", status_code=202)
 async def start_run(aid: str, payload: dict = Body(default={}),
-                    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+                    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                    request: Request = None):
     a = _acc_or_404(aid)
     # 幂等优先：同一 key 的重复请求必须返回同一回执，哪怕状态已变
     run_id, created = IDEMPOTENCY.get_or_create(idempotency_key)
     if not created:
         return {"accepted": True, "run_id": run_id, "replayed": True}
     if a["state"] in ("RUNNING", "PREPARING"):
+        await _audit_control(aid, "start", request, rejected="already_running")
         raise HTTPException(status_code=409, detail={"code": "ALREADY_RUNNING",
                                                      "message": "该账号已在运行", "hint": ""})
+    # 投影可能滞后：直接问 OAS 一次，避免“正在跑又被 start”导致 OAS 先停后起失败。
+    oas_state = await _oas_state(aid) if OAS_SERVER else None
+    if oas_state == "RUNNING":
+        await _audit_control(aid, "start", request, rejected="oas_running")
+        raise HTTPException(status_code=409, detail={
+            "code": "OAS_ALREADY_RUNNING",
+            "message": "OAS 报告该账号正在运行，已拒绝重复启动",
+            "hint": "等它空闲，或先停止再启动；不要重复点开始"})
     if created:
+        await _audit_control(aid, "start", request, oas_state=oas_state)
         if PROC is not None:
             ok, msg = PROC.start(aid)
             if not ok:
@@ -920,13 +948,15 @@ async def start_run(aid: str, payload: dict = Body(default={}),
 
 
 @app.delete("/api/accounts/{aid}/runs/current", status_code=202)
-async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+                   request: Request = None):
     a = _acc_or_404(aid)
     if a["state"] in ("IDLE", "NEEDS_HUMAN"):
         raise HTTPException(status_code=409, detail={"code": "NOT_RUNNING",
                                                      "message": "该账号当前没有在运行", "hint": ""})
     _, created = IDEMPOTENCY.get_or_create(idempotency_key)
     if created:
+        await _audit_control(aid, "stop", request)
         if PROC is not None:
             PROC.stop(aid)
         elif OAS_SERVER:
@@ -942,12 +972,17 @@ async def stop_run(aid: str, idempotency_key: str | None = Header(default=None, 
 
 
 @app.post("/api/accounts/{aid}/actions/{act}", status_code=202)
-async def run_action(aid: str, act: str, payload: dict = Body(default={})):
+async def run_action(aid: str, act: str, payload: dict = Body(default={}),
+                     request: Request = None):
     a = _acc_or_404(aid)
     if act not in VALID_ACTIONS:
         raise HTTPException(status_code=400, detail={"code": "INVALID_ACTION",
                                                      "message": f"未知动作 {act}", "hint": ""})
     span = payload.get("span") or f"acc:{aid}"
+    if str(span).startswith("ai:"):
+        await _audit_control(aid, act, request, by="ai", span=str(span)[:80])
+    else:
+        await _audit_control(aid, act, request, span=str(span)[:80])
     dup = ACTIONS_DEDUP.seen(str(span), act)
     if dup:
         return {"accepted": True, "deduped": True, "executed": False,
@@ -990,9 +1025,14 @@ async def run_action(aid: str, act: str, payload: dict = Body(default={})):
             message = "已停止 OAS 脚本进程" if ok else msg
         elif how == "restart":
             if act in ("retry", "resume", "reconnect"):
-                ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
-                executed = ok
-                message = "已重启 OAS 脚本进程" if ok else msg
+                st = await _oas_state(aid)
+                if st == "RUNNING":
+                    executed = False
+                    message = "OAS 已在运行，未重复启动"
+                else:
+                    ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, aid, "start")
+                    executed = ok
+                    message = "已重启 OAS 脚本进程" if ok else msg
             else:
                 executed = False
                 message = f"容器模式不支持「{act}」，请用 OAS 面板或服务页重启容器"
