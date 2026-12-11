@@ -13,9 +13,16 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 3999,
+    // 面板可能通过反向代理/隧道/自定义域名访问；关闭 Vite 的 Host 白名单。
+    allowedHosts: true,
     proxy: {
       // 所有 API 与 WebSocket 都走同源，避免前端拼 hostname:8765
       '/api': { target: GATEWAY, changeOrigin: true, ws: true },
     },
+  },
+  preview: {
+    host: '0.0.0.0',
+    port: 3999,
+    allowedHosts: true,
   },
 })
