@@ -107,6 +107,22 @@
     if (aid) load();
   });
 
+  /** 通知配置藏在 Script.error 组里；给一个显式入口，展开并滚动到字段。 */
+  function openNotify() {
+    const key = Object.keys(items).find((k) => k.endsWith('.notify_config'));
+    if (!key) {
+      onpublish('当前 OAS 配置里没有通知字段');
+      return;
+    }
+    const gid = key.split('.').slice(0, 2).join('.');
+    openGroups = new Set([...openGroups, gid]);
+    showRaw = false;
+    requestAnimationFrame(() => {
+      document.querySelector(`[data-key="${key}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+    onpublish('已展开「通知渠道」，修改后记得保存');
+  }
+
   function toggleGroup(id: string) {
     const next = new Set(openGroups);
     next.has(id) ? next.delete(id) : next.add(id);
@@ -285,6 +301,9 @@
           onclick={() => (appliedPreset[p] ? undoPreset(p) : usePreset(p))}
         >{appliedPreset[p] ? '撤销 ' : ''}{p}</button>
       {/each}
+      <button class="text-[11.5px] px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={openNotify}>
+        通知渠道
+      </button>
       <button class="text-[11.5px] px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={() => (showRaw = !showRaw)}>
         {showRaw ? '收起原始 JSON' : '原始 JSON'}
       </button>
