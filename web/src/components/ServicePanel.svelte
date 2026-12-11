@@ -59,8 +59,8 @@
       saved = true;
       const bs = await call('/api/oas/branches');
       branches = bs.branches || [];
-      remote = status?.repo?.remotes?.[0]?.name || 'origin';
-      branch = status?.repo?.branch || bs.current || '';
+      remote = status?.settings?.remote || status?.repo?.remotes?.[0]?.name || 'upstream';
+      branch = status?.settings?.branch || status?.repo?.branch || bs.current || '';
       syncRemoteUrl();
       await loadVersions(false);
     } catch (e: any) {
@@ -129,6 +129,19 @@
     await run(action, async () => {
       const d = await call('/api/oas/action', { method: 'POST', body: JSON.stringify({ action, force }) });
       onmessage(d.ok ? `已执行：${action}` : `${action} 失败：${d.error}`);
+      await load();
+    });
+  }
+
+  async function doResetPatches() {
+    await run('patches-reset', async () => {
+      const d = await call('/api/oas/patches/reset', {
+        method: 'POST',
+        body: JSON.stringify({ restart, force }),
+      });
+      onmessage(d.ok
+        ? `补丁已移除，回到 base${d.restarted ? '（已重启 OAS）' : ''}`
+        : `移除补丁失败：${d.error}`);
       await load();
     });
   }
@@ -312,6 +325,12 @@
             <button class="text-[11px] px-2.5 py-1 rounded border border-[var(--violet)]/50 text-[var(--violet)]"
               disabled={!!busy} onclick={doApplyPatches}>应用补丁并重启</button>
             <span class="text-[10px] text-[var(--dim2)]">要求账号空闲；失败会自动回滚</span>
+          </div>
+        {:else if ps.state === 'applied' || ps.state === 'partial'}
+          <div class="mt-2 flex items-center gap-2">
+            <button class="text-[11px] px-2.5 py-1 rounded border border-[var(--amber)]/50 text-[var(--amber)]"
+              disabled={!!busy} onclick={doResetPatches}>移除补丁回到 base</button>
+            <span class="text-[10px] text-[var(--dim2)]">移除后才能切 tag/commit；失败会恢复补丁</span>
           </div>
         {/if}
       </div>

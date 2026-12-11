@@ -21,8 +21,8 @@ from engine import oas_patches
 DEFAULTS = {
     "path": "/mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript",
     "container": "oas",
-    "remote": "origin",
-    "branch": "",          # 空 = 当前分支
+    "remote": "upstream",
+    "branch": "dev",       # 空 = 当前分支
     "token": "",
     "history": [],         # 最近切换/更新的版本（最多 20 条）
 }
@@ -179,6 +179,43 @@ def apply_patches(cfg: dict, *, restart: bool, server_url: str | None,
         return {"ok": False, "error": "补丁应用后 OAS 健康检查失败，已回滚"}
     _remember(cfg, {"action": "patches", "commit": prev[:7], "applied": applied.get("applied")})
     return {**applied, "restarted": True}
+
+
+def reset_patches(cfg: dict, *, restart: bool, server_url: str | None,
+                  idle: bool, force: bool = False, restart_fn=None) -> dict:
+    """移除已应用补丁，回到 manifest base；用于切版本/重新验证。"""
+    if not idle and not force:
+        return {"ok": False, "error": "账号正在运行任务，拒绝移除补丁（可先停任务或强制）"}
+    st = oas_patches.status(cfg["path"])
+    if not st.get("ok"):
+        return st
+    if st.get("state") not in ("applied", "partial"):
+        return {**st, "ok": False, "error": f"当前补丁状态为 {st.get('state')}，无需移除"}
+    prev = _git_out(cfg, "rev-parse", "HEAD")
+    r = _git(cfg, "reset", "--hard", "HEAD")
+    if not r["ok"]:
+        return {"ok": False, "error": r["stderr"] or "reset 失败"}
+    if not restart:
+        _remember(cfg, {"action": "patches-reset", "commit": prev[:7]})
+        return {**oas_patches.status(cfg["path"]), "restarted": False}
+    if restart_fn is not None:
+        ok, msg = restart_fn()
+        d = {"ok": ok, "error": "" if ok else msg}
+    else:
+        d = docker_action(cfg, "restart")
+    if not d["ok"]:
+        oas_patches.apply(cfg["path"])
+        return {"ok": False, "error": f"重启失败：{d['error']}，已恢复补丁"}
+    if not oas_healthy(server_url):
+        # 回到 base 后健康失败：恢复补丁并重启，避免半状态
+        oas_patches.apply(cfg["path"])
+        if restart_fn is not None:
+            restart_fn()
+        else:
+            docker_action(cfg, "restart")
+        return {"ok": False, "error": "移除补丁后 OAS 健康检查失败，已恢复补丁并重启"}
+    _remember(cfg, {"action": "patches-reset", "commit": prev[:7]})
+    return {**oas_patches.status(cfg["path"]), "restarted": True}
 
 
 def branches(cfg: dict) -> dict:

@@ -1508,6 +1508,7 @@ async def oas_status():
     else:
         container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
     return {"repo": repo, "container": container, "idle": _accounts_idle(),
+            "settings": {"remote": cfg.get("remote") or "", "branch": cfg.get("branch") or ""},
             "token_set": bool(cfg.get("token")), "server_url": OAS_SERVER or ""}
 
 
@@ -1523,6 +1524,17 @@ async def oas_patches_apply(payload: dict = Body(default={})):
     cfg = OAS_SVC.load()
     return await asyncio.to_thread(
         OAS_SVC.apply_patches, cfg,
+        restart=bool(payload.get("restart", True)), server_url=OAS_SERVER,
+        idle=_accounts_idle(), force=bool(payload.get("force")),
+        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
+
+
+@app.post("/api/oas/patches/reset", dependencies=[Depends(_require_service_token)])
+async def oas_patches_reset(payload: dict = Body(default={})):
+    """移除补丁，回到 manifest base；默认重启并健康检查。"""
+    cfg = OAS_SVC.load()
+    return await asyncio.to_thread(
+        OAS_SVC.reset_patches, cfg,
         restart=bool(payload.get("restart", True)), server_url=OAS_SERVER,
         idle=_accounts_idle(), force=bool(payload.get("force")),
         restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
@@ -1580,12 +1592,13 @@ async def oas_logs(tail: int = 120):
 
 
 @app.get("/api/oas/versions", dependencies=[Depends(_require_service_token)])
-async def oas_versions(remote: str = "origin", branch: str = "", fetch: bool = False,
+async def oas_versions(remote: str = "", branch: str = "", fetch: bool = False,
                        limit: int = 20):
     """版本总览：当前 HEAD / 远端最新 / 领先落后 / tags / 最近提交 / 切换历史。"""
     cfg = OAS_SVC.load()
     return await asyncio.to_thread(
-        OAS_SVC.versions, cfg, remote or "origin", branch,
+        OAS_SVC.versions, cfg, remote or cfg.get("remote") or "upstream",
+        branch or cfg.get("branch") or "",
         fetch_first=bool(fetch), limit=max(1, min(int(limit or 20), 50)))
 
 
