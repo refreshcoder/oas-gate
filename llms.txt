@@ -15,7 +15,8 @@
 - [AGENTS.md](AGENTS.md): 入口契约、安全红线、常用任务、完成标准
 - [docs/agent/install.md](docs/agent/install.md): 安装（Linux + Docker OAS）
 - [docs/agent/native-oas.md](docs/agent/native-oas.md): Linux/Windows 原生 OAS 部署
-- [docs/agent/single-container.md](docs/agent/single-container.md): OAS + gateway 单容器迁移
+- [docs/agent/single-container.md](docs/agent/single-container.md): OAS + gateway 单容器
+- [docs/agent/oas-container-migration.md](docs/agent/oas-container-migration.md): 从旧 oas 容器迁移（保留代码/补丁/数据）
 - [docs/agent/operate.md](docs/agent/operate.md): 日常启停、配置、日志、备份
 - [docs/agent/troubleshoot.md](docs/agent/troubleshoot.md): doctor 错误码与 API 错误码处置
 - [docs/agent/upgrade.md](docs/agent/upgrade.md): gateway/OAS 升级、回滚、分叉处理

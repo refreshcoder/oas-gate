@@ -121,6 +121,7 @@
     "operate": "docs/agent/operate.md",
     "troubleshoot": "docs/agent/troubleshoot.md",
     "upgrade": "docs/agent/upgrade.md",
-    "uninstall": "docs/agent/uninstall.md"
+    "uninstall": "docs/agent/uninstall.md",
+    "oas_container_migration": "docs/agent/oas-container-migration.md"
   }
 }

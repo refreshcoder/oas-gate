@@ -1,18 +1,23 @@
-# 单容器部署：OAS + gateway 在同一个容器里（两个进程）
+# 单容器：gateway + gateway 托管的 OAS server
 #
-# 前提：
-#   1. 已构建 yys-oas:local（OAS 依赖 + adb 的底座）
-#   2. 已构建前端：cd web && npm ci && npm run build
-#   3. 宿主机上旧的 gateway 进程和旧的 oas 容器已停止
+# 目标：替换现有独立的 `oas` 容器，但继续使用同一份 OAS 代码/配置/日志目录，
+# 不搬 .git、不丢本地补丁。
 #
-# 构建/启动：
-#   docker compose -f deploy/single-container/docker-compose.yml build
+# 构建：
+#   cd web && npm ci && npm run build
+#   docker build -f deploy/single-container/Dockerfile -t oas-gate:local .
+#
+# 启动：
 #   docker compose -f deploy/single-container/docker-compose.yml up -d
 #
-# 说明：
-#   - network_mode: host：OAS 要直连模拟器 ADB；gateway 监听宿主 8765
-#   - OAS server 只监听 127.0.0.1:22267（不暴露 OASX）
-#   - 服务页的「重启/更新 OAS」依赖 docker，本模式不可用；更新走重建镜像
+# 迁移请用脚本（会做备份/检查/回滚）：
+#   ./deploy/single-container/migrate.sh plan
+#   ./deploy/single-container/migrate.sh backup
+#   ./deploy/single-container/migrate.sh build
+#   ./deploy/single-container/migrate.sh cutover --yes
+#   ./deploy/single-container/migrate.sh verify
+name: oas-gate
+
 services:
   oas-gate:
     build:
@@ -21,35 +26,50 @@ services:
     image: oas-gate:local
     container_name: oas-gate
     restart: unless-stopped
+
+    # 必须 host network：
+    #   - OAS 要直连 redroid（192.168.1.206/207:5555）
+    #   - gateway 监听宿主 8765
+    #   - OAS server 默认 0.0.0.0:22267（OASX 用），gateway 走 127.0.0.1
+    # 如果只想内网本机访问 OASX，把 OAS_WEB_HOST 改成 127.0.0.1。
     network_mode: host
+
     environment:
       TZ: Asia/Shanghai
-      OAS_ACCOUNTS: "LEVEL MAVEL"
-      OAS_WEB_HOST: "127.0.0.1"
-      OAS_WEB_PORT: "22267"
-      # OAS server 与 gateway 在同一容器，直接用 localhost
-      OAS_SERVER_URL: "http://127.0.0.1:22267"
+      # gateway 作为 OAS server 的 supervisor（不是 ProcManager）
       OAS_SUPERVISED: "1"
-      OAS_PYTHON: "/usr/local/bin/python3"
-      OAS_TAP_DIR: "/opt/oas-tap"
-      # 首次启动时如果 OAS 目录为空，可让 gateway 自动 clone：
-      # OAS_REPO_URL: "https://github.com/refreshcoder/OnmyojiAutoScript.git"
-      # OAS_REPO_BRANCH: "local-patches"
-      # 不要设置 OAS_PROC_MODE：本模式由 OAS server 管理脚本进程
+      OAS_ACCOUNTS: "LEVEL MAVEL"
+      OAS_PYTHON: /usr/local/bin/python3
+      OAS_TAP_DIR: /opt/oas-tap
+      OAS_ROOT: /app/OnmyojiAutoScript
+      OAS_EVENT_ROOT: /app/OnmyojiAutoScript/log/events
+      OAS_SERVER_URL: http://127.0.0.1:22267
+      # 0.0.0.0 = 保留 OASX（地址变成 http://<宿主机IP>:22267）
+      # 127.0.0.1 = 只允许容器内访问
+      OAS_WEB_HOST: "0.0.0.0"
+      OAS_WEB_PORT: "22267"
+
     volumes:
-      # OAS 代码/配置/日志（沿用现有目录，迁移不搬数据）
-      - /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript:/app/OnmyojiAutoScript:rw
-      # gateway 运行数据（事件历史 / AI 配置 / 服务 token）
+      # 核心：和旧 oas 容器完全相同的源目录，保留 .git、本地补丁、config、log/events
+      - /mnt/user/appdata/yys-unraid-redroid/OnmyojiAutoScript:/app/OnmyojiAutoScript:rw
+
+      # 旧容器可写层里的 ADB 凭据 / uiautomator2 缓存（迁移脚本会从旧容器复制）
+      - /root/oas-gate/runtime/android:/root/.android:rw
+      - /root/oas-gate/runtime/uiautomator2:/root/.uiautomator2:rw
+
+      # gateway 运行数据（迁移前先 touch 成文件，否则 Docker 会建成目录）
       - /root/oas-gate/gateway/engine/cockpit.db:/opt/oas-gate/gateway/engine/cockpit.db
       - /root/oas-gate/gateway/ai-settings.json:/opt/oas-gate/gateway/ai-settings.json
       - /root/oas-gate/gateway/oas-service.json:/opt/oas-gate/gateway/oas-service.json
       - /root/oas-gate/log:/opt/oas-gate/log
+
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 60s
+      start_period: 90s
+
     logging:
       driver: json-file
       options:

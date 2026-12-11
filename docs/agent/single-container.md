@@ -1,4 +1,7 @@
-# 单容器部署：OAS + gateway（迁移指南）
+# 单容器部署：OAS + gateway
+
+> 从正在运行的 `oas` 容器迁移：见 [oas-container-migration.md](oas-container-migration.md)，
+> 执行 `deploy/single-container/migrate.sh`（会备份/校验/可回滚）。
 
 > 目标：一个容器里跑 **gateway（supervisor）** 和 **OAS server（子进程）**，不再单独跑 `oas` 容器。
 > OAS server 由 gateway 的 `OasSupervisor` 拉起/重启，所以面板里的「重启/更新 OAS」

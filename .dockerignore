@@ -18,3 +18,5 @@ oas-cockpit
 docs
 *.md
 !docs/agent
+gateway/engine/events/
+runtime/

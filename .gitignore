@@ -39,3 +39,6 @@ gateway/oas-service.json
 
 # AI 兜底翻译缓存（本机生成，不进仓库）
 gateway/i18n-cache.json
+
+# 迁移运行时数据（ADB 凭据等）
+runtime/

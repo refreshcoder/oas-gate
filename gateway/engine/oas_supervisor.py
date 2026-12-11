@@ -120,6 +120,24 @@ class OasSupervisor:
         self.stop()
         return self.start()
 
+    def wait_ready(self, timeout: float = 30.0) -> bool:
+        """等 OAS HTTP 起来；只用于启动时刷新能力探测。"""
+        import urllib.request
+        host = "127.0.0.1" if self.host in ("0.0.0.0", "") else self.host
+        url = f"http://{host}:{self.port}/script_menu"
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if not (self._proc and self._proc.poll() is None):
+                return False
+            try:
+                with urllib.request.urlopen(url, timeout=2) as r:
+                    if r.status < 500:
+                        return True
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.5)
+        return False
+
     def log_tail(self, lines: int = 160) -> list[str]:
         try:
             data = self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()

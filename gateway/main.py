@@ -193,13 +193,19 @@ async def startup():
     global ENV
     init_db()
     discover_accounts()
+    # 单容器：先把 OAS server 拉起来，再探测能力；否则启动瞬间会误判为
+    # “OAS 不可达”，前端把开始/启停按钮全隐藏。
+    if SUPERVISOR is not None:
+        ok, msg = await asyncio.to_thread(SUPERVISOR.start)
+        print(f"[oas-supervisor] start: {ok} {msg}", flush=True)
+        ready = await asyncio.to_thread(SUPERVISOR.wait_ready, 30.0)
+        print(f"[oas-supervisor] ready: {ready}", flush=True)
+        env_probe.reset_cache()
+
     # 探测本机能力：界面据此隐藏不可用按钮
     ENV = env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"))
     print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
-    if SUPERVISOR is not None:
-        ok, msg = await asyncio.to_thread(SUPERVISOR.start)
-        print(f"[oas-supervisor] start: {ok} {msg}", flush=True)
     restore_seq()
     restore_runtime()
     # 进程状态对账：重启后 tap 不会重发 state.changed，先查一次 OAS 再定期同步
