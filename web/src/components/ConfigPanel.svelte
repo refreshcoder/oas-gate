@@ -49,6 +49,8 @@
   let openGroups = $state<Set<string>>(new Set());
   let appliedPreset = $state<Record<string, string>>({});
   let saving = $state(false);
+  /** 保存前先看 diff：默认不直接写 OAS */
+  let reviewOpen = $state(false);
   let showRaw = $state(false);
   /** 已保存、但引擎仍在跑旧值的改动（批次条的核心） */
   let awaiting = $state<AwaitingRestart[]>([]);
@@ -132,6 +134,23 @@
     onpublish(`已撤销「${name}」`);
   }
 
+  function fmtValue(v: unknown): string {
+    if (typeof v === 'boolean') return v ? '开' : '关';
+    if (v === '' || v === null || v === undefined) return '（空）';
+    return String(v);
+  }
+
+  function requestSave() {
+    const bad = Object.keys(errors);
+    if (bad.length) {
+      onpublish(`${bad.length} 项校验未通过，已定位到第一项`);
+      document.querySelector(`[data-key="${bad[0]}"]`)?.scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (!pending.length) return;
+    reviewOpen = true;
+  }
+
   async function save() {
     const bad = Object.keys(errors);
     if (bad.length) {
@@ -176,6 +195,7 @@
           ? '，已通知引擎热加载'
           : '（引擎未连接，需重启后生效）';
       onpublish(`已保存 ${res.applied.length} 项${suffix}`);
+      reviewOpen = false;
     } finally {
       saving = false;
     }
@@ -234,6 +254,7 @@
   function discard() {
     values = { ...baseline };
     appliedPreset = {};
+    reviewOpen = false;
     onpublish('已放弃未保存的改动');
   }
 </script>
@@ -328,10 +349,15 @@
             <button class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={discard}>放弃</button>
             {#if canWrite}
               <button
+                class="text-[12px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--dim)]"
+                disabled={saving || Object.keys(errors).length > 0}
+                onclick={requestSave}
+              >比较变更</button>
+              <button
                 class="text-[12px] px-3 py-1 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
                 disabled={saving || Object.keys(errors).length > 0}
-                onclick={save}
-              >{saving ? '保存中…' : '保存'}</button>
+                onclick={requestSave}
+              >{saving ? '保存中…' : '保存…'}</button>
             {:else}
               <span class="text-[11.5px] text-[var(--dim2)]" title={writeReason}>只读（{writeReason || '当前环境不支持写入'}）</span>
             {/if}
@@ -369,5 +395,59 @@
         {/if}
       </div>
     {/if}
+  {/if}
+
+  {#if reviewOpen}
+    <div class="fixed inset-0 z-[80] bg-black/50 flex items-center justify-center p-4" role="presentation" tabindex="-1"
+      onclick={() => (reviewOpen = false)}
+      onkeydown={(e) => { if (e.key === 'Escape') reviewOpen = false; }}>
+      <div class="w-full max-w-[620px] max-h-[80vh] overflow-y-auto rounded-[var(--r)] border border-[var(--line2)] bg-[var(--panel)] shadow-2xl"
+        role="dialog" aria-modal="true" aria-label="保存前变更对比" tabindex="-1"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => e.stopPropagation()}>
+        <div class="flex items-center gap-2 px-4 py-3 border-b border-[var(--line)] sticky top-0 bg-[var(--panel)]">
+          <span class="text-[13.5px] font-semibold">保存前确认</span>
+          <span class="text-[11px] text-[var(--dim2)]">{pending.length} 项改动</span>
+          {#if pending.some((c) => c.requiresRestart)}
+            <span class="text-[10.5px] text-[var(--amber)]">· {pending.filter((c) => c.requiresRestart).length} 项需重启生效</span>
+          {/if}
+          <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (reviewOpen = false)} aria-label="关闭">✕</button>
+        </div>
+        <div class="px-4 py-3">
+          <div class="text-[11px] text-[var(--dim2)] mb-2">
+            这些改动目前只暂存在浏览器里，尚未写入 OAS。确认后才会提交。
+          </div>
+          <div class="space-y-1.5">
+            {#each pending as c}
+              <div class="rounded-lg border border-[var(--line)] bg-[var(--panel2)]/60 px-3 py-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-[12px] font-medium">{items[c.key]?.label || c.key}</span>
+                  <span class="text-[10px] text-[var(--dim2)] font-mono">{c.key}</span>
+                  {#if c.requiresRestart}
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-[var(--amber)]/15 text-[var(--amber)]">需重启</span>
+                  {/if}
+                </div>
+                <div class="mt-1 flex items-center gap-2 text-[11px] font-mono">
+                  <span class="text-[var(--red)] line-through break-all">{fmtValue(c.from)}</span>
+                  <span class="text-[var(--dim2)]">→</span>
+                  <span class="text-[var(--green)] break-all">{fmtValue(c.to)}</span>
+                </div>
+              </div>
+            {/each}
+          </div>
+          {#if Object.keys(errors).length}
+            <div class="mt-2 text-[11px] text-[var(--red)]">{Object.keys(errors).length} 项校验未通过，不能保存。</div>
+          {/if}
+        </div>
+        <div class="flex items-center gap-2 px-4 py-3 border-t border-[var(--line)] sticky bottom-0 bg-[var(--panel)]">
+          <button class="text-[12px] px-3 py-1.5 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={() => (reviewOpen = false)}>取消</button>
+          <div class="flex-1"></div>
+          <button class="text-[12px] px-2.5 py-1.5 rounded-md border border-[var(--line)] text-[var(--dim)]" onclick={discard}>放弃全部改动</button>
+          <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--green)] text-[#0b2a1a] font-medium disabled:opacity-50"
+            disabled={saving || Object.keys(errors).length > 0}
+            onclick={save}>{saving ? '保存中…' : '确认保存'}</button>
+        </div>
+      </div>
+    </div>
   {/if}
 </div>
