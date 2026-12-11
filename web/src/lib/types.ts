@@ -16,7 +16,7 @@ export interface Account {
   /** 实时日志流（不在快照里，由 store.logLines 提供） */
   logs:LogLine[];
   schedule:{task:string;s:string;e:string;st:string}[];
-  stats:{done:number;ok:number;fail:number;avg:string};
+  stats:{done:number;total?:number;ok:number;fail:number;dur_s?:number;avg:string};
   /** 历史页自取，不在账号快照里 */
   history:{d:string;task:string;r:string;dur:string;why?:string}[];
   issue?:{

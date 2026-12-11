@@ -82,8 +82,10 @@ def discover_accounts():
             continue
         if not isinstance(conf, dict) or not isinstance(conf.get("script"), dict):
             continue
+        dev = (conf.get("script") or {}).get("device") or {}
+        serial = dev.get("serial") or (dev.get("emulator") or {}).get("serial") or ""
         ACCOUNTS.setdefault(name, {
-            "id": name, "name": name, "emu": getattr(ACCOUNTS.get(name, {}), "emu", "") or "—",
+            "id": name, "name": name, "emu": serial or "未配置设备",
             "state": "IDLE",
         })
 

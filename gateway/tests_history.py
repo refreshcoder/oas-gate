@@ -173,6 +173,17 @@ def test_run_window_matches_stats_window():
     assert len(runs) == 1, runs
 
 
+def test_totals_expose_sum_not_just_avg():
+    _reset()
+    t0 = datetime(2026, 12, 8, 9, 0, tzinfo=TZ)
+    _run("a", 1, "Orochi", t0, t0 + timedelta(seconds=60), duration=60)
+    _run("a", 3, "Hunt", t0 + timedelta(minutes=5), t0 + timedelta(seconds=390), duration=90)
+    d = history.daily_stats("a", days=1, now=t0 + timedelta(hours=2))
+    assert d["totals"]["total"] == 2, d["totals"]
+    assert d["totals"]["dur_sum"] == 150, d["totals"]
+    assert d["totals"]["avg_duration_s"] == 75, d["totals"]
+
+
 if __name__ == "__main__":
     fns = [(k, v) for k, v in sorted(globals().items()) if k.startswith("test_")]
     for name, fn in fns:

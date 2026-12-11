@@ -56,6 +56,13 @@
     return r ? `${m}m${String(r).padStart(2, '0')}s` : `${m}m`;
   }
 
+  function healthColor(st: string): string {
+    if (st === 'ok') return 'text-[var(--green)]';
+    if (st === 'warn') return 'text-[var(--amber)]';
+    if (st === 'fail' || st === 'error') return 'text-[var(--red)]';
+    return 'text-[var(--dim2)]';
+  }
+
   function accStatsRate(a: Account): number | null {
     const ok = a.stats?.ok ?? 0, fail = a.stats?.fail ?? 0;
     return ok + fail > 0 ? Math.round((ok / (ok + fail)) * 1000) / 10 : null;
@@ -842,9 +849,9 @@
               <div class="text-[10px] text-[var(--dim2)] mb-1">健康检查</div>
               {#each statusInfo.health as h}
                 <div class="flex gap-2 font-mono text-[10.5px]">
-                  <span class={h[1] === 'ok' ? 'text-[var(--green)]' : h[1] === 'warn' ? 'text-[var(--amber)]' : 'text-[var(--red)]'}>{h[1]}</span>
+                  <span class={healthColor(h[2])}>{h[1]}</span>
                   <span class="text-[var(--dim2)]">{h[0]}</span>
-                  <span class="text-[var(--dim)] truncate">{h[2]}</span>
+                  <span class={healthColor(h[2]) + ' opacity-70'}>{h[2]}</span>
                 </div>
               {/each}
             </div>
@@ -872,17 +879,7 @@
       title="OAS 管理（启停/更新/仓库分支/版本）" aria-label="OAS 管理">
       <span class="hidden sm:inline">OAS</span><span class="sm:hidden">⚙</span>
     </button>
-    <button
-      class="top-btn relative px-2 py-1 rounded-lg border border-[var(--line)] bg-[var(--panel)] shrink-0"
-      onclick={openNotifications}
-      aria-label={unread ? `通知，${unread} 条未读` : '通知'}
-      title="通知"
-    >
-      <span class="text-[13px]">🔔</span>
-      {#if unread}
-        <span class="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--red)] text-[#2a0b0b] text-[10px] font-mono font-bold leading-4 text-center">{unread}</span>
-      {/if}
-    </button>
+
     <button
       class="top-btn flex items-center gap-1.5 text-[11.5px] px-2 py-1 rounded-md border whitespace-nowrap shrink-0 {aiStatus?.enabled ? 'border-[var(--violet)]/50 text-[var(--violet)] bg-[var(--violet)]/10' : 'border-[var(--line)] text-[var(--dim2)]'}"
       title="AI 托管设置"
@@ -934,7 +931,7 @@
         <button class="text-[11px] px-2 py-0.5 rounded border border-[var(--line)]" onclick={() => go('#/wall')}>全部</button>
       </div>
       <div class="flex-1 overflow-y-auto p-2 space-y-1">
-        {#each accounts as a}
+        {#each accounts.filter((a) => displayState(a) !== 'IDLE') as a}
           <button class="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[var(--panel2)] {a.id === r.id ? 'bg-[var(--panel2)]' : ''}" onclick={() => go('#/a/'+a.id+'/overview')}>
             <div class="flex items-center gap-2 text-[13px]">
               <span class="w-2 h-2 rounded-full cursor-pointer {dotForState(displayState(a))}" role="button" tabindex="0" title="点击查看状态详情"
@@ -958,7 +955,7 @@
       <div class="flex items-center gap-2 px-3 py-2 overflow-x-auto no-scrollbar">
         <button class="shrink-0 text-[11.5px] px-2 py-1 rounded-md border border-[var(--line)]"
           onclick={() => go('#/wall')}>← 全部</button>
-        {#each accounts as a}
+        {#each accounts.filter((a) => displayState(a) !== 'IDLE') as a}
           <button class="shrink-0 flex items-center gap-1.5 text-[12.5px] px-2.5 py-1 rounded-md border
             {a.id === r.id ? 'border-[var(--blue)] bg-[var(--panel2)]' : 'border-[var(--line)]'}"
             onclick={() => go('#/a/'+a.id+'/overview')}>
@@ -1089,25 +1086,25 @@
               onclick={() => openStatusInfo(acc)}><StatusIcon state={displayState(acc)} size={14} /></button>
             <div class="flex-1 min-w-4"></div>
             {#if stream.canControl}
-              <button class="text-[12.5px] px-3 py-1.5 rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
+              <button class="h-7 px-2.5 text-[11.5px] rounded-lg bg-[var(--panel2)] border border-[var(--line)] disabled:opacity-50"
                 disabled={!stream.writable || !!isPending(acc.id)} onclick={toggleAccount}>
                 {isPending(acc.id) ?? (acc.state === 'RUNNING' || acc.state === 'PREPARING' || acc.state === 'QUEUED' ? '暂停' : '开始')}
               </button>
             {/if}
             <div class="flex items-center gap-1 shrink-0">
-              <button class="px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" aria-label="日志" onclick={() => openSheet('logs')}>
+              <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" aria-label="日志" onclick={() => openSheet('logs')}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
               </button>
-              <button class="px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="历史（H）" aria-label="历史" onclick={() => openSheet('history')}>
+              <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="历史（H）" aria-label="历史" onclick={() => openSheet('history')}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.2l2 1.2"/></svg>
               </button>
-              <button class="px-2 py-1 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" aria-label="配置" onclick={() => openSheet('config')}>
+              <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" aria-label="配置" onclick={() => openSheet('config')}>
                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.6"/><circle cx="10" cy="11" r="1.6"/></svg>
               </button>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--dim2)]">
-            <span>{acc.emu}</span>
+            <span>{acc.emu && acc.emu !== '—' ? acc.emu : '未配置设备'}</span>
             {#each (acc.health ?? []).slice(0, 2) as h, i}
               {#if h[2] !== 'dim'}
                 <span class="inline-flex items-center {h[2] === 'ok' ? 'text-[var(--green)]' : 'text-[var(--amber)]'}"
@@ -1120,9 +1117,9 @@
                 </span>
               {/if}
             {/each}
-            <span>今日 <b class="text-[var(--text)]">{acc.stats.done}</b> 项</span>
+            <span>今日总任务 <b class="text-[var(--text)]">{acc.stats.total ?? acc.stats.done}</b>（成功 <b class="text-[var(--green)]">{acc.stats.ok}</b>）</span>
             {#if accStatsRate(acc) !== null}<span>成功率 <b class="text-[var(--text)]">{accStatsRate(acc)}%</b></span>{/if}
-            <span>均 {fmtAvg(acc.stats.avg)}</span>
+            <span>总耗时 <b class="text-[var(--text)]">{fmtAvg(acc.stats.dur_s)}</b></span>
             {#if acc.next?.task && acc.next.task !== '—'}<span>下次 {acc.next.label ?? acc.next.task} · {acc.next.at}</span>{/if}
           </div>
         </div>

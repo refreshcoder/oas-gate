@@ -282,8 +282,11 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
                     "task_label": _i18n.tr_text(rt["current"].get("task") or "—")},
         "stats": {
             "done": done,
+            "total": int(totals.get("total") or done or 0),
             "ok": int(totals.get("ok") or 0),
             "fail": int(totals.get("fail") or 0),
+            # 成功/失败任务的总耗时（不是平均值）；界面显示「总耗时」。
+            "dur_s": int(totals.get("dur_sum") or 0),
             "avg": avg if avg else "—",
         },
         # 实时重算 day：rt 里缓存的那份是「事件到达时」的标签，可能已经过夜。

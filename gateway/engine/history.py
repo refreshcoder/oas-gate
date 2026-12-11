@@ -210,6 +210,7 @@ def daily_stats(acc: str, days: int = 7, now: datetime | None = None) -> dict:
     denom = totals["ok"] + totals["fail"]
     totals["success_rate"] = round(totals["ok"] / denom, 3) if denom else 0.0
     durs = [r["duration_s"] for r in runs if r["duration_s"]]
+    totals["dur_sum"] = int(sum(durs))
     totals["avg_duration_s"] = int(sum(durs) / len(durs)) if durs else None
 
     return {
