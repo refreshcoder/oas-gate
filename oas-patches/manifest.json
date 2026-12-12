@@ -72,10 +72,23 @@
       "markers": [
         "def report_ocr(task: str, image"
       ]
+    },
+    {
+      "file": "0006-stuck-battle-guard.patch",
+      "sha256": "45233e1e641e2da2297ed0f5223c283691eb90b97cf0392c0f48de241fddccc0",
+      "description": "Battle long-wait marker guard + Notifier init fallback",
+      "source_commit": "local-report-stuck-guard",
+      "touches": [
+        "module/device/device.py",
+        "module/notify/notify.py"
+      ],
+      "markers": [
+        "YYS-report-stuck-guard"
+      ]
     }
   ],
   "tested_on": [
     "349ab823"
   ],
-  "notes": "Apply all patches in listed order. 0003 includes a wait_until conflict resolution against nearaura/dev. 0005 adds optional REPORT_OCR sampling; gateway report_v2 consumes it."
+  "notes": "Apply all patches in listed order. 0003 includes a wait_until conflict resolution against nearaura/dev. 0005 adds optional REPORT_OCR sampling. 0006 prevents battle watchdog false positives."
 }

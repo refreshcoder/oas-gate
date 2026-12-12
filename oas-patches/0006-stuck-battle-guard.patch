@@ -1,0 +1,54 @@
+diff --git a/module/device/device.py b/module/device/device.py
+index e9513258..d2391db4 100644
+--- a/module/device/device.py
++++ b/module/device/device.py
+@@ -191,6 +191,10 @@ class Device(DesktopDevice, Platform, Screenshot, Control, AppControl):
+         :return:
+         """
+         self.detect_record.add(str(button))
++        # YYS-report-stuck-guard: 战斗类长等待标记需要重置 300s 长计时；
++        # 否则 60s 普通计时到点会误判“Wait too long”（战斗中截图仍在打）。
++        if str(button) in self.stuck_long_wait_list:
++            self.stuck_timer_long.reset()
+         logger.info(f'Add stuck record: {button}')
+ 
+     def stuck_record_clear(self):
+@@ -223,7 +227,10 @@ class Device(DesktopDevice, Platform, Screenshot, Control, AppControl):
+             raise GameNotRunningError('Game died')
+ 
+     def handle_control_check(self, button):
+-        self.stuck_record_clear()
++        # YYS-report-stuck-guard: 普通点击不能把 BATTLE_STATUS_S 等长等待
++        # 标记清掉；战斗准备阶段的点击曾导致 60s 误杀战斗中的任务。
++        if not any(str(x) in self.stuck_long_wait_list for x in self.detect_record):
++            self.stuck_record_clear()
+         self.click_record_add(button)
+         self.click_record_check()
+ 
+diff --git a/module/notify/notify.py b/module/notify/notify.py
+index 6a4bf28a..5ad8d246 100644
+--- a/module/notify/notify.py
++++ b/module/notify/notify.py
+@@ -19,6 +19,12 @@ class Notifier:
+     def __init__(self, _config: str, enable: bool=False) -> None:
+         self.config_name: str = ""
+         self.enable: bool = enable
++        # YYS-report-stuck-guard: onepush 初始化失败时也要保证 push() 不会
++        # 访问不存在的 required/notifier，避免把原始错误变成 AttributeError。
++        self.config: dict = {}
++        self.required: list[str] = []
++        self.notifier = None
++        self.provider_name: str = ""
+ 
+         if not self.enable:
+             return
+@@ -50,6 +56,9 @@ class Notifier:
+     def push(self, **kwargs) -> bool:
+         if not self.enable:
+             return False
++        if self.notifier is None or not self.config:
++            logger.warning("Notifier not initialized, skip sending")
++            return False
+         # 更新配置
+         kwargs["title"] = f"{self.config_name} {kwargs['title']}"
+         self.config.update(kwargs)

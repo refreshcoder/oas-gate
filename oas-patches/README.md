@@ -34,3 +34,8 @@ done
 
 在 Hunt / DemonEncounter / WantedQuests / Delegation 的关键界面做一次全屏 OCR，
 只记录 `REPORT_OCR` 原始文本；gateway 负责解析伤害/评分/奖励。识别失败不会影响任务。
+
+## 0006 stuck battle guard
+
+战斗类长等待标记（BATTLE_STATUS_S）在普通点击时不再被清掉，并重置 300s 长计时；
+同时给 Notifier 初始化失败加兜底，避免 `Notifier has no attribute required`。
