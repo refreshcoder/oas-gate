@@ -9,6 +9,8 @@ import json
 import os
 import re
 import sqlite3
+import urllib.error
+import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -87,8 +89,14 @@ def _logs(acc: str, start: datetime, end: datetime) -> list[dict]:
     return out
 
 
+def _is_report_log(text: str) -> bool:
+    head = (text or "").lstrip()[:40]
+    return "REPORT_OCR" in head or "REPORT_METRIC" in head
+
+
 def _by_task(logs: list[dict], task: str) -> list[dict]:
-    return [x for x in logs if x["task"] == task]
+    """普通日志视图：排除 REPORT_OCR/REPORT_METRIC，避免 JSON 文本被当任务日志。"""
+    return [x for x in logs if x["task"] == task and not _is_report_log(x["text"])]
 
 
 def _unique(items: list[dict], key) -> list[dict]:
@@ -105,7 +113,9 @@ def _unique(items: list[dict], key) -> list[dict]:
 
 def _ocr_texts(logs: list[dict], task: str) -> list[str]:
     out = []
-    for x in _by_task(logs, task):
+    for x in logs:
+        if x["task"] != task:
+            continue
         text = x["text"]
         if not text.startswith("REPORT_OCR "):
             continue
@@ -417,19 +427,89 @@ def render(report: dict) -> str:
     return report.get("text", "")
 
 
+def find_sc3key(accounts: list[str]) -> str:
+    """从 OAS 配置的 Script.error.notify_config 里找 Server 酱 3 的 key。"""
+    env = (os.environ.get("OAS_REPORT_SC3KEY") or "").strip()
+    if env:
+        return env
+    root = Path(os.environ.get("OAS_ROOT") or "/app/OnmyojiAutoScript")
+    for acc in accounts:
+        try:
+            data = json.loads((root / "config" / f"{acc}.json").read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        raw = ((data.get("script") or {}).get("error") or {}).get("notify_config")
+        text = raw if isinstance(raw, str) else json.dumps(raw or {}, ensure_ascii=False)
+        m = re.search(r"sc3key:\s*([0-9A-Za-z]+)", text)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def push_serverchan3(key: str, title: str, desp: str) -> tuple[bool, str]:
+    if not key:
+        return False, "no sc3key"
+    url = f"https://{key}.push.ft07.com/send"
+    body = json.dumps({"title": title, "desp": desp, "tags": "OAS|日报"},
+                      ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={
+        "Content-Type": "application/json;charset=utf-8",
+        "User-Agent": "Mozilla/5.0 (unraid) oas-gate-report",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            text = resp.read()[:300].decode("utf-8", "replace")
+            return resp.status == 200 and '"code":0' in text.replace(" ", ""), text
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code} {e.read()[:200]}"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+
+
+def push_day(day: date, accounts: list[str], out_dir: str | None = None) -> dict:
+    rep = build(day, accounts)
+    key = find_sc3key(accounts)
+    if not key:
+        return {"ok": False, "error": "没有找到 Server 酱 sc3key", **rep}
+    ok, detail = push_serverchan3(key, f"OAS 日报 {day.isoformat()}", rep["text"])
+    if ok:
+        root = Path(out_dir or os.environ.get("OAS_REPORTS_DIR") or "/data/reports")
+        root.mkdir(parents=True, exist_ok=True)
+        (root / f"{day.isoformat()}.pushed").write_text(
+            datetime.now(_tz()).isoformat(), encoding="utf-8")
+    return {"ok": ok, "detail": detail, "key_tail": key[-4:], **rep}
+
+
 def schedule_loop(accounts_fn, out_dir: str | None = None):
     """每天 00:05（OAS_TZ）生成前一天日报；由 main.startup 启动。"""
     import asyncio
 
     root = Path(out_dir or os.environ.get("OAS_REPORTS_DIR") or "/data/reports")
 
-    def save(day: date) -> None:
-        rep = build(day, list(accounts_fn()))
+    def save(day: date, push: bool = True) -> None:
+        accounts = list(accounts_fn())
+        rep = build(day, accounts)
         root.mkdir(parents=True, exist_ok=True)
         (root / f"{day.isoformat()}.json").write_text(
             json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
         (root / f"{day.isoformat()}.md").write_text(rep["text"], encoding="utf-8")
         print(f"[report] {day} saved ({len(rep['accounts'])} accounts)", flush=True)
+        if not push:
+            return
+        marker = root / f"{day.isoformat()}.pushed"
+        if marker.exists():
+            print(f"[report] {day} already pushed", flush=True)
+            return
+        key = find_sc3key(accounts)
+        if not key:
+            print("[report] no sc3key; skip push", flush=True)
+            return
+        ok, detail = push_serverchan3(key, f"OAS 日报 {day.isoformat()}", rep["text"])
+        if ok:
+            marker.write_text(datetime.now(_tz()).isoformat(), encoding="utf-8")
+            print(f"[report] {day} pushed (...{key[-4:]})", flush=True)
+        else:
+            print(f"[report] push failed: {detail}", flush=True)
 
     async def run_forever():
         # 启动补跑：服务如果在 00:05 之后才启动，补生成昨天的日报。
@@ -437,7 +517,8 @@ def schedule_loop(accounts_fn, out_dir: str | None = None):
         if (now.hour, now.minute) >= (0, 5):
             yesterday = (now.date() - timedelta(days=1))
             target = root / f"{yesterday.isoformat()}.json"
-            if not target.exists():
+            marker = root / f"{yesterday.isoformat()}.pushed"
+            if not target.exists() or not marker.exists():
                 try:
                     await asyncio.to_thread(save, yesterday)
                 except Exception as e:  # noqa: BLE001

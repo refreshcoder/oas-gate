@@ -1699,6 +1699,18 @@ async def get_daily_report_v2(date: str | None = None, format: str = "json"):
     return rep
 
 
+@app.post("/api/report/daily/v2/push", dependencies=[Depends(_require_service_token)])
+async def push_daily_report_v2(payload: dict = Body(default={})):
+    """手动生成并推送指定日期的日报（默认昨天）。"""
+    from datetime import date as _date, datetime, timedelta
+    raw = str(payload.get("date") or "").strip()
+    try:
+        day = _date.fromisoformat(raw) if raw else (datetime.now(REPORT_V2._tz()).date() - timedelta(days=1))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="date 需要 YYYY-MM-DD")
+    return await asyncio.to_thread(REPORT_V2.push_day, day, list(ACCOUNTS))
+
+
 @app.get("/api/accounts/{aid}/events")
 async def get_events(aid:str, since:int=0, limit:int=500):
     con=sqlite3.connect(DB); cur=con.cursor()
