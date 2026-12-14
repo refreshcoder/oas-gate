@@ -6,6 +6,7 @@
    *           ▾ 分组（默认展开常用，其余折叠）
    *           sticky 底部批次条：已应用 / 需重启
    */
+  import { untrack } from 'svelte';
   import ConfigRow from './ConfigRow.svelte';
   import {
     flatten, isEnabled, validateItem, diffPending, applyPreset,
@@ -25,6 +26,8 @@
     canWrite = true,
     canHotload = false,
     writeReason = '',
+    focusTask = '',
+    focusNonce = 0,
   }: {
     aid: string;
     accName: string;
@@ -35,6 +38,9 @@
     canHotload?: boolean;
     /** 不可写时给用户看的原因 */
     writeReason?: string;
+    /** 从任务卡片进入时，滚动到该任务对应的 schema 分组 */
+    focusTask?: string;
+    focusNonce?: number;
   } = $props();
 
   let schema = $state<FormSchema | null>(null);
@@ -58,6 +64,7 @@
   let restarting = $state(false);
   /** 已保存的值副本：撤销时用来回滚配置 */
   let savedValues = $state<Record<string, unknown>>({});
+  let focusedGroup = $state<string | null>(null);
 
   const items = $derived<Record<string, SchemaItem>>(schema ? flatten(schema.groups) : {});
 
@@ -105,6 +112,29 @@
 
   $effect(() => {
     if (aid) load();
+  });
+
+  // 任务卡片「高级配置」：等 schema 加载完后展开并滚到对应分组。
+  $effect(() => {
+    const task = focusTask;
+    const _nonce = focusNonce; // 同一个任务重复点击也要重新定位
+    if (!task || !schema) return;
+    const groups = schema.groups
+      .filter((g) => g.id === task || g.id.startsWith(task + '.'))
+      .sort((a, b) => (a.id.endsWith('.scheduler') ? 1 : 0) - (b.id.endsWith('.scheduler') ? 1 : 0));
+    if (!groups.length) return;
+    q = '';
+    const previous = untrack(() => openGroups);
+    openGroups = new Set([...previous, ...groups.map((g) => g.id)]);
+    const target = groups[0].id;
+    focusedGroup = target;
+    requestAnimationFrame(() => {
+      document.querySelector(`[data-group="${target}"]`)?.scrollIntoView({
+        block: 'start', behavior: 'smooth',
+      });
+    });
+    const t = setTimeout(() => { focusedGroup = null; }, 2200);
+    return () => clearTimeout(t);
   });
 
   /** 通知配置藏在 Script.error 组里；给一个显式入口，展开并滚动到字段。 */
@@ -318,7 +348,7 @@
       {#each schema.groups as g}
         {@const matching = hitGroups.find((h) => h.groupId === g.id)}
         {@const open = openGroups.has(g.id) || !!matching}
-        <div class="rounded-lg border border-[var(--line)]">
+        <div class="rounded-lg border border-[var(--line)] {focusedGroup === g.id ? 'ring-1 ring-[var(--blue)] border-[var(--blue)]' : ''}" data-group={g.id}>
           <button class="w-full flex items-center gap-2 px-3 py-2 text-left" onclick={() => toggleGroup(g.id)}>
             <span class="text-[11px] text-[var(--dim2)]">{open ? '▾' : '▸'}</span>
             <span class="text-[12.5px] font-medium">{g.name}</span>

@@ -493,6 +493,7 @@
   let detailLoading = $state(false);
   /** 从时间轴/日志跳到历史时只看某个任务；普通打开历史则为 null */
   let historyTask = $state<string | null>(null);
+  let configFocus = $state<{ task: string; n: number } | null>(null);
 
   function openStatusInfo(a: Account) {
     const ds = displayState(a);
@@ -720,7 +721,7 @@
         {#if sheet === 'errors' && acc}
           <ErrorTrace aid={acc.id} onscreenshot={(span) => openScreenshot(acc.id, span)} />
         {:else if sheet === 'tasks' && acc}
-          <TaskManager aid={acc.id} onadvanced={() => openSheet('config')} />
+          <TaskManager aid={acc.id} onadvanced={(task) => { configFocus = { task, n: (configFocus?.n ?? 0) + 1 }; openSheet('config'); }} />
         {:else if sheet === 'service'}
           <ServicePanel onmessage={showToast} />
         {:else if sheet === 'logs'}
@@ -823,6 +824,7 @@
           {/if}
           <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast}
             canWrite={stream.canWriteConfig} canHotload={stream.canHotload}
+            focusTask={configFocus?.task ?? ''} focusNonce={configFocus?.n ?? 0}
             writeReason={stream.envChecks?.config_write?.reason ?? ''} />
         {/if}
       </div>

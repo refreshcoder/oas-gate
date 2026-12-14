@@ -2,7 +2,7 @@
   import { API_BASE } from '../lib/commands';
   import { CheckCircle2, ClipboardList, Clock3, Coins, Gift, ListChecks, Map, Search, Settings2, Sparkles, Sprout, Swords, TrendingUp, XCircle } from '@lucide/svelte';
 
-  let { aid, onadvanced = () => {} }: { aid: string; onadvanced?: () => void } = $props();
+  let { aid, onadvanced = (_task: string) => {} }: { aid: string; onadvanced?: (task: string) => void } = $props();
   let tasks = $state<any[]>([]);
   let err = $state('');
   let busy = $state('');
@@ -91,7 +91,7 @@
           {:else if t.last_result === 'fail'}<span class="text-[var(--red)] inline-flex items-center gap-1"><XCircle size={11}/> 失败</span>
           {:else}<span class="text-[var(--dim2)]">未运行</span>{/if}
           <div class="flex-1"></div>
-          <button class="text-[var(--dim)] hover:text-[var(--text)]" title="高级配置" onclick={onadvanced}>
+          <button class="text-[var(--dim)] hover:text-[var(--text)]" title="高级配置" onclick={() => onadvanced(t.id)}>
             <Settings2 size={13} />
           </button>
         </div>
