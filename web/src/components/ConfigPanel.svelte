@@ -119,8 +119,10 @@
     const task = focusTask;
     const _nonce = focusNonce; // 同一个任务重复点击也要重新定位
     if (!task || !schema) return;
+    // schema group id 是 CamelCase（Orochi.orochi_config），任务中心用 snake_case（orochi）。
+    const norm = (x: string) => String(x).replace(/_/g, '').toLowerCase();
     const groups = schema.groups
-      .filter((g) => g.id === task || g.id.startsWith(task + '.'))
+      .filter((g) => norm(g.id.split('.')[0]) === norm(task))
       .sort((a, b) => (a.id.endsWith('.scheduler') ? 1 : 0) - (b.id.endsWith('.scheduler') ? 1 : 0));
     if (!groups.length) return;
     q = '';
