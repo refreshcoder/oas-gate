@@ -845,15 +845,6 @@
             <span class="text-[var(--dim2)]">进度</span><span class="font-mono">{statusInfo.progress}%</span>
             <span class="text-[var(--dim2)]">下一步</span><span class="text-[var(--dim)]">{statusInfo.next}</span>
           </div>
-          {#if statusInfo.issue}
-            <div class="rounded-lg border border-[var(--red)]/40 bg-[rgba(248,113,113,.06)] p-2.5">
-              <div class="text-[var(--red)] font-medium">{statusInfo.issue.title}</div>
-              <div class="text-[var(--dim)] mt-0.5 whitespace-pre-wrap">{statusInfo.issue.desc}</div>
-              {#if statusInfo.issue.history_hint?.text}
-                <div class="text-[10.5px] text-[var(--dim2)] mt-1">{statusInfo.issue.history_hint.text}</div>
-              {/if}
-            </div>
-          {/if}
           {#if statusInfo.health.length}
             <div>
               <div class="text-[10px] text-[var(--dim2)] mb-1">健康检查</div>
