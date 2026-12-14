@@ -144,7 +144,7 @@ def test_allowed_intersects_executable():
 def test_allowed_falls_back_to_contract():
     o = _ops()
     got = o.allowed_actions({"code": "EMULATOR_UNREACHABLE", "actions": []})
-    assert got == ["reconnect", "open_emulator"], got
+    assert got == ["adb_restart_game", "oas_restart", "skip"], got
 
 
 def test_decide_without_key_fails_closed():

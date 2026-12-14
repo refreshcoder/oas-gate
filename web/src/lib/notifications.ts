@@ -230,6 +230,7 @@ export function repairText(repair?: Notification['repair']): string {
   if (repair.status === 'fixed') return `已通过「${channel}」自动修复`;
   if (repair.status === 'failed') return `「${channel}」修复失败`;
   if (repair.status === 'repairing') return `正在通过「${channel}」修复…`;
+  if (repair.status === 'verifying') return `已通过「${channel}」执行，正在观察是否恢复…`;
   return channel;
 }
 

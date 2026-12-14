@@ -18,6 +18,7 @@ import threading
 import time
 
 from engine import ai_ops
+from engine import ai_state
 from engine.ai_vision import text_is_insufficient
 from engine.ai_ops import (
     Decision, FailureRecord, Quota, build_prompt, call_model, parse_decision,
@@ -32,7 +33,7 @@ class AiOps:
     def __init__(self, api_key: str | None = None, model: str | None = None,
                  mode: str = MODE_REPORT, daily_limit: int = ai_ops.DEFAULT_DAILY_LIMIT,
                  base_url: str | None = None, timeout: float = ai_ops.DEFAULT_TIMEOUT,
-                 clock=time.time):
+                 clock=time.time, persist: bool = False):
         self.api_key = api_key or os.environ.get("AI_API_KEY", "")
         self.model = model or os.environ.get("AI_MODEL", "deepseek-chat")
         self.base_url = base_url or os.environ.get("AI_BASE_URL", "https://api.deepseek.com")
@@ -43,6 +44,12 @@ class AiOps:
         self._last_ai: dict[tuple[str, str], float] = {}
         self._lock = threading.Lock()
         self._clock = clock
+        self.persist = bool(persist)
+        try:
+            self.auto_min_confidence = max(0.0, min(1.0, float(
+                os.environ.get("AI_AUTO_MIN_CONFIDENCE", "0.80"))))
+        except ValueError:
+            self.auto_min_confidence = 0.80
 
     # ---------- 配置 ----------
     @property
@@ -70,6 +77,8 @@ class AiOps:
     def record_failure(self, acc: str, code: str, now: float | None = None) -> int:
         """记录一次错误出现，返回窗口内的累计次数。"""
         now = now if now is not None else self._clock()
+        if self.persist:
+            return ai_state.record_failure(acc, code, ai_ops.SELF_HEAL_WINDOW, now)
         with self._lock:
             key = (acc, code)
             rec = self._fail.setdefault(key, FailureRecord())
@@ -82,13 +91,19 @@ class AiOps:
         if not self.enabled:
             return False, "未启用（缺 API key 或 mode）"
         key = (acc, code)
-        with self._lock:
-            rec = self._fail.get(key)
-            n = rec.count() if rec else 0
-            last = self._last_ai.get(key, 0.0)
+        if self.persist:
+            n = ai_state.count_failures(acc, code, ai_ops.SELF_HEAL_WINDOW, now)
+            last = ai_state.last_trigger(acc, code)
+            remaining = max(0, self.quota.daily_limit - ai_state.quota_used(now))
+        else:
+            with self._lock:
+                rec = self._fail.get(key)
+                n = rec.count() if rec else 0
+                last = self._last_ai.get(key, 0.0)
+            remaining = self.quota.remaining(acc, now)
         # 顺序有意为之：额度耗尽是最需要用户知道的状态（要到明天才恢复），
         # 优先报出来，而不是被"冷却中"这种临时原因掩盖。
-        if self.quota.remaining(acc, now) <= 0:
+        if remaining <= 0:
             return False, "当日额度已用尽"
         if n < ai_ops.SELF_HEAL_THRESHOLD:
             return False, f"未达自恢复失败阈值（{n}/{ai_ops.SELF_HEAL_THRESHOLD}）"
@@ -98,6 +113,9 @@ class AiOps:
 
     def mark_triggered(self, acc: str, code: str, now: float | None = None):
         now = now if now is not None else self._clock()
+        if self.persist:
+            ai_state.mark_trigger(acc, code, now)
+            return
         with self._lock:
             self._last_ai[(acc, code)] = now
 
@@ -168,18 +186,36 @@ class AiOps:
 
     @staticmethod
     def allowed_actions(ctx: dict) -> list[str]:
-        """AI 可选动作 = 该 error 自带的 actions[] ∩ 可执行动作。
+        """AI 只选择真实存在的分级修复渠道，不再复写旧动作。
 
-        `ctx['actions']` 为空时退回契约默认集合。
+        旧动作 restart_game/restart_emulator 实际只重启 OAS 进程，语义
+        和“游戏/模拟器重启”不一致。这里统一暴露：
+          game  -> adb_restart_game / oas_restart / skip
+          oas   -> oas_restart / skip
+          other -> oas_restart / skip
         """
-        from engine.actions import PROCESS_ACTIONS
-        raw = [a for a in (ctx.get("actions") or []) if isinstance(a, str)]
-        if not raw:
-            raw = ALLOWED_BY_CODE_DEFAULT.get(ctx.get("code") or "", [])
-        return [a for a in raw if a in PROCESS_ACTIONS]
+        from engine import error_policy
+        domain = error_policy.classify(ctx.get("code"), ctx.get("hint"))
+        if domain == "game":
+            return ["adb_restart_game", "oas_restart", "skip"]
+        if domain in ("oas", "network"):
+            return ["oas_restart", "skip"]
+        return ["skip"]
 
     def consume_quota(self, acc: str) -> bool:
+        if self.persist:
+            return ai_state.consume_quota(self.quota.daily_limit)
         return self.quota.consume(acc)
+
+    def quota_used(self) -> int:
+        return ai_state.quota_used() if self.persist else self.quota.used("__global__")
+
+    def record_decision(self, **kw) -> None:
+        if self.persist:
+            try:
+                ai_state.record_decision(**kw)
+            except Exception:  # noqa: BLE001 - 观测记录不能影响 AI 主流程
+                pass
 
 
 def build_context(acc: str, acc_name: str, evt_data: dict, repeat: int,
@@ -189,6 +225,7 @@ def build_context(acc: str, acc_name: str, evt_data: dict, repeat: int,
         "acc": acc,
         "acc_name": acc_name,
         "code": evt_data.get("code"),
+        "fingerprint": evt_data.get("fingerprint") or evt_data.get("code"),
         "hint": evt_data.get("hint"),
         "actions": evt_data.get("actions") or [],
         "repeat": repeat,

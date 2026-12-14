@@ -184,6 +184,7 @@ AI = AiOps(
     mode=_AI_CFG["mode"],
     daily_limit=_AI_CFG["daily_limit"],
     base_url=_AI_CFG["base_url"],
+    persist=True,
 )
 
 
@@ -285,14 +286,31 @@ async def _restart_oas_account(acc: str) -> tuple[bool, str]:
         return False, f"{type(e).__name__}: {e}"
 
 
+async def _verify_repair(acc: str, fingerprint: str, before_at: str) -> tuple[bool, str]:
+    """修复后留一段观察窗；同 fingerprint 再次出现即视为失败。"""
+    try:
+        seconds = max(1, min(300, int(_os.environ.get("OAS_REPAIR_VERIFY_SECONDS", "30"))))
+    except ValueError:
+        seconds = 30
+    await asyncio.sleep(seconds)
+    le = _project(acc).get("last_error") or {}
+    if le.get("fingerprint") != fingerprint:
+        return True, f"观察 {seconds}s，错误已消失"
+    now_at = str(le.get("at") or "")
+    if now_at and now_at != str(before_at or ""):
+        return False, f"修复后 {seconds}s 内再次出现相同错误"
+    return True, f"观察 {seconds}s，未再次出现相同错误"
+
+
 async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
-    """按错误分级自动修复，并把渠道/结果写回 last_error 与事件。"""
+    """按错误分级自动修复，验证后再标记 fixed。"""
     rt = _project(acc)
     le = rt.get("last_error") or {}
     if le.get("fingerprint") != fingerprint:
         return
-    if le.get("repair", {}).get("status") in ("repairing", "fixed"):
+    if le.get("repair", {}).get("status") in ("repairing", "verifying", "fixed"):
         return
+    before_at = str(le.get("at") or "")
     domain = ERROR_POLICY.classify(code, hint)
     channel = ERROR_POLICY.repair_channel(domain)
     if not channel:
@@ -315,6 +333,21 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
                 await asyncio.to_thread(script_action, OAS_SERVER, acc, "start")
     else:
         ok, detail = await _restart_oas_account(acc)
+    if ok:
+        # 命令成功只代表“已尝试”，必须观察一段窗口才允许标 fixed。
+        pending = {**repair, "status": "verifying",
+                   "detail": f"等待 {_os.environ.get('OAS_REPAIR_VERIFY_SECONDS', '30')}s 观察"}
+        rt0 = _project(acc)
+        le0 = rt0.get("last_error") or {}
+        if le0.get("fingerprint") == fingerprint:
+            le0["repair"] = pending
+            rt0["last_error"] = le0
+        await _publish(acc, _emit_synthetic(acc, "error.repair", {
+            "code": code, "hint": hint, "fingerprint": fingerprint,
+            "channel": pending.get("channel"), "domain": pending.get("domain"),
+            "status": "verifying", "detail": pending.get("detail"),
+        }))
+        ok, detail = await _verify_repair(acc, fingerprint, before_at)
     rt = _project(acc)
     le = rt.get("last_error") or {}
     if le.get("fingerprint") == fingerprint:
@@ -417,6 +450,7 @@ async def on_tap_event(acc: str, evt: dict):
         })
         if not same:
             merged.pop("repair", None)
+        d["fingerprint"] = fp
         rt["last_error"] = merged
         # 先做分级自动修复；AI 只处理修复失败/重复的情况
         asyncio.create_task(_auto_repair(acc, code, d.get("hint") or "", fp))
@@ -653,6 +687,59 @@ def _project(acc: str) -> dict:
                                     "schedule": [], "queue": []})
 
 
+async def _ai_repair_action(acc: str, channel: str, fingerprint: str) -> dict:
+    """AI 选择的分级修复渠道，复用与自动修复相同的执行/观察逻辑。"""
+    rt = _project(acc)
+    le = rt.get("last_error") or {}
+    before_at = str(le.get("at") or "")
+    repair = {"channel": channel, "domain": ERROR_POLICY.classify(
+        le.get("code"), le.get("hint")), "status": "repairing", "at": now_iso(),
+        "detail": "", "by": "ai"}
+    if le.get("fingerprint") == fingerprint:
+        le["repair"] = repair
+        rt["last_error"] = le
+    await _publish(acc, _emit_synthetic(acc, "error.repair", {
+        "code": le.get("code"), "hint": le.get("hint"),
+        "fingerprint": fingerprint, **repair,
+    }))
+    if channel == "adb_restart_game":
+        ok, detail = await asyncio.to_thread(_adb_restart_game, acc)
+    elif channel == "oas_restart":
+        ok, detail = await _restart_oas_account(acc)
+    else:
+        return {"ok": False, "action": channel, "detail": "未知修复渠道"}
+    if ok:
+        r2 = _project(acc); l2 = r2.get("last_error") or {}
+        if l2.get("fingerprint") == fingerprint:
+            l2["repair"] = {**repair, "status": "verifying",
+                            "detail": f"AI 修复后观察 {_os.environ.get('OAS_REPAIR_VERIFY_SECONDS', '30')}s"}
+            r2["last_error"] = l2
+        await _publish(acc, _emit_synthetic(acc, "error.repair", {
+            "code": le.get("code"), "hint": le.get("hint"),
+            "fingerprint": fingerprint, "status": "verifying",
+            "channel": channel, "by": "ai", "detail": "等待观察",
+        }))
+        ok, detail = await _verify_repair(acc, fingerprint, before_at)
+    r3 = _project(acc); l3 = r3.get("last_error") or {}
+    if l3.get("fingerprint") == fingerprint:
+        l3["repair"] = {**repair, "status": "fixed" if ok else "failed",
+                        "detail": str(detail)[:300], "by": "ai"}
+        r3["last_error"] = l3
+    if ok and ACCOUNTS.get(acc, {}).get("state") == "NEEDS_HUMAN":
+        prev_state = ACCOUNTS[acc]["state"]
+        ACCOUNTS[acc]["state"] = "RUNNING"
+        await _publish(acc, _emit_synthetic(acc, "state.changed", {
+            "from": prev_state, "to": "RUNNING", "by": "ai",
+            "reason": f"AI 修复：{channel}",
+        }))
+    await _publish(acc, _emit_synthetic(acc, "error.repair", {
+        "code": le.get("code"), "hint": le.get("hint"),
+        "fingerprint": fingerprint, "channel": channel, "by": "ai",
+        "status": "fixed" if ok else "failed", "detail": str(detail)[:300],
+    }))
+    return {"ok": bool(ok), "action": channel, "detail": detail}
+
+
 async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
     """AI 托管：判定 -> 报告或执行 -> 失败退回人工。
 
@@ -681,6 +768,8 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
     ctx = build_context(acc, a.get("name", acc), evt_data, repeat,
                         a.get("state", "IDLE"), rt["current"].get("task"), recent,
                         {"accounts": global_accounts, "recent_errors": global_errors})
+    ctx["actions"] = AI.allowed_actions(ctx)
+    ctx["fingerprint"] = evt_data.get("fingerprint") or ctx.get("fingerprint") or code
     # 截图惰性加载：默认**不读盘**，只有 AI 两轮判定认为"文本不够"时才拉图。
     # 这样纯文本能解决的情况完全不产生图片成本。
     oas_root = _Path(_OAS_ROOT) if _OAS_ROOT else None
@@ -693,6 +782,11 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
     ctx["image_count"] = decision.meta.get("images", 0)
 
     # 无论成败都发一条 ai.decision 事件，让界面能看到"AI 想了什么"
+    AI.record_decision(acc=acc, code=code, fingerprint=ctx.get("fingerprint") or code,
+                       action=decision.action, confidence=decision.confidence,
+                       mode=AI.mode, stage=decision.meta.get("stage", "text"),
+                       images=decision.meta.get("images", 0), executed=False,
+                       result=decision.reason, error=decision.error)
     evt = _emit_synthetic(acc, "ai.decision", {
         **decision.to_event_data(),
         "mode": AI.mode,
@@ -711,12 +805,37 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
         return
 
     if AI.mode == "auto" and decision.action:
-        # 复用人工点击的同一条执行路径，行为完全一致
+        # 低置信度不自动执行；尤其是重启类动作。
+        min_conf = AI.auto_min_confidence
+        if decision.action in ("adb_restart_game", "oas_restart"):
+            min_conf = max(min_conf, 0.85)
+        if decision.confidence < min_conf:
+            AI.record_decision(acc=acc, code=code,
+                               fingerprint=ctx.get("fingerprint") or code,
+                               action=decision.action, confidence=decision.confidence,
+                               mode=AI.mode, stage=decision.meta.get("stage", "text"),
+                               images=decision.meta.get("images", 0), executed=False,
+                               result=decision.reason, error="low_confidence")
+            await _publish(acc, _emit_synthetic(acc, "ai.skipped", {
+                "code": code, "action": decision.action,
+                "confidence": decision.confidence,
+                "threshold": min_conf,
+                "reason": "置信度低于自动执行阈值，未执行",
+            }))
+            return
         try:
-            # span 必须唯一：用固定 "ai" 会被 ACTIONS_DEDUP 当成 10 秒内重复
-            # 而拒掉——AI 的每次决策都是一次独立尝试。
-            res = await run_action(acc, decision.action,
-                                   {"span": f"ai:{acc}:{code}:{int(time.time())}"})
+            if decision.action in ("adb_restart_game", "oas_restart"):
+                res = await _ai_repair_action(acc, decision.action,
+                                              ctx.get("fingerprint") or code)
+            else:
+                # 保留 skip/stop_today 等旧执行路径；不再接受语义错误的旧重启动作
+                res = await run_action(acc, decision.action,
+                                       {"span": f"ai:{acc}:{code}:{int(time.time())}"})
+            AI.record_decision(acc=acc, code=code, fingerprint=ctx.get("fingerprint") or code,
+                               action=decision.action, confidence=decision.confidence,
+                               mode=AI.mode, stage=decision.meta.get("stage", "text"),
+                               images=decision.meta.get("images", 0), executed=True,
+                               result=json.dumps(res, ensure_ascii=False)[:800] if isinstance(res, dict) else "")
             ev = _emit_synthetic(acc, "ai.executed",
                                  {"action": decision.action,
                                   "result": res if isinstance(res, dict) else None})
@@ -848,7 +967,7 @@ async def get_ai():
     for aid, a in ACCOUNTS.items():
         if (a.get("state") or "IDLE") == "IDLE":
             ignored += 1
-    used = AI.quota.used("__global__")
+    used = AI.quota_used()
     if ACCOUNTS:
         accounts.append({"id": "全局", "used": used,
                          "remaining": max(0, limit - used)})

@@ -56,7 +56,7 @@ def _ops_with_calls(responses):
 
 def test_no_image_when_text_enough():
     """文本足够时：只调一次，且 images_provider 不被调用。"""
-    o, calls, restore = _ops_with_calls(['{"action":"retry","reason":"网络问题","confidence":0.8}'])
+    o, calls, restore = _ops_with_calls(['{"action":"oas_restart","reason":"网络问题","confidence":0.8}'])
     try:
         provider_called = []
         d = o.decide({"code": "NETWORK", "hint": "timeout", "recent_logs": ["x"], "actions": ["retry"]},
@@ -64,7 +64,7 @@ def test_no_image_when_text_enough():
         assert len(calls) == 1, calls
         assert calls[0]["images"] == 0
         assert not provider_called, "文本足够时不该读盘"
-        assert d.ok and d.action == "retry"
+        assert d.ok and d.action == "oas_restart"
         assert d.meta["stage"] == "text"
     finally:
         restore()

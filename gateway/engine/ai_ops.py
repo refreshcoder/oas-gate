@@ -21,6 +21,8 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 
+from engine.ai_redact import redact
+
 # ── 额度与超时 ─────────────────────────────────────────────
 DEFAULT_DAILY_LIMIT = 20        # 每账号每日最多调用次数
 DEFAULT_TIMEOUT = 30.0          # 单次调用超时（秒）
@@ -124,12 +126,8 @@ SYSTEM_PROMPT = """你是游戏自动化脚本（OAS，阴阳师脚本）的运�
 系统会再提供出错时刻的截图让你重新判断。不要轻易置 true。
 
 动作含义参考：
-- reconnect: 重连模拟器
-- open_emulator: 打开模拟器
-- restart_game: 重启游戏
-- restart_emulator: 重启模拟器
-- retry: 重试当前任务
-- resume: 继续运行
+- adb_restart_game: 用 ADB 重启游戏客户端（游戏/设备侧问题）
+- oas_restart: 只重启该账号的 OAS 脚本进程（OAS 自身问题）
 - skip: 跳过当前任务
 - stop_today: 今天停用
 """
@@ -140,14 +138,14 @@ def build_prompt(ctx: dict) -> str:
     actions = [a for a in (ctx.get("actions") or []) if a]
     lines = [
         f"错误码：{ctx.get('code')}",
-        f"引擎提示：{ctx.get('hint') or '（无）'}",
+        f"引擎提示：{redact(str(ctx.get('hint') or '（无）'))}",
         f"重复次数：{ctx.get('repeat')} 次（{ctx.get('window_min')} 分钟内）",
         f"当前任务：{ctx.get('task') or '（未知）'}",
         f"当前状态：{ctx.get('state')}",
         f"最近日志（最多 {len(ctx.get('recent_logs') or [])} 条）：",
     ]
     for l in (ctx.get("recent_logs") or []):
-        lines.append(f"  - {l}")
+        lines.append(f"  - {redact(str(l))}")
     if ctx.get("image_count"):
         lines.append(f"附上出错时刻的截图 {ctx['image_count']} 张（按时间先后），请结合画面判断。")
     g = ctx.get("global_context") or {}
@@ -156,9 +154,9 @@ def build_prompt(ctx: dict) -> str:
         for a in (g.get("accounts") or [])[:8]:
             le = a.get("last_error") or {}
             err = f"{le.get('code')}:{le.get('hint','')[:80]}" if le.get("code") else "无"
-            lines.append(f"  - {a.get('id')}: state={a.get('state')} task={a.get('task') or '—'} last_error={err}")
+            lines.append(f"  - {a.get('id')}: state={a.get('state')} task={a.get('task') or '—'} last_error={redact(err)}")
         for e in (g.get("recent_errors") or [])[:8]:
-            lines.append(f"  - 近期错误 {e.get('acc')}/{e.get('code')}: {str(e.get('hint') or '')[:100]}")
+            lines.append(f"  - 近期错误 {e.get('acc')}/{e.get('code')}: {redact(str(e.get('hint') or ''))[:100]}")
     lines.append(f"可选动作：{', '.join(actions) if actions else '（无）'}")
     return "\n".join(lines)
 
