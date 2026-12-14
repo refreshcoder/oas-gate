@@ -22,6 +22,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 import time
 from datetime import datetime, timedelta
@@ -54,22 +55,48 @@ def _parse_ts(s: str | None) -> datetime | None:
         return None
 
 
-def _hint_account(hint: str, fallback: str) -> str:
-    """日志里的 [账号] 前缀优先于 event.acc；中文账号名也要匹配。
+_KNOWN_CACHE: dict[str, tuple[float, set[str]]] = {}
 
-    只接受真实存在的 config/<name>.json，避免把 Rich 的 [bold] 当账号。
-    """
-    m = re.match(r"^\[([^\]]+)\]", str(hint or "").strip())
-    if not m:
-        return fallback
-    name = m.group(1)
+
+def _known_accounts() -> set[str]:
     root = os.environ.get("OAS_ROOT")
-    if root:
-        try:
-            return name if (Path(root) / "config" / f"{name}.json").is_file() else fallback
-        except Exception:  # noqa: BLE001
-            return fallback
-    return name
+    if not root:
+        return set()
+    try:
+        cfg = Path(root) / "config"
+        key = str(cfg)
+        now = time.time()
+        cached = _KNOWN_CACHE.get(key)
+        if cached and now - cached[0] < 5:
+            return cached[1]
+        names = {p.stem for p in cfg.glob("*.json")}
+        _KNOWN_CACHE[key] = (now, names)
+        return names
+    except Exception:  # noqa: BLE001
+        return set()
+
+
+def _hint_account(hint: str, fallback: str) -> str:
+    """从日志文本推断账号，但只接受真实 config 名。
+
+    1. 行首 [MAVEL] 前缀；
+    2. 行内出现已知账号名，例如 "Script MAVEL subprocess terminate failed"；
+    3. 都不行才保留 event.acc（调用方标为低置信）。
+    Rich 的 [bold]/[red] 不是账号，永远不采信。
+    """
+    text = str(hint or "").strip()
+    known = _known_accounts()
+    m = re.match(r"^\[([^\]]+)\]", text)
+    if m:
+        name = m.group(1)
+        if not known or name in known:
+            return name
+    for name in sorted(known, key=len, reverse=True):
+        if not name:
+            continue
+        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", text):
+            return name
+    return fallback
 
 
 def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool = False) -> list[dict]:

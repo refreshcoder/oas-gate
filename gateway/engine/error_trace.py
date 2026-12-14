@@ -190,10 +190,11 @@ def list_errors(acc: str, limit: int = 50) -> list[dict]:
 
 
 def _source(event: dict, hint: str, effective: str) -> str:
+    text = str(hint or "").strip()
+    if re.match(r"^\[[^\]]+\]", text):
+        return "prefix"
     if effective != event.get("acc"):
-        return "prefix"
-    if re.match(r"^\[[^\]]+\]", str(hint or "").strip()):
-        return "prefix"
+        return "text"
     return str(event.get("account_source") or "legacy")
 
 def get_error(acc: str, key: str) -> dict | None:

@@ -15,7 +15,7 @@
   let accountState = $state('');
 
   const SOURCE: Record<string, string> = {
-    prefix: '前缀归属', process: '进程名', argv: '启动参数（低置信）',
+    prefix: '前缀归属', text: '日志文本归属', process: '进程名', argv: '启动参数（低置信）',
     legacy: '历史归属（低置信）', unknown: '来源未知',
   };
 
