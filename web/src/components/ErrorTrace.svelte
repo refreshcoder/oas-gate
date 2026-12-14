@@ -14,6 +14,11 @@
   let err = $state('');
   let accountState = $state('');
 
+  const SOURCE: Record<string, string> = {
+    prefix: '前缀归属', process: '进程名', argv: '启动参数（低置信）',
+    legacy: '历史归属（低置信）', unknown: '来源未知',
+  };
+
   const STATUS: Record<string, string> = {
     open: '仅记录错误', recovered: '已恢复', detected: '已检测', repairing: '自动修复中', verifying: '观察中',
     fixed: '已修复', failed: '修复失败', ai_deciding: 'AI 判定中', ai_repairing: 'AI 修复中',
@@ -87,6 +92,7 @@
         <div class="border-t border-[var(--line)] px-3 py-2.5 space-y-2">
           <div class="flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--dim2)]">
             <span class="inline-flex items-center gap-1"><Clock3 size={11}/>{when(it.first_at)}</span>
+            <span class="text-[var(--dim2)]">来源：{SOURCE[it.source] || it.source || '未知'}</span>
             {#if it.channel}<span class="inline-flex items-center gap-1"><Wrench size={11}/>{it.channel}</span>{/if}
             {#if it.ai_action}<span class="text-[var(--violet)]">AI：{it.ai_action}</span>{/if}
             {#if it.has_screenshot}

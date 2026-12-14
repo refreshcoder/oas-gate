@@ -108,7 +108,7 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         if _state["task"]:
                             step = _steps.feed_raw(text)
                             if step:
-                                em.emit("task.step", step, account=account)
+                                em.emit("task.step", step, account=account, account_source="prefix" if account else None)
                     elif type_ == "error":
                         _state["failed"] = True
                         if _state["screen_dir"]:
@@ -122,15 +122,16 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         # 任务结束前把挂起的最后一个 step 强制冲出去（无视节流）
                         final = _steps.tick(force=True)
                         if final:
-                            em.emit("task.step", final, account=account)
+                            em.emit("task.step", final, account=account, account_source="prefix" if account else None)
                         _state["task"] = None
                         _state["failed"] = False
-                    em.emit(type_, data, account=account)
+                    em.emit(type_, data, account=account,
+                            account_source="prefix" if account else None)
                 # 到点补发被节流的 step（保证中间状态不丢）
                 if _state["task"]:
                     pend = _steps.tick()
                     if pend:
-                        em.emit("task.step", pend, account=account)
+                        em.emit("task.step", pend, account=account, account_source="prefix" if account else None)
     except Exception:
         pass  # 埋点绝不影响引擎
     return _orig_log(self, level, msg, args, exc_info=exc_info, extra=extra,

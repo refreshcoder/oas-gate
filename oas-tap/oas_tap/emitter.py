@@ -70,6 +70,7 @@ class Emitter:
         # 没指定则每次重新推断（见 _adopt_process）
         self._account_hint = account or os.environ.get("OAS_ACCOUNT") or None
         self._account = self._account_hint
+        self._account_source = "explicit" if self._account_hint else "unknown"
         self.run_id = run or os.environ.get("OAS_RUN") or f"r-{uuid.uuid4().hex[:4]}"
         self.enabled = enabled
         self.pid = os.getpid()
@@ -86,8 +87,19 @@ class Emitter:
         # 延迟解析：spawn 子进程在 sitecustomize 阶段还看不到 Process(name=...)
         self._adopt_process()
         if self._account is None:
-            self._account = _guess_account()
+            n = _mp_name()
+            if n:
+                self._account = n
+                self._account_source = "process"
+            else:
+                self._account = _guess_account()
+                self._account_source = "argv" if self._account != "default" else "unknown"
         return self._account
+
+    @property
+    def account_source(self) -> str:
+        _ = self.account
+        return self._account_source
 
     def _adopt_process(self):
         """fork 出来的子进程必须重新认领身份。
@@ -103,6 +115,7 @@ class Emitter:
             return
         self.pid = pid
         self._account = self._account_hint
+        self._account_source = "explicit" if self._account_hint else "unknown"
         # 父进程的句柄不能复用：丢掉后 _setup() 会按新 pid 另开自己的文件
         self._fp = None
         self._fp_date = None
@@ -178,7 +191,7 @@ class Emitter:
     # ---------- 事件 ----------
     def emit(self, type_: str, data: dict | None = None, *, span: str | None = None,
              parent: str | None = None, run: str | None = None,
-             account: str | None = None) -> dict | None:
+             account: str | None = None, account_source: str | None = None) -> dict | None:
         if not self.enabled:
             return None
         # OAS server 的父进程日志会夹带 [MAVEL] websocket error 这类
@@ -188,13 +201,15 @@ class Emitter:
             if aux is None:
                 aux = Emitter(self.log_dir, account=account, run=self.run_id, enabled=True)
                 self._aux[account] = aux
-            return aux.emit(type_, data, span=span, parent=parent, run=run)
+            return aux.emit(type_, data, span=span, parent=parent, run=run,
+                            account_source=account_source or "prefix")
         try:
             self._adopt_process()
             self._setup()
             seq = self._next_seq()
             evt = {
                 "v": V, "seq": seq, "ts": _now_iso(), "acc": self.account,
+                "account_source": account_source or self.account_source,
                 "run": run if run is not None else self.run_id,
                 "type": type_, "span": span, "parent": parent, "data": data or {},
             }

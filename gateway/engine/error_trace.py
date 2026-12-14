@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from typing import Any
 
 from engine.ai_redact import redact
+from engine.notifications import _hint_account
 from engine.issue_text import title as issue_title
 from engine.store import DB
 
@@ -19,14 +21,14 @@ TYPES = ("error", "error.repair", "error.handling", "ai.decision",
 EPISODE_GAP_S = 10 * 60
 
 
-def _rows(acc: str, limit: int = 4000) -> list[dict]:
+def _rows(limit: int = 8000) -> list[dict]:
     con = sqlite3.connect(DB, timeout=5)
     con.row_factory = sqlite3.Row
     try:
         rows = con.execute(
-            "SELECT seq,ts,type,payload FROM events WHERE acc=? AND type IN ("
-            + ",".join("?" * len(TYPES)) + ") ORDER BY seq DESC LIMIT ?",
-            (acc, *TYPES, max(1, min(10000, int(limit)))),
+            "SELECT seq,ts,type,payload FROM events WHERE type IN ("
+            + ",".join("?" * len(TYPES)) + ") ORDER BY rowid DESC LIMIT ?",
+            (*TYPES, max(1, min(20000, int(limit)))),
         ).fetchall()
     finally:
         con.close()
@@ -37,6 +39,8 @@ def _rows(acc: str, limit: int = 4000) -> list[dict]:
         except Exception:  # noqa: BLE001
             continue
         out.append({"seq": r["seq"], "ts": r["ts"], "type": r["type"],
+                    "acc": ev.get("acc") or "unknown",
+                    "account_source": ev.get("account_source") or "legacy",
                     "data": ev.get("data") or {}})
     return out
 
@@ -135,14 +139,19 @@ def _ts_gap(a: str, b: str) -> float:
 
 
 def list_errors(acc: str, limit: int = 50) -> list[dict]:
-    by_fp: dict[str, list[dict]] = {}
-    for e in _rows(acc):
+    by_key: dict[tuple[str, str], list[dict]] = {}
+    for e in _rows():
         d = e["data"]
+        hint = str(d.get("hint") or "")
+        # 前缀只作为父进程日志的线索；没有前缀时保留原 acc，但标记来源。
+        eff = _hint_account(hint, e["acc"])
+        if eff != acc:
+            continue
         fp = str(d.get("fingerprint") or d.get("code") or "unknown")
-        by_fp.setdefault(fp, []).append(e)
+        by_key.setdefault((eff, fp), []).append(e)
 
     items = []
-    for fp, events in by_fp.items():
+    for (eff, fp), events in by_key.items():
         for episode in _episodes(events):
             errors = [e for e in episode if e["type"] == "error"]
             if not errors:
@@ -156,13 +165,14 @@ def list_errors(acc: str, limit: int = 50) -> list[dict]:
             ai_action = next((e["data"].get("action") for e in reversed(episode)
                               if e["type"] in ("ai.decision", "ai.executed")
                               and e["data"].get("action")), "")
-            dl = last["data"]
+            hint = str(last["data"].get("hint") or first["data"].get("hint") or "")
+            source = _source(first, hint, eff)
             items.append({
-                "key": f"{fp}@{first['ts']}",
-                "acc": acc,
+                "key": f"{eff}:{fp}@{first['ts']}",
+                "acc": eff,
                 "code": first["data"].get("code") or "UNKNOWN",
                 "title": issue_title(str(first["data"].get("code") or "UNKNOWN")),
-                "hint": redact(str(dl.get("hint") or first["data"].get("hint") or ""))[:500],
+                "hint": redact(hint)[:500],
                 "status": status,
                 "active": active,
                 "repeat": len(errors),
@@ -170,6 +180,7 @@ def list_errors(acc: str, limit: int = 50) -> list[dict]:
                 "last_at": episode[-1]["ts"],
                 "channel": channel,
                 "ai_action": ai_action,
+                "source": source,
                 "has_screenshot": bool(screen),
                 "screen_dir": screen,
                 "timeline": _timeline(episode)[-200:],
@@ -177,6 +188,13 @@ def list_errors(acc: str, limit: int = 50) -> list[dict]:
     items.sort(key=lambda x: str(x.get("last_at") or ""), reverse=True)
     return items[:max(1, min(200, int(limit)))]
 
+
+def _source(event: dict, hint: str, effective: str) -> str:
+    if effective != event.get("acc"):
+        return "prefix"
+    if re.match(r"^\[[^\]]+\]", str(hint or "").strip()):
+        return "prefix"
+    return str(event.get("account_source") or "legacy")
 
 def get_error(acc: str, key: str) -> dict | None:
     return next((x for x in list_errors(acc, limit=200) if x["key"] == key), None)

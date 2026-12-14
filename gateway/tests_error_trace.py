@@ -2,6 +2,11 @@ import json
 from engine import error_trace
 
 
+def test_source_does_not_trust_prefix_only():
+    assert error_trace._source({"acc": "LEVEL"}, "[MAVEL] websocket error", "MAVEL") == "prefix"
+    assert error_trace._source({"acc": "LEVEL"}, "ImageTruncated: x", "LEVEL") == "legacy"
+
+
 def test_status_last_wins():
     ev = [
         {"type": "error", "data": {"code": "X", "fingerprint": "fp"}},
