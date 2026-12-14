@@ -1623,7 +1623,8 @@ async def account_errors(aid: str, key: str | None = None, limit: int = 50):
             raise HTTPException(status_code=404, detail={"code": "ERROR_NOT_FOUND"})
         return d
     items = await asyncio.to_thread(ERROR_TRACE.list_errors, aid, limit)
-    return {"items": items, "total": len(items)}
+    return {"items": items, "total": len(items),
+            "account_state": (ACCOUNTS.get(aid) or {}).get("state")}
 
 
 @app.get("/api/tasks/catalog")

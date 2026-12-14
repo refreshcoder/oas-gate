@@ -14,7 +14,9 @@ from engine.issue_text import title as issue_title
 from engine.store import DB
 
 TYPES = ("error", "error.repair", "error.handling", "ai.decision",
-         "ai.executed", "ai.skipped")
+         "ai.executed", "ai.skipped", "state.changed", "task.started", "task.finished")
+# 同一 fingerprint 的连续报错算一次故障；隔了这么久再报算新 episode。
+EPISODE_GAP_S = 10 * 60
 
 
 def _rows(acc: str, limit: int = 4000) -> list[dict]:
@@ -58,6 +60,11 @@ def _status(events: list[dict]) -> tuple[str, bool]:
             status = "ai_skipped"; active = False
         elif t == "ai.executed":
             status = "ai_done"; active = False
+        elif t == "state.changed":
+            if str(d.get("to") or "") == "RUNNING":
+                status = "recovered"; active = False
+        elif t == "task.started":
+            status = "recovered"; active = False
         elif t == "error":
             status = "open"; active = False
     return status, active
@@ -88,49 +95,85 @@ def _timeline(events: list[dict]) -> list[dict]:
             detail = f"{d.get('action') or ''} · {d.get('result') or ''}"[:500]
         elif t == "ai.skipped":
             detail = str(d.get("reason") or "")[:500]
+        elif t == "state.changed":
+            detail = f"{d.get('from') or '—'} → {d.get('to') or '—'} · {d.get('reason') or ''}"[:500]
+        elif t == "task.started":
+            detail = f"开始 {d.get('task') or ''}"[:500]
+        elif t == "task.finished":
+            detail = f"结束 {d.get('task') or ''} · {d.get('result') or ''}"[:500]
         out.append({"at": e["ts"], "type": t, "label": label, "detail": detail})
     return out
 
 
+def _episodes(events: list[dict]) -> list[list[dict]]:
+    """把同一 fingerprint 的连续报错切成一次故障。
+
+    旧实现按 fingerprint 永久聚合，一条“卡未知界面”会从 12-01 一直
+    连到 12-14，最近一次截图和修复记录都看不出来。
+    """
+    out: list[list[dict]] = []
+    cur: list[dict] = []
+    last_error_at = None
+    for e in events:
+        if e["type"] == "error":
+            if cur and last_error_at and _ts_gap(e["ts"], last_error_at) > EPISODE_GAP_S:
+                out.append(cur); cur = []
+            last_error_at = e["ts"]
+        if cur or e["type"] == "error":
+            cur.append(e)
+    if cur:
+        out.append(cur)
+    return [x for x in out if any(e["type"] == "error" for e in x)]
+
+
+def _ts_gap(a: str, b: str) -> float:
+    from datetime import datetime
+    try:
+        return abs((datetime.fromisoformat(a) - datetime.fromisoformat(b)).total_seconds())
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 def list_errors(acc: str, limit: int = 50) -> list[dict]:
-    groups: dict[str, list[dict]] = {}
+    by_fp: dict[str, list[dict]] = {}
     for e in _rows(acc):
         d = e["data"]
-        key = str(d.get("fingerprint") or d.get("code") or "unknown")
-        groups.setdefault(key, []).append(e)
+        fp = str(d.get("fingerprint") or d.get("code") or "unknown")
+        by_fp.setdefault(fp, []).append(e)
 
     items = []
-    for key, events in groups.items():
-        errors = [e for e in events if e["type"] == "error"]
-        if not errors:
-            continue
-        first = errors[0]; last = errors[-1]
-        d0 = first["data"]; dl = last["data"]
-        status, active = _status(events)
-        screen = next((e["data"].get("screen_dir") for e in reversed(events)
-                       if e["data"].get("screen_dir")), None)
-        channel = next((e["data"].get("channel") for e in reversed(events)
-                        if e["type"] == "error.repair" and e["data"].get("channel")), "")
-        ai_action = next((e["data"].get("action") for e in reversed(events)
-                          if e["type"] in ("ai.decision", "ai.executed")
-                          and e["data"].get("action")), "")
-        items.append({
-            "key": key,
-            "acc": acc,
-            "code": d0.get("code") or "UNKNOWN",
-            "title": issue_title(str(d0.get("code") or "UNKNOWN")),
-            "hint": redact(str(d0.get("hint") or ""))[:500],
-            "status": status,
-            "active": active,
-            "repeat": int(dl.get("repeat") or len(errors)),
-            "first_at": first["ts"],
-            "last_at": last["ts"],
-            "channel": channel,
-            "ai_action": ai_action,
-            "has_screenshot": bool(screen),
-            "screen_dir": screen,
-            "timeline": _timeline(events)[-200:],
-        })
+    for fp, events in by_fp.items():
+        for episode in _episodes(events):
+            errors = [e for e in episode if e["type"] == "error"]
+            if not errors:
+                continue
+            first, last = errors[0], errors[-1]
+            status, active = _status(episode)
+            screen = next((e["data"].get("screen_dir") for e in reversed(episode)
+                           if e["data"].get("screen_dir")), None)
+            channel = next((e["data"].get("channel") for e in reversed(episode)
+                            if e["type"] == "error.repair" and e["data"].get("channel")), "")
+            ai_action = next((e["data"].get("action") for e in reversed(episode)
+                              if e["type"] in ("ai.decision", "ai.executed")
+                              and e["data"].get("action")), "")
+            dl = last["data"]
+            items.append({
+                "key": f"{fp}@{first['ts']}",
+                "acc": acc,
+                "code": first["data"].get("code") or "UNKNOWN",
+                "title": issue_title(str(first["data"].get("code") or "UNKNOWN")),
+                "hint": redact(str(dl.get("hint") or first["data"].get("hint") or ""))[:500],
+                "status": status,
+                "active": active,
+                "repeat": len(errors),
+                "first_at": first["ts"],
+                "last_at": episode[-1]["ts"],
+                "channel": channel,
+                "ai_action": ai_action,
+                "has_screenshot": bool(screen),
+                "screen_dir": screen,
+                "timeline": _timeline(episode)[-200:],
+            })
     items.sort(key=lambda x: str(x.get("last_at") or ""), reverse=True)
     return items[:max(1, min(200, int(limit)))]
 

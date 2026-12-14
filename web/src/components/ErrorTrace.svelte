@@ -12,9 +12,10 @@
   let open = $state<string | null>(null);
   let loading = $state(false);
   let err = $state('');
+  let accountState = $state('');
 
   const STATUS: Record<string, string> = {
-    open: '未处理', detected: '已检测', repairing: '自动修复中', verifying: '观察中',
+    open: '仅记录错误', recovered: '已恢复', detected: '已检测', repairing: '自动修复中', verifying: '观察中',
     fixed: '已修复', failed: '修复失败', ai_deciding: 'AI 判定中', ai_repairing: 'AI 修复中',
     ai_verifying: 'AI 观察中', ai_fixed: 'AI 已修复', ai_failed: 'AI 失败',
     ai_skipped: 'AI 跳过', ai_done: 'AI 已执行', ai_report: 'AI 仅报告',
@@ -27,6 +28,7 @@
       const d = await r.json();
       if (!r.ok) throw new Error(d?.detail?.message || `HTTP ${r.status}`);
       items = d.items || [];
+      accountState = d.account_state || '';
     } catch (e: any) { err = String(e?.message ?? e); }
     finally { loading = false; }
   }
@@ -53,7 +55,7 @@
 
 <div class="space-y-2">
   <div class="flex items-center gap-2">
-    <span class="text-[11px] text-[var(--dim2)]">每次错误、自动修复、AI 判定与最终结果都在这里，gateway 重启也不会丢。</span>
+    <span class="text-[11px] text-[var(--dim2)]">每次错误、自动修复、AI 判定与最终结果都在这里，gateway 重启也不会丢。{accountState ? ` 当前账号：${accountState}` : ''}</span>
     <div class="flex-1"></div>
     <button class="text-[11px] text-[var(--dim)] hover:text-[var(--text)]" onclick={load}>刷新</button>
   </div>
@@ -70,7 +72,7 @@
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)]">
       <button class="w-full text-left px-3 py-2.5" onclick={() => toggle(it.key)}>
         <div class="flex items-center gap-2 min-w-0">
-          <AlertTriangle size={14} class={it.status === 'fixed' || it.status === 'ai_fixed' ? 'text-[var(--green)]' : it.active ? 'text-[var(--amber)]' : 'text-[var(--red)]'} />
+          <AlertTriangle size={14} class={it.status === 'fixed' || it.status === 'ai_fixed' || it.status === 'recovered' ? 'text-[var(--green)]' : it.active ? 'text-[var(--amber)]' : 'text-[var(--red)]'} />
           <span class="text-[12.5px] font-medium truncate">{it.title}</span>
           <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--panel2)] text-[var(--dim)] shrink-0">{STATUS[it.status] || it.status}</span>
           {#if it.repeat > 1}<span class="text-[10.5px] font-mono text-[var(--amber)] shrink-0">×{it.repeat}</span>{/if}
