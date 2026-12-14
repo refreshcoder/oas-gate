@@ -119,10 +119,23 @@ OAS_CONTAINER=oas-gate ./scripts/doctor.sh --json
 - 账号能列出来，时间轴/日志开始有事件；
 - `doctor` 的 `oas_container` 可能为 `null`（没 docker），只要 `oas_server` 通就不算错。
 
-服务 token 在宿主机同一个 bind mount：
+OAS 管理接口不再要求访问令牌，直接：
 
 ```bash
-cat /root/oas-gate/gateway/oas-service.json   # token 字段
+curl -s http://192.168.1.208:8765/api/oas/status
+```
+
+自动更新与补丁状态：
+
+```bash
+curl -s http://192.168.1.208:8765/api/oas/auto-update
+curl -s http://192.168.1.208:8765/api/oas/patches
+```
+
+补丁目录通过 bind mount 持久化：
+
+```text
+/root/oas-gate/oas-patches → /opt/oas-gate/oas-patches
 ```
 
 ## 6. 已知边界（迁移前必须接受）
@@ -135,6 +148,8 @@ cat /root/oas-gate/gateway/oas-service.json   # token 字段
 | 弹窗模板学习 | ✅（写 OAS 挂载目录） |
 | 服务页「重启 / 更新 OAS」 | ✅ gateway 直接重启 OAS server 子进程（不需要 docker） |
 | OAS 代码更新 | ✅ 服务页 fetch/checkout/ff-only + 重启 OAS server |
+| OAS 自动更新 | ✅ 每日 05:20 窗口，账号空闲时 fetch upstream/dev + 重放本地补丁 |
+| 本地补丁 | ✅ `oas-patches/manifest.json`，挂载到宿主 |
 | OASX（OAS 自己的 WebUI） | `192.168.1.208:22267`；可改 127.0.0.1 关闭 |
 | 重启整个容器 | ❌ 面板不能重启自己；用 docker restart / compose |
 | 改 OAS requirements | ❌ 需要重建镜像（依赖装在镜像里） |
@@ -155,18 +170,17 @@ cd /root/oas-gate && gateway/.venv/bin/python gateway/agent_cli.py gateway start
 
 ## 8. 代码自持：OAS 目录可以是空卷
 
-gateway 的 supervisor 支持首次 clone：
+当前主路径是宿主机目录 bind mount，而不是命名卷：
 
-```yaml
-environment:
-  OAS_REPO_URL: https://github.com/refreshcoder/OnmyojiAutoScript.git
-  OAS_REPO_BRANCH: local-patches
-volumes:
-  - oas-code:/app/OnmyojiAutoScript     # 命名卷，由 gateway 首次 clone
+```text
+外部源: https://github.com/nearaura/OnmyojiAutoScript.git
+分支:   dev
+本地补丁: /root/oas-gate/oas-patches
+OAS 目录: /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript
 ```
 
-这样代码完全由容器/gateway 维护；配置和日志也在这个卷里。
-迁移旧环境时仍建议先用宿主机目录 bind mount，确认能跑再换成命名卷。
+自动更新会把 OAS 重置到 upstream/dev 的某个 commit，再按 manifest 重放本仓库补丁。
+不要再用旧 `refreshcoder/...@local-patches` 作为主路径。
 
 ## 9. ProcManager 已移除
 

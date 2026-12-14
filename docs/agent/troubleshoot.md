@@ -72,11 +72,10 @@ tail -100 /tmp/gateway.log
   - 是否有 `log/events/<账号>/*.ndjson`；
 - 修复后重启 OAS（面板/接口），不要手动造事件。
 
-### `DB` / `SERVICE_TOKEN`
+### `DB`
 
 - `cockpit.db` 不存在：gateway 从未成功启动；先修 gateway；
-- token 不存在：首次启动会生成；`cat gateway/oas-service.json`；
-- 401：请求头 `X-OAS-Token` 是否与文件一致；gateway 重启后 token 不变。
+- OAS 管理接口当前不需要 token；不要再用旧的 `X-OAS-Token` 排障。
 
 ### `OAS_STRAY`
 
@@ -95,7 +94,7 @@ tail -100 /tmp/gateway.log
 
 | code | 含义 | 处理 |
 |---|---|---|
-| `401 UNAUTHORIZED` | OAS 服务 token 不对 | 从 `gateway/oas-service.json` 重新复制 |
+| `401 UNAUTHORIZED` | 旧版服务 token 逻辑（已移除） | 确认网关已更新；OAS 管理接口现在无 token |
 | `409 ALREADY_RUNNING` | 账号已在跑 | 先 `status.sh` 确认，别重复 start |
 | `409 NOT_RUNNING` | 停止一个没在跑的账号 | 正常，忽略 |
 | `409 START_FAILED` | OAS 拒绝启动 | 看 OAS 日志；账号配置/模拟器 |

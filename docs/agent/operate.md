@@ -62,10 +62,15 @@ curl -s -X DELETE http://127.0.0.1:8765/api/accounts/LEVEL/runs/current
 只在需要重启/更新时操作，且先确认空闲：
 
 ```bash
-TOKEN=$(python3 -c "import json;print(json.load(open('gateway/oas-service.json'))['token'])")
-curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
-curl -s -X POST -H "X-OAS-Token: $TOKEN" -H 'Content-Type: application/json' \
+curl -s http://127.0.0.1:8765/api/oas/status
+curl -s -X POST -H 'Content-Type: application/json' \
   -d '{"action":"restart"}' http://127.0.0.1:8765/api/oas/action
+```
+
+自动更新：
+
+```bash
+curl -s http://127.0.0.1:8765/api/oas/auto-update
 ```
 
 - 有账号 RUNNING 时返回拒绝；确实要强推才加 `"force": true`；

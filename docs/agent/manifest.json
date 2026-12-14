@@ -1,75 +1,114 @@
 {
   "schema": "oas-cockpit/agent-manifest/1",
   "name": "OAS Cockpit",
-  "description": "OnmyojiAutoScript 的替代 WebUI：gateway 负责事件投影/配置/控制面，OAS 引擎跑在 Docker。",
+  "description": "OnmyojiAutoScript 的外部控制面：单容器 gateway + OAS，外部源与本地补丁栈分离。",
   "version": "0.1.0",
   "repository": "https://github.com/refreshcoder/oas-gate",
-  "updated_at": "2026-12-10",
+  "updated_at": "2026-12-14",
   "components": {
     "gateway": {
-      "kind": "host-process",
+      "kind": "container",
       "language": "python",
       "min_version": "3.11",
       "port": 8765,
-      "start": "python gateway/agent_cli.py gateway start（跨平台）",
-    "start_linux": "./scripts/gateway.sh",
-    "start_windows": "scripts\\gateway.ps1 start",
+      "start": "docker compose -f deploy/single-container/docker-compose.yml up -d",
+      "start_linux": "./scripts/gateway.sh",
+      "start_windows": "scripts\\gateway.ps1 start",
       "health": "GET /api/health",
       "openapi": "GET /openapi.json",
-      "logs": "/tmp/gateway.log（默认启动方式）"
+      "logs": "docker logs oas-gate",
+      "url": "http://192.168.1.208:8765"
     },
     "web": {
       "kind": "static",
       "build": "cd web && npx vite build",
-      "dev": "cd web && npx vite dev（:3999）",
-      "served_by": "gateway (dist)"
+      "dev": "cd web && npm run dev（:3999，仅开发）",
+      "served_by": "gateway (web/dist)"
     },
     "oas": {
-      "kind": "docker-container",
+      "kind": "supervisor-subprocess",
       "default_container": "oas",
-      "image": "yys-oas:local",
+      "image": "oas-gate:local",
       "python": "3.10",
-      "command": ["python", "server.py", "--run", "LEVEL", "MAVEL"],
-      "code_mount": "/mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript",
-      "http": "http://172.31.99.2:22267（当前部署；见 OAS_SERVER_URL）",
-      "restart": "面板「服务」或 POST /api/oas/action {action:'restart'}"
+      "command": [
+        "python",
+        "server.py",
+        "--run",
+        "LEVEL",
+        "MAVEL"
+      ],
+      "code_mount": "/mnt/disk1/.../OnmyojiAutoScript",
+      "http": "http://127.0.0.1:22267（容器内）",
+      "restart": "POST /api/oas/action {action:\"restart\"}",
+      "container": "oas-gate",
+      "upstream": "https://github.com/nearaura/OnmyojiAutoScript.git",
+      "branch": "dev"
     }
   },
   "prerequisites": {
     "os": "Linux（当前实机为 Unraid）",
-    "commands": ["git", "python3>=3.11", "node>=18", "docker", "curl"],
-    "optional": ["adb（宿主机，用于模拟器排查）"],
+    "commands": [
+      "git",
+      "python3>=3.11",
+      "node>=18",
+      "docker",
+      "curl"
+    ],
+    "optional": [
+      "adb（宿主机，用于模拟器排查）"
+    ],
     "disk_free_gb": 2
   },
   "ports": {
-    "8765": "gateway HTTP/WS（0.0.0.0）",
-    "3999": "vite 开发服务器（仅开发）",
-    "22267": "OAS HTTP（容器内，经 yys-gate 内部桥访问）"
+    "8765": "OASGate 生产入口（macvlan 192.168.1.208）",
+    "22267": "OAS HTTP（容器内）"
   },
   "paths": {
-    "repo": "/root/oas-gate（当前实机）",
-    "gateway_db": "gateway/engine/cockpit.db",
-    "gateway_settings": "gateway/ai-settings.json",
-    "oas_service_settings": "gateway/oas-service.json（含访问 token，0600）",
+    "repo": "/root/oas-gate",
+    "gateway_db": "/data/cockpit.db（容器内；宿主 /root/oas-gate/data）",
+    "gateway_settings": "/opt/oas-gate/gateway/ai-settings.json",
+    "oas_service_settings": "/opt/oas-gate/gateway/oas-service.json（token 已不再用于鉴权）",
     "event_root": "<OAS_ROOT>/log/events",
-    "learned_templates": "<OAS_ROOT>/tasks/GameUi/additional/learned/"
+    "learned_templates": "<OAS_ROOT>/tasks/GameUi/additional/learned/",
+    "oas_patches": "/root/oas-gate/oas-patches → /opt/oas-gate/oas-patches",
+    "auto_update_state": "/data/oas-auto-update.json"
   },
   "deployment_modes": {
-    "linux_docker_oas": {"gateway": "linux-native", "oas": "docker", "verified": true},
-    "linux_native_oas": {"gateway": "linux-native", "oas": "native", "verified": false},
-    "windows_native_oas": {"gateway": "windows-native", "oas": "native", "verified": false},
-    "single_container": {"gateway": "container", "oas": "container-same", "verified": false}
+    "single_container": {
+      "gateway": "container",
+      "oas": "container-same",
+      "verified": true
+    },
+    "linux_docker_oas": {
+      "gateway": "linux-native",
+      "oas": "docker",
+      "verified": false
+    },
+    "linux_native_oas": {
+      "gateway": "linux-native",
+      "oas": "native",
+      "verified": false
+    },
+    "windows_native_oas": {
+      "gateway": "windows-native",
+      "oas": "native",
+      "verified": false
+    }
   },
   "env": {
     "OAS_ROOT": "OAS 代码目录（默认 /mnt/disk1/appdata/yys-unraid-redroid/OnmyojiAutoScript）",
     "OAS_EVENT_ROOT": "tap 事件目录（默认 <OAS_ROOT>/log/events）",
     "OAS_SERVER_URL": "OAS HTTP 地址（默认 http://172.31.99.2:22267）",
-    "OAS_SERVICE_TOKEN": "可选，覆盖 gateway/oas-service.json 里的服务 token",
     "OAS_CONTAINER": "可选，OAS 容器名（默认 oas）",
     "OAS_SUPERVISED": "设为 1 时 gateway 托管 OAS server 子进程（单容器模式）",
     "OAS_PYTHON": "托管 OAS server 用的 Python（默认 python3）",
     "OAS_ACCOUNTS": "托管模式下启动的账号，空格分隔（默认 LEVEL MAVEL）",
-    "OAS_RETENTION_DAYS": "事件保留天数（默认 30）"
+    "OAS_RETENTION_DAYS": "事件保留天数（默认 30）",
+    "OAS_PATCHES_DIR": "补丁目录（容器内 /opt/oas-gate/oas-patches）",
+    "OAS_AUTO_UPDATE_AT": "自动更新时间，默认 05:20",
+    "OAS_TZ": "时区，默认 Asia/Shanghai",
+    "OAS_AUTO_UPDATE_FILE": "自动更新设置文件",
+    "OAS_AUTO_UPDATE_STATE": "自动更新结果文件"
   },
   "health": {
     "gateway": "GET /api/health → {status: ok|degraded|error, checks}",
@@ -81,39 +120,71 @@
     "doctor": "./scripts/doctor.sh --json",
     "status": "./scripts/status.sh --json",
     "smoke": "./scripts/smoke.sh --json",
-    "bootstrap": "./scripts/bootstrap.sh",
-    "gateway_start": "./scripts/gateway.sh",
-    "gateway_restart": "pkill -f '[u]vicorn.run'; sleep 2; setsid ./scripts/gateway.sh </dev/null >/tmp/gateway.log 2>&1 &",
-    "oas_restart": "POST /api/oas/action（X-OAS-Token）；或面板「服务 → 重启 OAS」",
-    "oas_update": "POST /api/oas/update（X-OAS-Token）；只做 fast-forward",
-    "oas_versions": "GET /api/oas/versions?remote=origin&branch=local-patches（X-OAS-Token）",
-    "oas_switch_version": "POST /api/oas/version {ref, restart, force}（X-OAS-Token）",
+    "gateway_start": "docker compose -f deploy/single-container/docker-compose.yml up -d",
+    "oas_restart": "POST /api/oas/action {action:\"restart\"}",
+    "oas_update": "POST /api/oas/update {remote:\"upstream\",branch:\"dev\"}",
+    "oas_auto_update": "GET/PUT /api/oas/auto-update; POST /api/oas/auto-update/run",
+    "oas_versions": "GET /api/oas/versions?remote=upstream&branch=dev",
+    "oas_switch_version": "POST /api/oas/version {ref,restart,force}",
     "tests": "./scripts/test-all.sh"
   },
   "capabilities": {
-    "read": ["账号快照", "事件/日志", "运行历史", "任务详情", "配置 schema", "日报", "OAS 服务状态"],
-    "control": ["开始/停止账号（外部模式经 OAS API）", "处方动作（skip/stop_today/retry/resume/reconnect）", "AI 托管开关"],
-    "admin": ["重启/停止 OAS", "OAS 仓库 fetch/切换分支/快进更新", "查看/切换 OAS 版本（tag/commit/分支）"],
-    "not_available": ["任意 shell", "任意文件读写", "容器内 adb 注入", "restart_game/restart_emulator/open_emulator（容器模式无对应 API）"]
+    "read": [
+      "账号快照",
+      "事件/日志",
+      "运行历史",
+      "任务详情",
+      "配置 schema",
+      "日报",
+      "OAS 服务状态"
+    ],
+    "control": [
+      "开始/停止账号（外部模式经 OAS API）",
+      "处方动作（skip/stop_today/retry/resume/reconnect）",
+      "AI 托管开关"
+    ],
+    "admin": [
+      "重启/停止 OAS",
+      "OAS 仓库 fetch/切换分支/快进更新",
+      "查看/切换 OAS 版本（tag/commit/分支）"
+    ],
+    "not_available": [
+      "任意 shell",
+      "任意文件读写",
+      "容器内 adb 注入",
+      "restart_game/restart_emulator/open_emulator（容器模式无对应 API）"
+    ]
   },
   "auth": {
-    "oas_control": "X-OAS-Token，值见 gateway/oas-service.json",
-    "other_api": "当前无鉴权（0.0.0.0:8765，建议只在内网）"
+    "oas_control": "无访问令牌（与 OASGate 同源）",
+    "other_api": "无鉴权，仅限内网"
   },
   "safety": {
-    "destructive": ["OAS 容器重启/停止", "OAS 代码更新", "配置写入", "账号停止"],
-    "require_idle": ["OAS 重启/停止", "OAS 更新"],
-    "forbidden": ["操作 vaultwarden", "操作 redroid* 容器", "重启/修改 dsh 自身", "向公网暴露 8765"],
+    "destructive": [
+      "OAS 容器重启/停止",
+      "OAS 代码更新",
+      "配置写入",
+      "账号停止"
+    ],
+    "require_idle": [
+      "OAS 重启/停止",
+      "OAS 更新"
+    ],
+    "forbidden": [
+      "操作 vaultwarden",
+      "操作 redroid* 容器",
+      "重启/修改 dsh 自身",
+      "向公网暴露 8765"
+    ],
     "verification": "任何写操作后必须跑 smoke + doctor，并报告 JSON 结果"
   },
   "known_limitations": [
-    "OAS 更新只支持 fast-forward，分叉需人工合并",
-    "改 requirements.txt 不会自动重建镜像",
-    "除 /api/oas/* 外其余 API 没有鉴权",
+    "OAS 自动更新只支持 fast-forward/重放补丁；上游与补丁冲突会回滚并记录",
+    "除 OAS 管理外其余 API 也没有鉴权",
     "WebSocket 事件流不是 MCP 资源，第三方 agent 需轮询 HTTP",
-    "容器模式不支持 restart_game / restart_emulator / open_emulator",
-    "原生 OAS 模式下面板不能重启/更新 OAS（没有容器）；需手工重启进程",
-    "Windows 原生模式未在实机验证；脚本已提供 .ps1，但 ADB/编码/路径需实测"
+    "原生 OAS 模式下面板不能重启/更新 OAS",
+    "Windows 原生模式未实机验证",
+    "3999 为开发服务器，不是生产入口"
   ],
   "docs": {
     "agents": "AGENTS.md",

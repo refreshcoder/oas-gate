@@ -108,15 +108,13 @@ setsid ./scripts/gateway.sh </dev/null >/tmp/gateway.log 2>&1 &
 curl -s http://127.0.0.1:8765/api/health | head
 ```
 
-## 5. 生成 / 获取服务 token
+## 5. OAS 管理入口
 
-gateway 首次启动会生成：
+OAS 管理接口不再要求访问令牌；面板「服务」直接加载。OAS 代码更新/自动更新见 [upgrade.md](upgrade.md)。
 
 ```bash
-cat gateway/oas-service.json   # token 字段
+curl -s http://127.0.0.1:8765/api/oas/status
 ```
-
-面板「服务」里粘贴一次即可；agent 调用 `/api/oas/*` 时放在 `X-OAS-Token` 头。
 
 ## 6. 验收（必须）
 

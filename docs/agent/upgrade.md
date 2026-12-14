@@ -48,18 +48,27 @@ git reset --hard <上一个 gateway commit>
 ### 注意
 
 - gateway 的 `ai-settings.json` / `oas-service.json` / `cockpit.db` 已被 gitignore，升级不会覆盖；
-- 升级后 token 仍在 `gateway/oas-service.json`，不会变。
+- OAS 管理接口已移除访问令牌；旧 token 字段不会再被使用。
 
 ## 2. 升级 OAS
 
 **唯一推荐入口**：面板「服务 → 仓库与分支 → 更新并重启」，或 API：
 
 ```bash
-TOKEN=$(python3 -c "import json;print(json.load(open('gateway/oas-service.json'))['token'])")
-curl -s -X POST -H "X-OAS-Token: $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"remote":"origin","branch":"local-patches","restart":true}' \
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"remote":"upstream","branch":"dev","restart":true,"patches":true}' \
   http://127.0.0.1:8765/api/oas/update
 ```
+
+自动更新（推荐）：
+
+```bash
+curl -s http://127.0.0.1:8765/api/oas/auto-update
+curl -s -X POST -H 'Content-Type: application/json' -d '{}' \
+  http://127.0.0.1:8765/api/oas/auto-update/run
+```
+
+自动更新会 fetch `upstream/dev`、重置 base、重放 `oas-patches/`，失败回滚。
 
 行为：
 
@@ -74,15 +83,15 @@ curl -s -X POST -H "X-OAS-Token: $TOKEN" -H 'Content-Type: application/json' \
 
 ```bash
 # 看分支
-curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/branches
+curl -s http://127.0.0.1:8765/api/oas/branches
 
 # 切换分支（工作区 dirty 会拒绝）
-curl -s -X POST -H "X-OAS-Token: $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"branch":"local-patches"}' http://127.0.0.1:8765/api/oas/checkout
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"branch":"dev"}' http://127.0.0.1:8765/api/oas/checkout
 
 # 改 remote 地址
-curl -s -X POST -H "X-OAS-Token: $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name":"origin","url":"https://github.com/refreshcoder/OnmyojiAutoScript.git"}' \
+curl -s -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"upstream","url":"https://github.com/nearaura/OnmyojiAutoScript.git"}' \
   http://127.0.0.1:8765/api/oas/remote
 ```
 
@@ -97,7 +106,7 @@ git -C <OAS_ROOT> log --oneline --graph --decorate -20
 git -C <OAS_ROOT> status
 ```
 
-由人决定 merge/rebase；合并冲突时保留本地补丁（`local-patches`）与上游修复。
+自动更新遇到补丁冲突会回滚；由人更新 `oas-patches/` 后再启用下一次自动更新。
 
 ### 依赖变更
 
@@ -130,6 +139,6 @@ curl -s http://127.0.0.1:8765/api/accounts | head
 
 ## 4. 版本与回滚点
 
-- OAS 分支 `local-patches` 是自维护定制，`master` 是上游精确副本；
-- 升级前记下 `git rev-parse HEAD`；回滚用 `git reset --hard <old>` + 重启；
-- 不要用 `git pull` 直接覆盖 `local-patches` 的本地补丁。
+- OAS 外部源是 `nearaura/OnmyojiAutoScript@dev`，本地定制在 `oas-patches/`；
+- 升级前记下 `git rev-parse HEAD` 和 `oas-patches/manifest.json`；失败由自动更新回滚；
+- 不要用 `git pull` 直接覆盖已应用的本地补丁；用补丁栈重放。

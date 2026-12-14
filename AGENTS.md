@@ -22,7 +22,7 @@
 ## 1. 这是什么
 
 ```
-OAS 引擎（Docker 或原生，Python 3.10） --tap--> NDJSON 事件 --> gateway（宿主, :8765） --> Web / API
+OAS 引擎（单容器 supervisor，Python 3.10） --tap--> NDJSON 事件 --> gateway（:8765） --> Web / API
 ```
 
 - **gateway**：FastAPI，`/openapi.json` 有全部接口；负责事件投影、配置、启停、OAS 服务管理；
@@ -41,23 +41,24 @@ OAS 引擎（Docker 或原生，Python 3.10） --tap--> NDJSON 事件 --> gatewa
 | 启动 gateway | `python gateway/agent_cli.py gateway start`（跨平台；Linux 也可 `./scripts/gateway.sh` 前台） |
 | Windows 启动/停止 | `.\scripts\gateway.ps1 start|stop|restart|status` |
 | 重启 gateway | `python gateway/agent_cli.py gateway restart`（跨平台）；旧方式 `pkill -f '[u]vicorn.run'; setsid ./scripts/gateway.sh ...` |
-| 重启 OAS | `POST /api/oas/action` `{"action":"restart"}`，带 `X-OAS-Token`；有任务时会被拒绝（可 `force`） |
-| 更新 OAS | `POST /api/oas/update` `{"remote":"origin","branch":"local-patches"}` |
-| 查看 OAS 版本 | `GET /api/oas/versions?remote=origin&branch=local-patches`，带 token |
-| 切换 OAS 版本 | `POST /api/oas/version` `{"ref":"tag/commit","restart":true}`，带 token |
+| 重启 OAS | `POST /api/oas/action` `{"action":"restart"}`；有任务时会被拒绝（可 `force`） |
+| 更新 OAS | `POST /api/oas/update` `{"remote":"upstream","branch":"dev"}` |
+| 自动更新 OAS | `GET/PUT /api/oas/auto-update`，`POST /api/oas/auto-update/run` |
+| 查看 OAS 版本 | `GET /api/oas/versions?remote=upstream&branch=dev` |
+| 切换 OAS 版本 | `POST /api/oas/version` `{"ref":"tag/commit","restart":true}` |
+| 查看 OAS 补丁 | `GET /api/oas/patches` |
 | 启停账号 | `POST /api/accounts/{aid}/runs` / `DELETE /api/accounts/{aid}/runs/current` |
 | 读账号 | `GET /api/accounts` |
 | 读配置 schema | `GET /api/accounts/{aid}/schema` |
 | 任务详情 | `GET /api/accounts/{aid}/runs/{rid}` |
-| 日报 | `GET /api/report/daily?format=json` |
+| 日报 | `GET /api/report/daily/v2?date=YYYY-MM-DD&format=json` |
 | 健康 | `GET /api/health` |
-| 服务 token 位置 | `gateway/oas-service.json`（0600，字段 `token`） |
+| OAS 管理鉴权 | 无 token（与 OASGate 同源） |
 
 写接口示例：
 
 ```bash
-TOKEN=$(python3 -c "import json;print(json.load(open('gateway/oas-service.json'))['token'])")
-curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
+curl -s http://127.0.0.1:8765/api/oas/status
 ```
 
 ## 3. 安全红线
@@ -65,14 +66,14 @@ curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
 **允许**
 
 - 读接口、运行 `doctor/status/smoke`；
-- 通过 `/api/oas/*`（带 token）重启/更新 OAS；
+- 通过 `/api/oas/*` 重启/更新 OAS（无 token，需在内网）；
 - 通过账号接口启停任务、执行白名单处方动作（`skip/stop_today/retry/resume/reconnect`）。
 
 **禁止 / 需人工确认**
 
 - 动 `vaultwarden`、`redroid*` 容器、`dsh` 自身；
 - 在 OAS 有任务运行时重启/更新 OAS（除非用户明确 force）；
-- 直接把 8765 暴露到公网；除 `/api/oas/*` 外的接口目前**没有鉴权**；
+- 直接把 8765 暴露到公网；当前所有 API 都**没有鉴权**；
 - 用自由 shell 改 OAS 代码、`git reset --hard`、删除 `log/events` 或 `cockpit.db`；
 - 在 gateway 里再起第二份 OAS server。
 
@@ -94,7 +95,7 @@ curl -s -H "X-OAS-Token: $TOKEN" http://127.0.0.1:8765/api/oas/status
 
 - Linux + Docker OAS：当前实机，见 [install.md](docs/agent/install.md)；
 - Linux/Windows + 原生 OAS：见 [native-oas.md](docs/agent/native-oas.md)；
-- 单容器（OAS + gateway 同容器）：见 [single-container.md](docs/agent/single-container.md)；
+- 单容器（OAS + gateway 同容器）：当前实机，见 [single-container.md](docs/agent/single-container.md)；
 - 从旧 oas 容器迁移：见 [oas-container-migration.md](docs/agent/oas-container-migration.md)（`deploy/single-container/migrate.sh`）
 - 原生模式没有 `oas` 容器，`health` 的 `oas_mode=native`；服务页的容器重启/更新不可用。
 

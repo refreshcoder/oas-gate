@@ -5,9 +5,10 @@
 
 ## 快速事实
 
-- gateway：宿主进程，HTTP/WS `:8765`，OpenAPI `GET /openapi.json`
-- OAS：Docker 容器 `oas`，Python 3.10，代码目录由 `OAS_ROOT` 指定
-- 控制面鉴权：`/api/oas/*` 需要 `X-OAS-Token`，值在 `gateway/oas-service.json`
+- gateway：单容器 `oas-gate`，HTTP/WS `192.168.1.208:8765`，OpenAPI `GET /openapi.json`
+- OAS：同容器 supervisor 托管，Python 3.10，外部源 `nearaura/OnmyojiAutoScript@dev`
+- 本地补丁：`oas-patches/`，manifest 记录 base
+- 控制面鉴权：无访问令牌（只应暴露在内网）
 - 机械可读清单：`docs/agent/manifest.json`
 
 ## Agent 文档
@@ -41,9 +42,11 @@
 - `GET /api/accounts/{aid}/runs` — 运行历史
 - `GET /api/accounts/{aid}/runs/{rid}` — 单次任务详情
 - `GET /api/report/daily?format=json` — 日报
-- `POST /api/oas/action` / `POST /api/oas/update` — OAS 启停/更新（token）
-- `GET /api/oas/versions` — 版本/tag/落后领先/切换历史（token）
-- `POST /api/oas/version` — 切换到 tag/commit，默认重启并回滚（token）
+- `POST /api/oas/action` / `POST /api/oas/update` — OAS 启停/更新
+- `GET /api/oas/versions` — 版本/tag/落后领先/切换历史
+- `POST /api/oas/version` — 切换到 tag/commit，默认重启并回滚
+- `GET/PUT /api/oas/auto-update` / `POST /api/oas/auto-update/run` — 自动更新
+- `GET /api/oas/patches` — 本地补丁状态
 - `WS /api/stream` — 实时事件流
 
 ## 禁止
@@ -51,4 +54,4 @@
 - 不操作 `vaultwarden`、`redroid*`、`dsh`
 - 不在 OAS 任务运行时重启/更新（除非用户明确 force）
 - 不在 gateway 里再起第二份 OAS server（账号启停只走 OAS HTTP）
-- 不把 8765 暴露到公网（除 `/api/oas/*` 外无鉴权）
+- 不把 8765 暴露到公网（所有 API 无鉴权）
