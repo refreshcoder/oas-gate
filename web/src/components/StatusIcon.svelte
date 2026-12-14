@@ -6,6 +6,7 @@
    * 密集位置（墙卡 chip、侧栏、时间轴行首）只显示图标 + title/aria。
    */
   import { DISPLAY_TEXT, type DisplayState } from '../lib/types';
+  import { AlertTriangle, Circle, Clock3, ListOrdered, LoaderCircle, Play, Timer } from '@lucide/svelte';
 
   let {
     state,
@@ -31,32 +32,22 @@
   aria-label={DISPLAY_TEXT[state]}
   role="img"
 >
-  <svg
-    width={size} height={size} viewBox="0 0 16 16" fill="none"
-    stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    {#if state === 'RUNNING'}
-      <path d="M5 3.2v9.6L13 8 5 3.2Z" fill="currentColor" stroke="none" />
-    {:else if state === 'QUEUED'}
-      <path d="M3 5h10M3 8h10M3 11h7" />
-    {:else if state === 'PREPARING'}
-      <circle cx="8" cy="8" r="5.2" stroke-dasharray="3 2.4" />
-    {:else if state === 'STANDBY'}
-      <circle cx="8" cy="8" r="5.2" />
-      <path d="M8 5v3.2l2 1.4" />
-    {:else if state === 'WAITING'}
-      <circle cx="8" cy="8" r="5.2" />
-      <path d="M8 5v3.2l2 1.4" />
-    {:else if state === 'COOLDOWN'}
-      <path d="M8 2v12M2.8 5l10.4 6M13.2 5 2.8 11" />
-    {:else if state === 'IDLE'}
-      <circle cx="8" cy="8" r="4.6" />
-    {:else if state === 'NEEDS_HUMAN'}
-      <path d="M8 2.2 14 13H2L8 2.2Z" />
-      <path d="M8 6.2v3.2" />
-      <circle cx="8" cy="11.4" r="0.9" fill="currentColor" stroke="none" />
-    {/if}
-  </svg>
+  {#if state === 'RUNNING'}
+    <Play {size} fill="currentColor" strokeWidth={1.5} />
+  {:else if state === 'QUEUED'}
+    <ListOrdered {size} strokeWidth={1.8} />
+  {:else if state === 'PREPARING'}
+    <LoaderCircle {size} class="animate-spin" strokeWidth={1.8} />
+  {:else if state === 'STANDBY'}
+    <Clock3 {size} strokeWidth={1.8} />
+  {:else if state === 'WAITING'}
+    <Clock3 {size} strokeWidth={1.8} />
+  {:else if state === 'COOLDOWN'}
+    <Timer {size} strokeWidth={1.8} />
+  {:else if state === 'IDLE'}
+    <Circle {size} strokeWidth={1.8} />
+  {:else if state === 'NEEDS_HUMAN'}
+    <AlertTriangle {size} strokeWidth={1.8} />
+  {/if}
   {#if withText}<span class="text-[11.5px] leading-none">{DISPLAY_TEXT[state]}</span>{/if}
 </span>

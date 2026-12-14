@@ -19,6 +19,9 @@ from ..parsers.steps import StepTracker
 
 # `<<< UI GOTO PAGE_MAIN >>>` 出现在 classify 输出的 log.text 里（rich 标签已剥）
 _HR3 = re.compile(r"^<<<\s*(.+?)\s*>>>$")
+# OAS server 父进程日志常带 [MAVEL]/[LEVEL] 前缀；不能把 MAVEL 的
+# websocket 错误记到 LEVEL 名下。
+_ACC_PREFIX = re.compile(r"^\[([A-Za-z0-9_-]+)\]")
 
 _installed = False
 _lock = threading.Lock()
@@ -59,6 +62,8 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
             text = _format(msg, args)
             em = get_emitter()
             if em.enabled and text:
+                m_acc = _ACC_PREFIX.match(text)
+                account = m_acc.group(1) if m_acc else None
                 # 设备健康信号（包名变化/黑屏/adb 超时）：先于 classify 处理，
                 # 且**不影响**该行继续作为 log 保留
                 _catch_device(text)
@@ -82,7 +87,7 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         if _state["task"]:
                             step = _steps.feed_raw(text)
                             if step:
-                                em.emit("task.step", step)
+                                em.emit("task.step", step, account=account)
                     elif type_ == "error":
                         _state["failed"] = True
                         if _state["screen_dir"]:
@@ -96,15 +101,15 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         # 任务结束前把挂起的最后一个 step 强制冲出去（无视节流）
                         final = _steps.tick(force=True)
                         if final:
-                            em.emit("task.step", final)
+                            em.emit("task.step", final, account=account)
                         _state["task"] = None
                         _state["failed"] = False
-                    em.emit(type_, data)
+                    em.emit(type_, data, account=account)
                 # 到点补发被节流的 step（保证中间状态不丢）
                 if _state["task"]:
                     pend = _steps.tick()
                     if pend:
-                        em.emit("task.step", pend)
+                        em.emit("task.step", pend, account=account)
     except Exception:
         pass  # 埋点绝不影响引擎
     return _orig_log(self, level, msg, args, exc_info=exc_info, extra=extra,

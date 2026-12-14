@@ -79,6 +79,7 @@ class Emitter:
         self._seqfile = None
         self._lockfile = None
         self._ready = False
+        self._aux: dict[str, Emitter] = {}
 
     @property
     def account(self) -> str:
@@ -176,9 +177,18 @@ class Emitter:
 
     # ---------- 事件 ----------
     def emit(self, type_: str, data: dict | None = None, *, span: str | None = None,
-             parent: str | None = None, run: str | None = None) -> dict | None:
+             parent: str | None = None, run: str | None = None,
+             account: str | None = None) -> dict | None:
         if not self.enabled:
             return None
+        # OAS server 的父进程日志会夹带 [MAVEL] websocket error 这类
+        # 跨账号消息。不能按 server 当前 argv 账号记账，改写到消息前缀账号。
+        if account and account != self.account:
+            aux = self._aux.get(account)
+            if aux is None:
+                aux = Emitter(self.log_dir, account=account, run=self.run_id, enabled=True)
+                self._aux[account] = aux
+            return aux.emit(type_, data, span=span, parent=parent, run=run)
         try:
             self._adopt_process()
             self._setup()

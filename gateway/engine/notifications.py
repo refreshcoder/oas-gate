@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from datetime import datetime, timedelta
@@ -72,7 +73,13 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
         evt = json.loads(r["payload"])
         d = evt.get("data") or {}
         code = d.get("code") or "UNKNOWN"
-        key = (r["acc"], code)
+        # OAS server 父进程的 [MAVEL] websocket error 曾被打成当前账号
+        # LEVEL；历史事件也按前缀纠正，避免“LEVEL 卡住，正文却是 MAVEL”。
+        hint = str(d.get("hint") or "")
+        m = re.match(r"^\[([A-Za-z0-9_-]+)\]", hint.strip())
+        acc = m.group(1) if m else r["acc"]
+        d["_acc_effective"] = acc
+        key = (acc, code)
         e = agg.get(key)
         if r["type"] == "error.repair":
             if e is not None:
@@ -85,8 +92,8 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
             continue
         if e is None:
             agg[key] = {
-                "id": f"{r['acc']}:{code}",
-                "acc": r["acc"],
+                "id": f"{acc}:{code}",
+                "acc": acc,
                 "code": code,
                 "hint": d.get("hint") or "",
                 "actions": d.get("actions") or [],

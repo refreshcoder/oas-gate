@@ -6,6 +6,7 @@
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
   import { onMount } from 'svelte';
+  import { ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, Monitor, Pause, Play, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
@@ -704,20 +705,7 @@
         <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : sheet === 'service' ? 'OAS 服务' : '配置'}</span>
         <span class="text-[11.5px] text-[var(--dim2)]">{acc?.name ?? ''}</span>
         <div class="flex-1"></div>
-        {#if sheet === 'config'}
-          <button
-            class="relative text-[var(--dim)] hover:text-[var(--text)] px-1.5 py-0.5 rounded-md hover:bg-[var(--panel2)]"
-            title="消息通知"
-            aria-label="打开消息通知"
-            onclick={() => { notifOpen = true; notifications = markAllRead(notifications); void markServerRead(notifications.map((n) => n.id)); }}
-          >
-            <span class="text-[15px]">🔔</span>
-            {#if unread}
-              <span class="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--red)] text-[#2a0b0b] text-[9.5px] leading-[15px] text-center font-mono">{unread}</span>
-            {/if}
-          </button>
-        {/if}
-        <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
+        <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭"><X size={15} /></button>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
         {#if sheet === 'service'}
@@ -762,7 +750,7 @@
                         openGroups = next;
                       }}
                       aria-expanded={open}>
-                      <span class="text-[var(--dim2)] text-[10px] w-3 shrink-0">{open ? '▾' : '▸'}</span>
+                      <span class="text-[var(--dim2)] w-3 shrink-0"><ChevronDown size={12} class={open ? '' : '-rotate-90'} /></span>
                       <span class="text-[12px] flex-1 min-w-0 truncate">{g.label ?? g.task}</span>
                       {#if g.errors}
                         <span class="text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--red)]/20 text-[var(--red)] shrink-0">{g.errors} 错</span>
@@ -836,7 +824,7 @@
           <span class="text-[14px] font-semibold">{statusInfo.name}</span>
           <span class={statusInfo.raw === 'NEEDS_HUMAN' ? 'text-[var(--red)]' : statusInfo.raw === 'RUNNING' ? 'text-[var(--green)]' : 'text-[var(--dim)]'}>{statusInfo.state}</span>
           <span class="text-[10.5px] text-[var(--dim2)] font-mono">{statusInfo.raw}</span>
-          <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (statusInfo = null)} aria-label="关闭">✕</button>
+          <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (statusInfo = null)} aria-label="关闭"><X size={15} /></button>
         </div>
         <div class="p-4 space-y-2 text-[11.5px]">
           <div class="grid grid-cols-[72px_1fr] gap-y-1 gap-x-2">
@@ -906,7 +894,7 @@
       <div class="flex items-center gap-2 mb-2">
         <span class="font-medium text-[12px]">事件流连接</span>
         <span class="px-1.5 py-0.5 rounded {stream.conn==='online'?'text-[var(--green)] bg-[var(--green)]/10':stream.conn==='connecting'?'text-[var(--dim)] bg-[var(--panel2)]':'text-[var(--amber)] bg-[var(--amber)]/10'}">{stream.conn}</span>
-        <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (connInfoOpen = false)} aria-label="关闭">✕</button>
+        <button class="ml-auto text-[var(--dim2)] hover:text-[var(--text)]" onclick={() => (connInfoOpen = false)} aria-label="关闭"><X size={14} /></button>
       </div>
       <div class="space-y-1 font-mono text-[10.5px] text-[var(--dim)]">
         <div>API: {stream.apiBase || '同源'}</div>
@@ -978,7 +966,7 @@
                 {#if Object.values(pending).some((p) => p.includes('启动'))}
                   <span class="text-[11px] px-0.5">…</span>
                 {:else}
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6L13 8 5 3.2Z"/></svg>
+                  <Play size={14} fill="currentColor" />
                 {/if}
               </button>
               <button class="p-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--dim)] hover:text-[var(--text)] disabled:opacity-40"
@@ -986,7 +974,7 @@
                 {#if Object.values(pending).some((p) => p.includes('停止'))}
                   <span class="text-[11px] px-0.5">…</span>
                 {:else}
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="3" width="3" height="10" rx="0.8"/><rect x="9" y="3" width="3" height="10" rx="0.8"/></svg>
+                  <Pause size={14} />
                 {/if}
               </button>
             {/if}
@@ -1019,8 +1007,7 @@
             <div class="col-span-full flex items-center gap-2 mt-2 first:mt-0">
               <button class="flex items-center gap-1.5 text-[12px] text-[var(--dim)] hover:text-[var(--text)]"
                 onclick={() => toggleGroup(g.key)} aria-expanded={!collapsed.has(g.key)}>
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"
-                  class="{collapsed.has(g.key) ? '' : 'rotate-90'} transition-transform" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+                <ChevronRight size={12} class="{collapsed.has(g.key) ? '' : 'rotate-90'} transition-transform" />
                 <span class="font-medium">{g.label}</span>
                 <span class="font-mono text-[11px] text-[var(--dim2)]">{g.items.length}</span>
               </button>
@@ -1039,7 +1026,7 @@
                 </div>
                 <button class="text-[var(--dim2)] hover:text-[var(--text)] shrink-0 p-0.5" title={`打开 ${a.name}`} aria-label={`打开 ${a.name}`}
                   onclick={() => go('#/a/'+a.id+'/overview')}>
-                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h8M9 5l3 3-3 3"/></svg>
+                  <ArrowRight size={14} />
                 </button>
               </div>
               <div class="min-w-0">
@@ -1083,6 +1070,17 @@
         <div class="mb-3">
           <div class="flex items-center gap-3 mb-1 flex-wrap">
             <h1 class="text-[22px] font-semibold">{acc.name}</h1>
+            <button
+              class="relative inline-flex items-center justify-center h-7 w-7 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]"
+              title="消息通知"
+              aria-label="打开消息通知"
+              onclick={() => { notifOpen = true; notifications = markAllRead(notifications); void markServerRead(notifications.map((n) => n.id)); }}
+            >
+              <Bell size={14} />
+              {#if unread}
+                <span class="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--red)] text-[#2a0b0b] text-[9.5px] leading-[15px] text-center font-mono">{unread}</span>
+              {/if}
+            </button>
             <button class="inline-flex" title="点击查看状态详情" aria-label="状态详情"
               onclick={() => openStatusInfo(acc)}><StatusIcon state={displayState(acc)} size={14} /></button>
             <div class="flex-1 min-w-4"></div>
@@ -1094,13 +1092,13 @@
             {/if}
             <div class="flex items-center gap-1 shrink-0">
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" aria-label="日志" onclick={() => openSheet('logs')}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
+                <ScrollText size={14} />
               </button>
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="历史（H）" aria-label="历史" onclick={() => openSheet('history')}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.2"/><path d="M8 5v3.2l2 1.2"/></svg>
+                <History size={14} />
               </button>
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" aria-label="配置" onclick={() => openSheet('config')}>
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.6"/><circle cx="10" cy="11" r="1.6"/></svg>
+                <SlidersHorizontal size={14} />
               </button>
             </div>
           </div>
@@ -1110,9 +1108,9 @@
                 <span class="inline-flex items-center {h[2] === 'ok' ? 'text-[var(--green)]' : h[2] === 'warn' ? 'text-[var(--amber)]' : h[2] === 'fail' ? 'text-[var(--red)]' : 'text-[var(--dim2)]'}"
                   title={`${h[0]}：${h[1]}${h[2] === 'dim' ? '（暂无数据）' : ''}`} aria-label={`${h[0]}：${h[1]}`}>
                   {#if i === 0}
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9.5a3 3 0 0 1 0-4l1.5-1.5a3 3 0 0 1 4 4l-1 1"/><path d="M9.5 6.5a3 3 0 0 1 0 4L8 12a3 3 0 0 1-4-4l1-1"/></svg>
+                    <Link2 size={13} />
                   {:else}
-                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg>
+                    <Monitor size={13} />
                   {/if}
                 </span>
             {/each}

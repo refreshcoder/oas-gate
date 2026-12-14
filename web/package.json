@@ -20,5 +20,8 @@
     "typescript": "~6.0.3",
     "vite": "^8.3.6",
     "vite-plugin-singlefile": "^2.3.4"
+  },
+  "dependencies": {
+    "@lucide/svelte": "^1.91.0"
   }
 }
