@@ -85,10 +85,22 @@
       "markers": [
         "YYS-report-stuck-guard"
       ]
+    },
+    {
+      "file": "0007-script-router-await.patch",
+      "sha256": "59e2ea1bcf05dce28b44e9b7640af3fdc14540a507faea6818f5050322d7c072",
+      "description": "Fix OAS script start/stop routes missing await (panel start/stop was a no-op)",
+      "source_commit": "local-report-router-await",
+      "touches": [
+        "module/server/script_router.py"
+      ],
+      "markers": [
+        "await mm.script_process[script_name].start()"
+      ]
     }
   ],
   "tested_on": [
     "349ab823"
   ],
-  "notes": "Apply all patches in listed order. 0003 includes a wait_until conflict resolution against nearaura/dev. 0005 adds optional REPORT_OCR sampling. 0006 prevents battle watchdog false positives."
+  "notes": "Apply all patches in listed order. 0003 includes a wait_until conflict resolution against nearaura/dev. 0005 adds optional REPORT_OCR sampling. 0006 prevents battle watchdog false positives. 0007 fixes OAS script start/stop await."
 }

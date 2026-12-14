@@ -39,3 +39,8 @@ done
 
 战斗类长等待标记（BATTLE_STATUS_S）在普通点击时不再被清掉，并重置 300s 长计时；
 同时给 Notifier 初始化失败加兜底，避免 `Notifier has no attribute required`。
+
+## 0007 script router await
+
+OAS `/{(account)}/start|stop` 路由里漏了 `await`，导致面板/网关点击开始、停止
+只是创建协程但没有真正启动进程。补上 await 后 MAVEL 这类进程退出后的账号才能重新启动。
