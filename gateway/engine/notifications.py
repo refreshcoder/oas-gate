@@ -52,6 +52,12 @@ def _parse_ts(s: str | None) -> datetime | None:
         return None
 
 
+def _hint_account(hint: str, fallback: str) -> str:
+    """日志里的 [账号] 前缀优先于 event.acc；中文账号名也要匹配。"""
+    m = re.match(r"^\[([^\]]+)\]", str(hint or "").strip())
+    return m.group(1) if m else fallback
+
+
 def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool = False) -> list[dict]:
     """按（账号, 错误码）聚合近 N 小时的错误事件。"""
     ensure_schema()
@@ -76,8 +82,7 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
         # OAS server 父进程的 [MAVEL] websocket error 曾被打成当前账号
         # LEVEL；历史事件也按前缀纠正，避免“LEVEL 卡住，正文却是 MAVEL”。
         hint = str(d.get("hint") or "")
-        m = re.match(r"^\[([A-Za-z0-9_-]+)\]", hint.strip())
-        acc = m.group(1) if m else r["acc"]
+        acc = _hint_account(hint, r["acc"])
         d["_acc_effective"] = acc
         key = (acc, code)
         e = agg.get(key)

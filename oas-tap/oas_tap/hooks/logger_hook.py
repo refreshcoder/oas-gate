@@ -21,7 +21,7 @@ from ..parsers.steps import StepTracker
 _HR3 = re.compile(r"^<<<\s*(.+?)\s*>>>$")
 # OAS server 父进程日志常带 [MAVEL]/[LEVEL] 前缀；不能把 MAVEL 的
 # websocket 错误记到 LEVEL 名下。
-_ACC_PREFIX = re.compile(r"^\[([A-Za-z0-9_-]+)\]")
+_ACC_PREFIX = re.compile(r"^\[([^\]]+)\]")
 
 _installed = False
 _lock = threading.Lock()

@@ -102,7 +102,7 @@
    "enable": false,
    "broker": "",
    "port": 8883,
-   "transport": "",
+   "transport": "TCP",
    "ca": "",
    "username": "",
    "password": ""
@@ -294,7 +294,7 @@
   },
   "utilize_config": {
    "utilize_rule": "kaiko",
-   "select_friend_list": "",
+   "select_friend_list": "same_server",
    "shikigami_class": "N",
    "shikigami_order": 4,
    "min_run_interval": "00 00:30:00",
@@ -1275,7 +1275,7 @@
   },
   "find_jade_config": {
    "invite_info_count": 1,
-   "sup_account_count": 0
+   "sup_account_count": 1
   },
   "invite_info_list_1": {
    "name": "",

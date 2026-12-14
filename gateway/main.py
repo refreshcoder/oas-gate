@@ -1236,6 +1236,14 @@ async def create_account(payload: dict = Body(default={})):
                 for k in ("username", "password", "broker", "ca"):
                     if k in tf:
                         tf[k] = ""
+                # Pydantic 枚举：空串不是合法值，必须回落到默认值
+                tf["transport"] = "TCP"
+        kk = data.get("kekkai_utilize")
+        if isinstance(kk, dict) and isinstance(kk.get("utilize_config"), dict):
+            kk["utilize_config"]["select_friend_list"] = "same_server"
+        fj = data.get("find_jade")
+        if isinstance(fj, dict) and isinstance(fj.get("find_jade_config"), dict):
+            fj["find_jade_config"]["sup_account_count"] = 1
         changed = _apply_routine_to_config(data, routine_id, list(routine["tasks"]))
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_suffix(".json.tmp")
