@@ -1621,7 +1621,7 @@ async def oas_overview():
             "mode": (container or {}).get("status")}
 
 
-@app.get("/api/oas/status", dependencies=[Depends(_require_service_token)])
+@app.get("/api/oas/status")
 async def oas_status():
     cfg = OAS_SVC.load()
     repo = await asyncio.to_thread(OAS_SVC.repo_state, cfg)
@@ -1634,13 +1634,13 @@ async def oas_status():
             "token_set": bool(cfg.get("token")), "server_url": OAS_SERVER or ""}
 
 
-@app.get("/api/oas/patches", dependencies=[Depends(_require_service_token)])
+@app.get("/api/oas/patches")
 async def oas_patches_status():
     cfg = OAS_SVC.load()
     return await asyncio.to_thread(OAS_SVC.patches, cfg)
 
 
-@app.post("/api/oas/patches/apply", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/patches/apply")
 async def oas_patches_apply(payload: dict = Body(default={})):
     """从 manifest base clean 状态应用补丁；默认重启并健康检查。"""
     cfg = OAS_SVC.load()
@@ -1651,7 +1651,7 @@ async def oas_patches_apply(payload: dict = Body(default={})):
         restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
 
 
-@app.post("/api/oas/patches/reset", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/patches/reset")
 async def oas_patches_reset(payload: dict = Body(default={})):
     """移除补丁，回到 manifest base；默认重启并健康检查。"""
     cfg = OAS_SVC.load()
@@ -1662,29 +1662,29 @@ async def oas_patches_reset(payload: dict = Body(default={})):
         restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None))
 
 
-@app.get("/api/oas/branches", dependencies=[Depends(_require_service_token)])
+@app.get("/api/oas/branches")
 async def oas_branches():
     return await asyncio.to_thread(OAS_SVC.branches, OAS_SVC.load())
 
 
-@app.post("/api/oas/fetch", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/fetch")
 async def oas_fetch(payload: dict = Body(default={})):
     cfg = OAS_SVC.load()
     return await asyncio.to_thread(OAS_SVC.fetch, cfg, str(payload.get("remote") or cfg.get("remote") or "origin"))
 
 
-@app.post("/api/oas/checkout", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/checkout")
 async def oas_checkout(payload: dict = Body(default={})):
     return await asyncio.to_thread(OAS_SVC.checkout, OAS_SVC.load(), str(payload.get("branch") or ""))
 
 
-@app.post("/api/oas/remote", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/remote")
 async def oas_remote(payload: dict = Body(default={})):
     return await asyncio.to_thread(OAS_SVC.set_remote_url, OAS_SVC.load(),
                                    str(payload.get("name") or "origin"), str(payload.get("url") or ""))
 
 
-@app.post("/api/oas/pull", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/pull")
 async def oas_pull(payload: dict = Body(default={})):
     cfg = OAS_SVC.load()
     return await asyncio.to_thread(OAS_SVC.pull_ff, cfg,
@@ -1692,7 +1692,7 @@ async def oas_pull(payload: dict = Body(default={})):
                                    str(payload.get("branch") or ""))
 
 
-@app.post("/api/oas/action", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/action")
 async def oas_action(payload: dict = Body(default={})):
     action = str(payload.get("action") or "restart")
     if action in ("restart", "stop") and not _accounts_idle() and not bool(payload.get("force")):
@@ -1706,14 +1706,14 @@ async def oas_action(payload: dict = Body(default={})):
     return await asyncio.to_thread(OAS_SVC.docker_action, OAS_SVC.load(), action)
 
 
-@app.get("/api/oas/logs", dependencies=[Depends(_require_service_token)])
+@app.get("/api/oas/logs")
 async def oas_logs(tail: int = 120):
     if SUPERVISOR is not None:
         return {"ok": True, "lines": SUPERVISOR.log_tail(tail)}
     return await asyncio.to_thread(OAS_SVC.logs, OAS_SVC.load(), tail)
 
 
-@app.get("/api/oas/versions", dependencies=[Depends(_require_service_token)])
+@app.get("/api/oas/versions")
 async def oas_versions(remote: str = "", branch: str = "", fetch: bool = False,
                        limit: int = 20):
     """版本总览：当前 HEAD / 远端最新 / 领先落后 / tags / 最近提交 / 切换历史。"""
@@ -1724,7 +1724,7 @@ async def oas_versions(remote: str = "", branch: str = "", fetch: bool = False,
         fetch_first=bool(fetch), limit=max(1, min(int(limit or 20), 50)))
 
 
-@app.post("/api/oas/version", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/version")
 async def oas_version(payload: dict = Body(default={})):
     """切换到指定 tag/commit/分支；默认重启并做健康检查，失败回滚。"""
     ref = str(payload.get("ref") or "").strip()
@@ -1739,7 +1739,7 @@ async def oas_version(payload: dict = Body(default={})):
         use_patches=bool(payload.get("patches")))
 
 
-@app.post("/api/oas/update", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/update")
 async def oas_update(payload: dict = Body(default={})):
     cfg = OAS_SVC.load()
     return await asyncio.to_thread(
@@ -1753,7 +1753,7 @@ async def oas_update(payload: dict = Body(default={})):
     )
 
 
-@app.post("/api/oas/token", dependencies=[Depends(_require_service_token)])
+@app.post("/api/oas/token")
 async def oas_rotate_token():
     cfg = OAS_SVC.load()
     cfg["token"] = OAS_SVC._new_token()
@@ -1761,7 +1761,7 @@ async def oas_rotate_token():
     return {"ok": True, "token": cfg["token"]}
 
 
-@app.get("/api/oas/token", dependencies=[Depends(_require_service_token)])
+@app.get("/api/oas/token")
 async def oas_show_token():
     return {"token": OAS_SVC.load().get("token", "")}
 
@@ -1818,7 +1818,7 @@ async def get_daily_report_v2(date: str | None = None, format: str = "json"):
     return rep
 
 
-@app.post("/api/report/daily/v2/push", dependencies=[Depends(_require_service_token)])
+@app.post("/api/report/daily/v2/push")
 async def push_daily_report_v2(payload: dict = Body(default={})):
     """手动生成并推送指定日期的日报（默认昨天）。"""
     from datetime import date as _date, datetime, timedelta

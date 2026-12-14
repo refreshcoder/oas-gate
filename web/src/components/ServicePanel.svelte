@@ -2,15 +2,13 @@
   /**
    * OAS 服务托管：状态 / 启停 / 仓库与分支切换 / 更新 / 日志。
    *
-   * 所有请求带 X-OAS-Token（存 localStorage）；token 在 gateway/oas-service.json。
+   * OAS 管理与 OASGate 同源，不再要求访问令牌。
    * 更新只做 fast-forward，分叉会拒绝；重启前要求账号空闲（可强制）。
    */
   import { API_BASE } from '../lib/commands';
 
   let { onmessage = (_m: string) => {} }: { onmessage?: (m: string) => void } = $props();
 
-  let token = $state('');
-  let saved = $state(false);
   let busy = $state('');
   let err = $state('');
   let status = $state<any>(null);
@@ -27,19 +25,11 @@
   let force = $state(false);
   let usePatches = $state(false);
 
-  const KEY = 'oasServiceToken';
-
-  function authHeaders(): Record<string, string> {
-    return { 'X-OAS-Token': token, 'Content-Type': 'application/json' };
-  }
-
   async function call(path: string, init: RequestInit = {}) {
-    const r = await fetch(`${API_BASE}${path}`, { ...init, headers: authHeaders() });
-    if (r.status === 401) {
-      saved = false;
-      err = '访问令牌无效';
-      throw new Error('401');
-    }
+    const r = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(init.headers || {}) },
+    });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d?.detail?.hint || d?.detail?.code || d?.error || `HTTP ${r.status}`);
     return d;
@@ -49,14 +39,13 @@
     try {
       const r = await fetch(`${API_BASE}/api/oas/overview`);
       if (r.ok) overview = await r.json();
-    } catch { /* 概览失败不阻塞令牌登录 */ }
+    } catch { /* 概览失败不阻塞主面板 */ }
   }
 
   async function load() {
     err = '';
     try {
       status = await call('/api/oas/status');
-      saved = true;
       const bs = await call('/api/oas/branches');
       branches = bs.branches || [];
       remote = status?.settings?.remote || status?.repo?.remotes?.[0]?.name || 'upstream';
@@ -64,27 +53,13 @@
       syncRemoteUrl();
       await loadVersions(false);
     } catch (e: any) {
-      if (e?.message !== '401') err = String(e?.message ?? e);
+      err = String(e?.message ?? e);
     }
   }
 
   function syncRemoteUrl() {
     const r = (status?.repo?.remotes || []).find((x: any) => x.name === remote);
     remoteUrl = r?.url || '';
-  }
-
-  async function saveToken() {
-    if (!token.trim()) return;
-    localStorage.setItem(KEY, token.trim());
-    await load();
-    if (saved) onmessage('令牌有效，已加载 OAS 服务状态');
-  }
-
-  function clearToken() {
-    localStorage.removeItem(KEY);
-    token = '';
-    saved = false;
-    status = null;
   }
 
   async function run(name: string, fn: () => Promise<void>) {
@@ -178,7 +153,7 @@
       versions = await call(`/api/oas/versions?${q.toString()}`);
       if (!selectedRef) selectedRef = versions?.remote?.head || versions?.current?.head || '';
     } catch (e: any) {
-      if (e?.message !== '401') err = String(e?.message ?? e);
+      err = String(e?.message ?? e);
     }
   }
 
@@ -206,8 +181,7 @@
 
   $effect(() => {
     void loadOverview();
-    const t = localStorage.getItem(KEY);
-    if (t) { token = t; void load(); }
+    void load();
   });
 </script>
 
@@ -216,7 +190,7 @@
     <div class="text-[12px] text-[var(--red)] border border-[var(--red)]/40 rounded-md px-3 py-2">{err}</div>
   {/if}
 
-  {#if !saved && overview}
+  {#if overview}
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
       <div class="flex items-center gap-2 mb-2 flex-wrap">
         <span class="text-[12.5px] font-medium">OAS 当前状态</span>
@@ -237,27 +211,12 @@
         <div><div class="text-[10px] text-[var(--dim2)]">当前提交</div><div class="truncate" title={overview.repo?.subject}>{overview.repo?.subject}</div></div>
       </div>
       <div class="text-[10.5px] text-[var(--dim2)] mt-2">
-        输入访问令牌后可执行：重启/停止 · 仓库与分支 · 版本管理（tag/commit 切换、回滚） · 日志 · 更新并重启。
+        与 OASGate 同源，可直接执行：重启/停止 · 仓库与分支 · 版本管理（tag/commit 切换、回滚） · 日志 · 更新并重启。
       </div>
     </div>
   {/if}
 
-  {#if !saved}
-    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
-      <div class="text-[12.5px] font-medium mb-1">访问令牌</div>
-      <div class="text-[11px] text-[var(--dim2)] mb-2">
-        状态/分支/版本只读信息上方已展示；重启、更新、切分支、切版本需要 token。
-        宿主机执行：<code class="font-mono">cat /root/oas-gate/gateway/oas-service.json</code>，
-        取 <code class="font-mono">token</code> 字段粘贴到下面，保存后才会出现完整管理面板（仓库、版本、日志）。
-      </div>
-      <div class="flex gap-2">
-        <input type="password" bind:value={token} placeholder="粘贴 token"
-          class="flex-1 bg-[var(--panel2)] border border-[var(--line)] rounded-md px-2 py-1.5 text-[12.5px] font-mono" />
-        <button class="text-[12px] px-3 py-1.5 rounded-md bg-[var(--violet)] text-white"
-          onclick={saveToken}>保存并连接</button>
-      </div>
-    </div>
-  {:else if status}
+  {#if status}
     <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
       <div class="flex items-center gap-2 mb-2 flex-wrap">
         <span class="text-[12.5px] font-medium">OAS 服务</span>
@@ -268,7 +227,6 @@
         <span class="ml-auto text-[10.5px] text-[var(--dim2)]">
           {status.idle ? '账号空闲' : '有任务在跑'}
         </span>
-        <button class="text-[10.5px] text-[var(--dim2)] hover:text-[var(--text)]" onclick={clearToken}>清除令牌</button>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11.5px]">
         <div><div class="text-[10px] text-[var(--dim2)]">分支</div><div class="font-mono truncate">{status.repo?.branch}</div></div>
