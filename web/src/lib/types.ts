@@ -22,9 +22,18 @@ export interface Account {
   issue?:{
     code:string; title:string; desc:string; actions?:string[];
     has_screenshot?:boolean; at?:string;
+    repair?:{channel:string;status:string;detail?:string;at?:string};
+    domain?:string; fingerprint?:string; repeat?:number;
     /** 历史归因：上次哪个动作修好了（样本不足时不存在） */
     history_hint?:{text:string; action:string; tried:number; resolved:number; rate:number};
   };
+}
+
+export interface NotificationRepair {
+  channel: string;
+  status: string;
+  detail?: string;
+  at?: string;
 }
 
 /** AI 托管状态（GET /api/ai）。永远不会包含 API key 明文。 */

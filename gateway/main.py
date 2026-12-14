@@ -1,4 +1,5 @@
 import asyncio, json, time, uuid
+import subprocess
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -17,6 +18,7 @@ from engine.history import list_runs, daily_stats, day_start
 from engine import notifications as NOTIF
 from engine import env_probe
 from engine import issue_text
+from engine import error_policy as ERROR_POLICY
 from engine import report as REPORT
 from engine import report_v2 as REPORT_V2
 from engine import attribution
@@ -237,6 +239,102 @@ async def startup():
     asyncio.create_task(REPORT_V2.schedule_loop(lambda: list(ACCOUNTS)))
 
 
+def _account_serial(acc: str) -> str:
+    """读取该账号配置里的模拟器 serial。"""
+    if not _OAS_ROOT:
+        return ""
+    try:
+        data = json.loads((_Path(_OAS_ROOT) / "config" / f"{acc}.json").read_text(encoding="utf-8"))
+        return str(((data.get("script") or {}).get("device") or {}).get("serial") or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _adb_restart_game(acc: str) -> tuple[bool, str]:
+    """只在 ADB 层重启游戏客户端；不碰 OAS 配置。"""
+    serial = _account_serial(acc)
+    if not serial:
+        return False, "账号配置里没有模拟器 serial"
+    pkg = "com.netease.onmyoji"
+    try:
+        stop = subprocess.run(["adb", "-s", serial, "shell", "am", "force-stop", pkg],
+                              capture_output=True, text=True, timeout=15)
+        launch = subprocess.run(["adb", "-s", serial, "shell", "monkey",
+                                 "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"],
+                                capture_output=True, text=True, timeout=20)
+        if launch.returncode != 0:
+            return False, (launch.stderr or launch.stdout or "adb launch failed")[:200]
+        return True, f"adb {serial}: {pkg} restarted"
+    except subprocess.TimeoutExpired:
+        return False, "adb restart timeout"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+
+
+async def _restart_oas_account(acc: str) -> tuple[bool, str]:
+    """只重启该账号的 OAS 脚本进程，不碰其他账号。"""
+    if not OAS_SERVER:
+        return False, "OAS_SERVER_URL 未设置"
+    try:
+        await asyncio.to_thread(script_action, OAS_SERVER, acc, "stop")
+        await asyncio.sleep(0.8)
+        ok, msg = await asyncio.to_thread(script_action, OAS_SERVER, acc, "start")
+        return bool(ok), msg if not ok else f"OAS config {acc} restarted"
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+
+
+async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
+    """按错误分级自动修复，并把渠道/结果写回 last_error 与事件。"""
+    rt = _project(acc)
+    le = rt.get("last_error") or {}
+    if le.get("fingerprint") != fingerprint:
+        return
+    if le.get("repair", {}).get("status") in ("repairing", "fixed"):
+        return
+    domain = ERROR_POLICY.classify(code, hint)
+    channel = ERROR_POLICY.repair_channel(domain)
+    if not channel:
+        le["domain"] = domain
+        return
+    repair = {"channel": channel, "domain": domain, "status": "repairing",
+              "at": now_iso(), "detail": ""}
+    le["repair"] = repair
+    rt["last_error"] = le
+    await _publish(acc, _emit_synthetic(acc, "error.repair", {
+        "code": code, "hint": hint, "fingerprint": fingerprint,
+        **repair,
+    }))
+    if channel == "adb_restart_game":
+        ok, detail = await asyncio.to_thread(_adb_restart_game, acc)
+        # 游戏客户端重启后，如果 OAS 进程已经退出，只拉起该账号的脚本
+        if ok:
+            st = await _oas_state(acc)
+            if st != "RUNNING" and OAS_SERVER:
+                await asyncio.to_thread(script_action, OAS_SERVER, acc, "start")
+    else:
+        ok, detail = await _restart_oas_account(acc)
+    rt = _project(acc)
+    le = rt.get("last_error") or {}
+    if le.get("fingerprint") == fingerprint:
+        le["repair"] = {**repair, "status": "fixed" if ok else "failed", "detail": detail[:300]}
+        rt["last_error"] = le
+        if ok:
+            rt["last_repair"] = le["repair"]
+            # 自动修复成功后不要继续把人挡在 NEEDS_HUMAN；让账号回到调度循环。
+            if ACCOUNTS.get(acc, {}).get("state") == "NEEDS_HUMAN":
+                prev_state = ACCOUNTS[acc]["state"]
+                ACCOUNTS[acc]["state"] = "RUNNING"
+                await _publish(acc, _emit_synthetic(acc, "state.changed", {
+                    "from": prev_state, "to": "RUNNING", "by": "gateway",
+                    "reason": f"自动修复：{le['repair'].get('channel')}",
+                }))
+        await _publish(acc, _emit_synthetic(acc, "error.repair", {
+            "code": code, "hint": hint, "fingerprint": fingerprint,
+            **le["repair"],
+        }))
+
+
 async def on_tap_event(acc: str, evt: dict):
     """tap 产出的事件：入 DB + 广播。"""
     seq = evt.get("seq")
@@ -300,6 +398,9 @@ async def on_tap_event(acc: str, evt: dict):
         # 后者往往不带 task/times，直接覆盖会把前面的有用信息冲掉，
         # 处方卡片就退化成最简版本。所以**只补齐、不抹掉**已有字段。
         prev = rt.get("last_error") or {}
+        fp = ERROR_POLICY.fingerprint(code, d.get("hint") or prev.get("hint"))
+        same = bool(prev.get("fingerprint") == fp)
+        repeat = int(prev.get("repeat") or 0) + 1 if same else 1
         merged = dict(prev)
         merged.update({
             "code": code,
@@ -309,22 +410,29 @@ async def on_tap_event(acc: str, evt: dict):
             "task": d.get("task") or prev.get("task"),
             "times": d.get("times") or prev.get("times"),
             "at": evt.get("ts"),
+            "fingerprint": fp,
+            "domain": ERROR_POLICY.classify(code, d.get("hint") or prev.get("hint")),
+            "repeat": repeat,
         })
+        if not same:
+            merged.pop("repair", None)
         rt["last_error"] = merged
-        # AI 托管：先记账，再判断是否值得惊动模型（自恢复失败才触发）
-        repeat = AI.record_failure(acc, code)
-        should, why = AI.should_trigger(acc, code)
+        # 先做分级自动修复；AI 只处理修复失败/重复的情况
+        asyncio.create_task(_auto_repair(acc, code, d.get("hint") or "", fp))
+        # AI 托管：同一原因（指纹）反复出现才触发
+        ai_repeat = AI.record_failure(acc, fp)
+        should, why = AI.should_trigger(acc, fp)
         if (code == "UNKNOWN_SCREEN" and _AUTO_LEARN
-                and repeat >= ai_ops.SELF_HEAL_THRESHOLD and AI.enabled):
+                and ai_repeat >= ai_ops.SELF_HEAL_THRESHOLD and AI.enabled):
             # 未知界面优先「学模板」：学成了 OAS 自己就能关，比让 AI skip 更好。
             if _ui_learn_due(acc, code):
-                asyncio.create_task(_learn_ui_then_ai(acc, code, d, repeat, should))
+                asyncio.create_task(_learn_ui_then_ai(acc, code, d, ai_repeat, should))
             elif should:
                 AI.mark_triggered(acc, code)
-                asyncio.create_task(_ai_takeover(acc, code, d, repeat))
+                asyncio.create_task(_ai_takeover(acc, code, d, ai_repeat))
         elif should:
             AI.mark_triggered(acc, code)
-            asyncio.create_task(_ai_takeover(acc, code, d, repeat))
+            asyncio.create_task(_ai_takeover(acc, code, d, ai_repeat))
     elif t == "log":
         logs = rt.setdefault("recent_logs", [])
         logs.append({"level": d.get("level"), "text": d.get("text", "")})
@@ -516,16 +624,28 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
     额度在这里扣（不是在 should_trigger 里），保证"判定了才算用掉"。
     """
     a = ACCOUNTS.get(acc) or {"name": acc, "state": "IDLE"}
-    # 未启动（IDLE）的账号属于「忽略」组：不进入 AI 托管，也不消耗额度。
-    # 注意 STANDBY（进程在跑、等下一次调度）不在此列，仍然可以被托管。
-    if (a.get("state") or "IDLE") == "IDLE":
-        return
     if not AI.consume_quota(acc):
         return
     rt = _project(acc)
     recent = [l.get("text", "") for l in (rt.get("recent_logs") or [])][-12:]
+    # 全局只读上下文：跨账号看到整个 OASGate，而不是只盯着当前配置。
+    global_accounts = []
+    global_errors = []
+    for aid in ACCOUNTS:
+        ar = _project(aid)
+        le = ar.get("last_error") or {}
+        global_accounts.append({
+            "id": aid,
+            "state": ACCOUNTS.get(aid, {}).get("state"),
+            "task": (ar.get("current") or {}).get("task"),
+            "last_error": {"code": le.get("code"), "hint": le.get("hint")} if le else {},
+        })
+        if le.get("code"):
+            global_errors.append({"acc": aid, "code": le.get("code"),
+                                  "hint": le.get("hint") or ""})
     ctx = build_context(acc, a.get("name", acc), evt_data, repeat,
-                        a.get("state", "IDLE"), rt["current"].get("task"), recent)
+                        a.get("state", "IDLE"), rt["current"].get("task"), recent,
+                        {"accounts": global_accounts, "recent_errors": global_errors})
     # 截图惰性加载：默认**不读盘**，只有 AI 两轮判定认为"文本不够"时才拉图。
     # 这样纯文本能解决的情况完全不产生图片成本。
     oas_root = _Path(_OAS_ROOT) if _OAS_ROOT else None

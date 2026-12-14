@@ -49,6 +49,7 @@ export function createStream() {
     confidence: number; ok: boolean; error: string; mode: string; images: number; at: number }[]>([]);
   /** 最近 error 事件（通知中心的源） */
   let errorEvents = $state<{ acc: string; code: string; hint: string; seq: number; actions: string[] }[]>([]);
+  let repairEvents = $state<{ acc: string; code: string; channel: string; status: string; at: number }[]>([]);
 
   let ws: WebSocket | null = null;
   let reconnectTimer: any = null;
@@ -162,6 +163,12 @@ export function createStream() {
           { acc, code: d.code || 'UNKNOWN', hint: d.hint || '', seq: evt.seq ?? 0, actions: d.actions || [] },
           ...errorEvents,
         ].slice(0, 50);
+        break;
+      case 'error.repair':
+        repairEvents = [{
+          acc, code: d.code || 'UNKNOWN', channel: d.channel || '',
+          status: d.status || '', at: Date.now(),
+        }, ...repairEvents].slice(0, 50);
         break;
       case 'ai.decision':
         aiDecisions = [{
@@ -279,6 +286,7 @@ export function createStream() {
 
   return {
     get accounts() { return accounts; },
+    get repairEvents() { return repairEvents; },
     get loaded() { return loaded; },
     get conn() { return conn; },
     get serverTime() { return serverTime; },

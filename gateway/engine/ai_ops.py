@@ -148,6 +148,15 @@ def build_prompt(ctx: dict) -> str:
         lines.append(f"  - {l}")
     if ctx.get("image_count"):
         lines.append(f"附上出错时刻的截图 {ctx['image_count']} 张（按时间先后），请结合画面判断。")
+    g = ctx.get("global_context") or {}
+    if g:
+        lines.append("OASGate 全局上下文（只读，用于跨账号判断）：")
+        for a in (g.get("accounts") or [])[:8]:
+            le = a.get("last_error") or {}
+            err = f"{le.get('code')}:{le.get('hint','')[:80]}" if le.get("code") else "无"
+            lines.append(f"  - {a.get('id')}: state={a.get('state')} task={a.get('task') or '—'} last_error={err}")
+        for e in (g.get("recent_errors") or [])[:8]:
+            lines.append(f"  - 近期错误 {e.get('acc')}/{e.get('code')}: {str(e.get('hint') or '')[:100]}")
     lines.append(f"可选动作：{', '.join(actions) if actions else '（无）'}")
     return "\n".join(lines)
 

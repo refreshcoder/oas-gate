@@ -242,6 +242,10 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
             "actions": le.get("actions") or [],
             "has_screenshot": bool(le.get("screen_dir")),
             "at": le.get("at"),
+            "repair": le.get("repair") or None,
+            "domain": le.get("domain") or "",
+            "fingerprint": le.get("fingerprint") or "",
+            "repeat": le.get("repeat") or 1,
         }
     sched = (project_schedule(rt["schedule_raw"])
              if rt.get("schedule_raw") else rt.get("schedule") or [])

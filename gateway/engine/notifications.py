@@ -58,7 +58,7 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     rows = con.execute(
-        "SELECT acc, payload FROM events WHERE type='error' AND ts >= ? ORDER BY seq",
+        "SELECT acc, type, payload FROM events WHERE type IN ('error','error.repair') AND ts >= ? ORDER BY seq",
         (since,),
     ).fetchall()
     states = {
@@ -74,6 +74,15 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
         code = d.get("code") or "UNKNOWN"
         key = (r["acc"], code)
         e = agg.get(key)
+        if r["type"] == "error.repair":
+            if e is not None:
+                e["repair"] = {
+                    "channel": d.get("channel") or "",
+                    "status": d.get("status") or "",
+                    "detail": d.get("detail") or "",
+                    "at": evt.get("ts"),
+                }
+            continue
         if e is None:
             agg[key] = {
                 "id": f"{r['acc']}:{code}",
@@ -85,6 +94,9 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
                 "first_at": evt.get("ts"),
                 "last_at": evt.get("ts"),
                 "has_screenshot": bool(d.get("screen_dir")),
+                "fingerprint": d.get("fingerprint") or "",
+                "domain": d.get("domain") or "",
+                "repeat": d.get("repeat") or 1,
             }
         else:
             e["count"] += 1

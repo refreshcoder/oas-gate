@@ -183,7 +183,8 @@ class AiOps:
 
 
 def build_context(acc: str, acc_name: str, evt_data: dict, repeat: int,
-                  state: str, task: str | None, recent_logs: list[str]) -> dict:
+                  state: str, task: str | None, recent_logs: list[str],
+                  global_context: dict | None = None) -> dict:
     return {
         "acc": acc,
         "acc_name": acc_name,
@@ -195,4 +196,7 @@ def build_context(acc: str, acc_name: str, evt_data: dict, repeat: int,
         "state": state,
         "task": task,
         "recent_logs": recent_logs[-12:],
+        # 跨账号上下文：AI 不再只看单个配置/账号，能看到整个 OASGate 的
+        # 账号状态、最近错误与全局日志；只读，不获得点击/配置权限。
+        "global_context": global_context or {},
     }

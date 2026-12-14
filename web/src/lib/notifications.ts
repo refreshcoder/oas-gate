@@ -26,6 +26,8 @@ export interface Notification {
   read: boolean;
   /** 聚合次数 */
   count: number;
+  /** 自动修复渠道/结果（后端 error.repair 聚合） */
+  repair?: { channel: string; status: string; detail?: string; at?: string };
   actions: NotifAction[];
   code: string;
   lastAt: number;
@@ -160,6 +162,7 @@ export function upsertNotification(
     when: whenText(ts, now),
     read: false,
     count: 1,
+    repair: undefined,
     actions: preset.actions,
     lastAt: ts,
   };
@@ -186,12 +189,13 @@ export function fromServer(items: any[]): Notification[] {
     id: i.id,
     acc: i.acc,
     accName: i.accName ?? i.acc,
-    title: PRESETS[i.code]?.title ?? '需要处理',
+    title: PRESET[i.code]?.title ?? '需要处理',
     body: i.hint || '',
     when: whenText(i.last_at ? Date.parse(i.last_at) || Date.now() : Date.now()),
     read: !!i.read,
     count: i.count ?? 1,
-    actions: PRESETS[i.code]?.actions ?? [{ id: 'view_screenshot', label: '看截图' }],
+    actions: PRESET[i.code]?.actions ?? [{ id: 'view_screenshot', label: '看截图' }],
+    repair: i.repair || undefined,
     code: i.code,
   }));
 }
@@ -218,13 +222,25 @@ const ACTION_LABELS: Record<string, string> = {
   view_screenshot: '看截图',
 };
 
+export function repairText(repair?: Notification['repair']): string {
+  if (!repair) return '';
+  const channel = repair.channel === 'adb_restart_game' ? 'ADB 重启游戏客户端'
+    : repair.channel === 'oas_restart' ? 'OAS 单配置重启'
+    : repair.channel || '自动修复';
+  if (repair.status === 'fixed') return `已通过「${channel}」自动修复`;
+  if (repair.status === 'failed') return `「${channel}」修复失败`;
+  if (repair.status === 'repairing') return `正在通过「${channel}」修复…`;
+  return channel;
+}
+
+
 export function issueActions(
   code: string,
   actions: string[] | undefined,
   can: { control: boolean; screenshot: boolean },
 ): { id: string; label: string; primary: boolean; needsControl: boolean;
      enabled: boolean; why: string }[] {
-  const raw = actions?.length ? actions : (PRESETS[code]?.actions ?? []).map((a) => a.id);
+  const raw = actions?.length ? actions : (PRESET[code]?.actions ?? []).map((a) => a.id);
   const out: ReturnType<typeof issueActions> = [];
 
   for (const id of raw) {

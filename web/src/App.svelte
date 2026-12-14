@@ -23,7 +23,7 @@
   import { isTypingTarget, modKey } from './lib/keys';
   import { groupByTask, sortGroups } from './lib/loggroup';
   import {
-    upsertNotification, markAllRead, dismiss, whenText, issueActions,
+    upsertNotification, markAllRead, dismiss, whenText,
     type Notification,
   } from './lib/notifications';
   import './app.css';
@@ -263,6 +263,11 @@
       notifLoaded = true;
       void loadNotifications();
     }
+  });
+
+  $effect(() => {
+    // 自动修复完成/失败后，通知里的「修复渠道」要即时刷新。
+    if (stream.repairEvents.length) void loadNotifications();
   });
 
   $effect(() => {
@@ -602,14 +607,6 @@
     return () => { alive = false; clearInterval(timer); };
   });
 
-  /** 忽略当前处方卡片（后端清 last_error，否则下次刷新又回来） */
-  async function dismissIssue(id: string) {
-    try {
-      await fetch(`${API_BASE}/api/accounts/${id}/issue/dismiss`, { method: 'POST' });
-    } catch { /* 离线时仍本地清掉，下次快照会重新校准 */ }
-    stream.patchAcc(id, (a) => ({ ...a, issue: undefined }));
-  }
-
   onMount(() => {
     stream.start();
     void refreshAiStatus();
@@ -707,6 +704,19 @@
         <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : sheet === 'service' ? 'OAS 服务' : '配置'}</span>
         <span class="text-[11.5px] text-[var(--dim2)]">{acc?.name ?? ''}</span>
         <div class="flex-1"></div>
+        {#if sheet === 'config'}
+          <button
+            class="relative text-[var(--dim)] hover:text-[var(--text)] px-1.5 py-0.5 rounded-md hover:bg-[var(--panel2)]"
+            title="消息通知"
+            aria-label="打开消息通知"
+            onclick={() => { notifOpen = true; notifications = markAllRead(notifications); void markServerRead(notifications.map((n) => n.id)); }}
+          >
+            <span class="text-[15px]">🔔</span>
+            {#if unread}
+              <span class="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[var(--red)] text-[#2a0b0b] text-[9.5px] leading-[15px] text-center font-mono">{unread}</span>
+            {/if}
+          </button>
+        {/if}
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭">✕</button>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
@@ -1139,52 +1149,6 @@
             <div class="h-full bg-[var(--blue)] transition-all" style="width:{Math.round(acc.current.progress*100)}%"></div>
           </div>
         </div>
-
-              {#if acc.issue}
-                <div class="rounded-[var(--r)] border border-[var(--red)] bg-[rgba(248,113,113,.06)] p-4 transition-shadow {flashAcc === acc.id ? 'ring-2 ring-[var(--red)]/70 shadow-[0_0_0_4px_rgba(248,113,113,.12)]' : ''}">
-                  <div class="font-semibold text-[var(--red)] mb-1">! {acc.issue.title}</div>
-                  <div class="text-[13px] text-[var(--dim)] mb-3">{acc.issue.desc}</div>
-                  <div class="flex flex-wrap gap-2">
-                    {#each issueActions(acc.issue.code, acc.issue.actions, { control: stream.canControl, screenshot: stream.canScreenshot }) as act}
-                      <button
-                        title={act.why || undefined}
-                        class="text-[12px] px-3 py-1.5 rounded-md disabled:opacity-40 disabled:cursor-not-allowed {act.primary
-                          ? 'bg-[var(--green)] text-[#0b2a1a] font-medium'
-                          : 'bg-[var(--panel2)] border border-[var(--line)]'}"
-                        disabled={!act.enabled || (act.needsControl && (!stream.writable || !!isPending(acc?.id ?? '')))}
-                        onclick={() => (act.id === 'view_screenshot'
-                          ? openScreenshot(acc.id)
-                          : runAction(acc.id, acc.name, act.id, acc.issue?.title ?? ''))}
-                      >{isPending(acc?.id ?? '') === `${act.label}…` ? `${act.label}中…` : act.label}</button>
-                    {/each}
-
-                    {#if acc.issue.history_hint}
-                      <!-- 第 4 个动作：基于历史归因。样本不足时后端不给这个字段 -->
-                      <button
-                        title="按历史记录，这个动作最可能解决当前问题"
-                        class="text-[12px] px-3 py-1.5 rounded-md border border-dashed border-[var(--violet)]/50 text-[var(--violet)] disabled:opacity-40"
-                        disabled={!stream.canControl || !stream.writable}
-                        onclick={() => runAction(acc.id, acc.name, acc.issue!.history_hint!.action, '按历史建议处置')}
-                      >{acc.issue.history_hint.text}</button>
-                    {/if}
-
-                    {#if acc.issue.code === 'UNKNOWN_SCREEN' && aiStatus?.enabled}
-                      <button
-                        title="让 AI 从出错截图里框出安全的关闭按钮，写入 OAS learned 模板；不用给 AI 点击权限"
-                        class="text-[12px] px-3 py-1.5 rounded-md border border-dashed border-[var(--violet)]/50 text-[var(--violet)] disabled:opacity-40"
-                        disabled={learningUi === acc.id}
-                        onclick={() => learnUi(acc.id)}
-                      >{learningUi === acc.id ? '学习中…' : '学习此弹窗'}</button>
-                    {/if}
-
-                    <button
-                      title="只清掉这张卡片（不动历史记录和通知）；任务真再出错会重新出现"
-                      class="text-[12px] px-3 py-1.5 rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]"
-                      onclick={() => dismissIssue(acc.id)}
-                    >忽略</button>
-                  </div>
-                </div>
-              {/if}
 
         <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
           <div class="flex items-center gap-2 mb-3 flex-wrap">

@@ -8,7 +8,7 @@
    * - 一条最多 3 个动作，第一个是推荐动作（绿底）
    */
   import type { Notification } from '../lib/notifications';
-  import { unreadCount } from '../lib/notifications';
+  import { unreadCount, repairText } from '../lib/notifications';
 
   let {
     items,
@@ -27,10 +27,10 @@
   const unread = $derived(unreadCount(items));
 </script>
 
-<div class="fixed inset-0 z-[55] bg-black/40" role="presentation" onclick={onclose}></div>
+<div class="fixed inset-0 z-[80] bg-black/40" role="presentation" onclick={onclose}></div>
 
 <div
-  class="fixed top-0 right-0 bottom-0 z-[56] w-[min(400px,94vw)] bg-[var(--panel)] border-l border-[var(--line2)] flex flex-col shadow-2xl"
+  class="fixed top-0 right-0 bottom-0 z-[81] w-[min(400px,94vw)] bg-[var(--panel)] border-l border-[var(--line2)] flex flex-col shadow-2xl"
   role="dialog"
   aria-label="通知"
   tabindex="-1"
@@ -74,17 +74,9 @@
             {#if n.body}
               <div class="text-[11.5px] text-[var(--dim)] mt-0.5 break-words">{n.body}</div>
             {/if}
-            {#if n.actions.length}
-              <div class="flex flex-wrap gap-1.5 mt-2">
-                {#each n.actions.slice(0, 3) as act}
-                  <button
-                    class="text-[11.5px] px-2 py-0.5 rounded-md disabled:opacity-50
-                      {act.primary
-                        ? 'bg-[var(--green)] text-[#0b2a1a] font-medium'
-                        : 'bg-[var(--panel2)] border border-[var(--line)] text-[var(--dim)]'}"
-                    onclick={() => onact(n, act.id)}
-                  >{act.label}</button>
-                {/each}
+            {#if n.repair}
+              <div class="text-[11px] mt-1 {n.repair.status === 'fixed' ? 'text-[var(--green)]' : n.repair.status === 'failed' ? 'text-[var(--red)]' : 'text-[var(--amber)]'}">
+                {repairText(n.repair)}
               </div>
             {/if}
           </div>

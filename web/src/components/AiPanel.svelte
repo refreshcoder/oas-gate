@@ -121,7 +121,7 @@
       <button class="text-[var(--dim)] hover:text-[var(--text)]" onclick={onclose} aria-label="关闭">✕</button>
     </div>
     <div class="text-[11.5px] text-[var(--dim2)] mb-4">
-      OAS 自己恢复失败时（同一账号同一错误码 10 分钟内 ≥2 次），由模型从现成动作里挑一个；
+      OAS 自动修复失败后（同一原因 10 分钟内 ≥2 次），由模型基于整个 OASGate 的上下文给出判断；
       失败一律退回人工。默认「仅建议」，不会替你点。
     </div>
 
@@ -223,7 +223,7 @@
         {/if}
 
         <div class="text-[10.5px] text-[var(--dim2)]">
-          触发条件：同一（账号, 错误码）在 {st.trigger.window_s / 60} 分钟内出现 ≥{st.trigger.threshold} 次；
+          触发条件：同一错误原因在 {st.trigger.window_s / 60} 分钟内出现 ≥{st.trigger.threshold} 次；
           同一错误码两次 AI 判定至少间隔 {st.trigger.cooldown_s / 60} 分钟。
         </div>
       </div>
