@@ -33,7 +33,6 @@ from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
 import sqlite3
-import secrets
 
 app = FastAPI(title="OAS Cockpit Gateway", version="0.1.0")
 
@@ -755,12 +754,6 @@ async def health():
     else:
         checks["event_root"] = {"ok": False, "error": "OAS_EVENT_ROOT 未设置"}
 
-    # 服务 token 文件
-    try:
-        checks["service_token"] = {"ok": bool(OAS_SVC.load().get("token")),
-                                   "path": str(OAS_SVC.settings_path())}
-    except Exception as e:  # noqa: BLE001
-        checks["service_token"] = {"ok": False, "error": str(e)[:200]}
 
     # 磁盘
     try:
@@ -1585,16 +1578,11 @@ async def list_learned_templates(aid: str):
     return [x for x in UI_LEARN.list_learned(_OAS_ROOT) if x.get("acc") == aid]
 
 
-# ───────────────────────── OAS 服务托管（需 token） ─────────────────────────
+# ───────────────────────── OAS 服务托管（同源，无令牌） ─────────────────────────
 
 _SVC = OAS_SVC.load()
 
 
-def _require_service_token(x_oas_token: str | None = Header(default=None, alias="X-OAS-Token")):
-    tok = OAS_SVC.load().get("token") or ""
-    if not tok or not x_oas_token or not secrets.compare_digest(str(x_oas_token), tok):
-        raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED",
-                                                     "hint": "在面板里填访问令牌（gateway/oas-service.json 的 token）"})
 
 
 def _accounts_idle() -> bool:
@@ -1631,7 +1619,7 @@ async def oas_status():
         container = await asyncio.to_thread(OAS_SVC.container_state, cfg)
     return {"repo": repo, "container": container, "idle": _accounts_idle(),
             "settings": {"remote": cfg.get("remote") or "", "branch": cfg.get("branch") or ""},
-            "token_set": bool(cfg.get("token")), "server_url": OAS_SERVER or ""}
+            "server_url": OAS_SERVER or ""}
 
 
 @app.get("/api/oas/patches")
@@ -1751,19 +1739,6 @@ async def oas_update(payload: dict = Body(default={})):
         restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None),
         use_patches=bool(payload.get("patches")),
     )
-
-
-@app.post("/api/oas/token")
-async def oas_rotate_token():
-    cfg = OAS_SVC.load()
-    cfg["token"] = OAS_SVC._new_token()
-    OAS_SVC.save(cfg)
-    return {"ok": True, "token": cfg["token"]}
-
-
-@app.get("/api/oas/token")
-async def oas_show_token():
-    return {"token": OAS_SVC.load().get("token", "")}
 
 
 @app.get("/api/accounts/{aid}/stats")
