@@ -241,6 +241,39 @@ async def startup():
     print("[report] v2 日报定时 00:05 Asia/Shanghai", flush=True)
     asyncio.create_task(REPORT_V2.schedule_loop(lambda: list(ACCOUNTS)))
     asyncio.create_task(_oas_auto_update_loop())
+    if SUPERVISOR is not None:
+        asyncio.create_task(_oas_supervisor_watch_loop())
+
+
+async def _oas_supervisor_watch_loop():
+    """OAS server 异常退出时自动拉起；用户主动 stop 的状态不处理。"""
+    fails = 0
+    while True:
+        await asyncio.sleep(15)
+        if SUPERVISOR is None:
+            continue
+        try:
+            st = await asyncio.to_thread(SUPERVISOR.status)
+        except Exception:  # noqa: BLE001
+            continue
+        if st.get("status") != "exited":
+            fails = 0
+            continue
+        fails += 1
+        if fails > 3:
+            continue
+        delay = min(60, 5 * (2 ** (fails - 1)))
+        await asyncio.sleep(delay)
+        try:
+            ok, msg = await asyncio.to_thread(SUPERVISOR.start)
+            print(f"[oas-supervisor] auto restart #{fails}: {ok} {msg}", flush=True)
+            if ok:
+                ready = await asyncio.to_thread(SUPERVISOR.wait_ready, 30.0)
+                env_probe.reset_cache()
+                if ready:
+                    fails = 0
+        except Exception as e:  # noqa: BLE001
+            print(f"[oas-supervisor] auto restart failed: {e}", flush=True)
 
 
 def _account_serial(acc: str) -> str:

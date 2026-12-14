@@ -316,8 +316,10 @@
     <div class="text-[12.5px] text-[var(--red)]">
       读不到配置 schema：{loadError}
       <div class="text-[11px] text-[var(--dim2)] mt-1">
-        需要 gateway 以 <code class="font-mono">OAS_ROOT</code> 指向 OAS 仓库启动。
+        OAS server 暂时不可达。gateway 会自动尝试重启；也可以点「重试」再拉一次 schema。
       </div>
+      <button class="mt-2 text-[11.5px] px-2.5 py-1 rounded-md border border-[var(--line)] text-[var(--text)]"
+        onclick={load}>重试</button>
     </div>
   {:else if schema}
     <!-- 工具条 -->
