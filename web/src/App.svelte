@@ -35,7 +35,10 @@
   function route() { return routeState; }
 
   function parseHash(h:string) {
-    const parts = h.replace(/^#\/?/, '').split('/').filter(Boolean);
+    // 浏览器会把中文账号名写成 %E5...；不 decode 就会查不到账号，详情页空白。
+    const parts = h.replace(/^#\/?/, '').split('/').filter(Boolean).map((p) => {
+      try { return decodeURIComponent(p); } catch { return p; }
+    });
     if (parts[0] === 'a' && parts[1]) return { name: 'account', id: parts[1], tab: parts[2] || 'overview' };
     if (parts[0] === 'wizard') return { name: 'wizard' };
     return { name: 'wall' };
