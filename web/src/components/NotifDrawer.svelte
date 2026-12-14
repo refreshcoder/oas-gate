@@ -16,12 +16,14 @@
     onact,
     onreadall,
     onopen,
+    ontrace,
   }: {
     items: Notification[];
     onclose: () => void;
     onact: (n: Notification, actionId: string) => void;
     onreadall: () => void;
     onopen: (n: Notification) => void;
+    ontrace: (n: Notification) => void;
   } = $props();
 
   const unread = $derived(unreadCount(items));
@@ -79,6 +81,8 @@
                 {repairText(n.repair)}
               </div>
             {/if}
+            <button class="text-[10.5px] text-[var(--dim)] hover:text-[var(--text)] mt-1 underline underline-offset-2"
+              onclick={() => ontrace(n)}>处理记录</button>
           </div>
         </div>
       </div>

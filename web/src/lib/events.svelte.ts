@@ -82,6 +82,7 @@ export function createStream() {
       // history 属于「历史页」，由 HistoryPanel 自己拉，不在账号快照里
       history: prev?.history ?? [],
       issue: s.issue !== undefined ? s.issue : prev?.issue,
+      handling: s.handling !== undefined ? s.handling : prev?.handling,
     };
   }
 
@@ -169,6 +170,23 @@ export function createStream() {
           acc, code: d.code || 'UNKNOWN', channel: d.channel || '',
           status: d.status || '', at: Date.now(),
         }, ...repairEvents].slice(0, 50);
+        patchAcc(acc, a => ({
+          ...a,
+          issue: a.issue ? { ...a.issue, repair: {
+            channel: d.channel || a.issue.repair?.channel || '',
+            status: d.status || '', detail: d.detail || '', at: d.at,
+          } } : a.issue,
+        }));
+        break;
+      case 'error.handling':
+        patchAcc(acc, a => ({
+          ...a,
+          handling: {
+            active: !!d.active, stage: d.stage || '', progress: Number(d.progress || 0),
+            source: d.source || 'gateway', detail: d.detail || '',
+            channel: d.channel || '', started_at: d.started_at, updated_at: d.updated_at,
+          },
+        }));
         break;
       case 'ai.decision':
         aiDecisions = [{

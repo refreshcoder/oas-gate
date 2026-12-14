@@ -6,6 +6,17 @@ export const DISPLAY_TEXT: Record<DisplayState,string> = { ...STATE_TEXT, STANDB
 export const STATE_DOT: Record<State,string> = {IDLE:'c-idle',QUEUED:'c-queue',PREPARING:'c-queue',RUNNING:'c-run',WAITING:'c-wait',COOLDOWN:'c-wait',NEEDS_HUMAN:'c-need'};
 
 export interface LogLine { t:string; lv:string; task:string; task_label?:string; text:string; rep?:number; }
+export interface Handling {
+  active?: boolean;
+  stage?: string;
+  progress?: number;
+  source?: string;
+  detail?: string;
+  channel?: string;
+  started_at?: string;
+  updated_at?: string;
+}
+
 export interface Account {
   id:string; name:string; emu:string; state:State;
   current:{task:string;task_label?:string;step:string;progress:number;startedAt:number};
@@ -19,6 +30,7 @@ export interface Account {
   stats:{done:number;total?:number;ok:number;fail:number;dur_s?:number;avg:string};
   /** 历史页自取，不在账号快照里 */
   history:{d:string;task:string;r:string;dur:string;why?:string}[];
+  handling?: Handling | null;
   issue?:{
     code:string; title:string; desc:string; actions?:string[];
     has_screenshot?:boolean; at?:string;
@@ -26,6 +38,7 @@ export interface Account {
     domain?:string; fingerprint?:string; repeat?:number;
     /** 历史归因：上次哪个动作修好了（样本不足时不存在） */
     history_hint?:{text:string; action:string; tried:number; resolved:number; rate:number};
+    handling?: Handling | null;
   };
 }
 

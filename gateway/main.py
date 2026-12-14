@@ -21,6 +21,7 @@ from engine import issue_text
 from engine import error_policy as ERROR_POLICY
 from engine import report as REPORT
 from engine import tasks as TASKS
+from engine import error_trace as ERROR_TRACE
 from engine import report_v2 as REPORT_V2
 from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
@@ -303,6 +304,35 @@ async def _verify_repair(acc: str, fingerprint: str, before_at: str) -> tuple[bo
     return True, f"观察 {seconds}s，未再次出现相同错误"
 
 
+async def _set_handling(acc: str, fingerprint: str, stage: str, progress: float, *,
+                       source: str = "gateway", detail: str = "", active: bool = True,
+                       channel: str = "") -> None:
+    """给当前错误写一条可持久化的处理阶段，并广播给卡片/详情。"""
+    rt = _project(acc)
+    le = rt.get("last_error") or {}
+    if le.get("fingerprint") != fingerprint:
+        return
+    old = dict(le.get("handling") or {})
+    now = now_iso()
+    h = {
+        **old,
+        "active": bool(active),
+        "stage": stage,
+        "progress": max(0.0, min(1.0, float(progress))),
+        "source": source,
+        "detail": str(detail or "")[:300],
+        "channel": channel or old.get("channel") or "",
+        "started_at": old.get("started_at") or now,
+        "updated_at": now,
+    }
+    le["handling"] = h
+    rt["last_error"] = le
+    await _publish(acc, _emit_synthetic(acc, "error.handling", {
+        "code": le.get("code"), "hint": le.get("hint"),
+        "fingerprint": fingerprint, **h,
+    }))
+
+
 async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
     """按错误分级自动修复，验证后再标记 fixed。"""
     rt = _project(acc)
@@ -321,6 +351,8 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
               "at": now_iso(), "detail": ""}
     le["repair"] = repair
     rt["last_error"] = le
+    await _set_handling(acc, fingerprint, "repairing", 0.35,
+                        channel=channel, detail="正在执行自动修复")
     await _publish(acc, _emit_synthetic(acc, "error.repair", {
         "code": code, "hint": hint, "fingerprint": fingerprint,
         **repair,
@@ -343,6 +375,8 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
         if le0.get("fingerprint") == fingerprint:
             le0["repair"] = pending
             rt0["last_error"] = le0
+        await _set_handling(acc, fingerprint, "verifying", 0.75,
+                            channel=channel, detail="等待观察窗口")
         await _publish(acc, _emit_synthetic(acc, "error.repair", {
             "code": code, "hint": hint, "fingerprint": fingerprint,
             "channel": pending.get("channel"), "domain": pending.get("domain"),
@@ -354,6 +388,8 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
     if le.get("fingerprint") == fingerprint:
         le["repair"] = {**repair, "status": "fixed" if ok else "failed", "detail": detail[:300]}
         rt["last_error"] = le
+        await _set_handling(acc, fingerprint, "fixed" if ok else "failed", 1.0,
+                            channel=channel, active=False, detail=detail[:300])
         if ok:
             rt["last_repair"] = le["repair"]
             # 自动修复成功后不要继续把人挡在 NEEDS_HUMAN；让账号回到调度循环。
@@ -465,8 +501,22 @@ async def on_tap_event(acc: str, evt: dict):
         })
         if not same:
             merged.pop("repair", None)
+        domain = ERROR_POLICY.classify(code, d.get("hint") or prev.get("hint"))
+        channel = ERROR_POLICY.repair_channel(domain)
+        if channel:
+            ts = evt.get("ts") or now_iso()
+            merged["handling"] = {
+                "active": True, "stage": "detected", "progress": 0.05,
+                "source": "gateway", "detail": "检测到错误，准备处理",
+                "channel": channel, "started_at": ts, "updated_at": ts,
+            }
+        else:
+            merged.pop("handling", None)
         d["fingerprint"] = fp
         rt["last_error"] = merged
+        if channel:
+            await _set_handling(acc, fp, "detected", 0.05,
+                                channel=channel, detail="检测到错误，准备处理")
         # 先做分级自动修复；AI 只处理修复失败/重复的情况
         asyncio.create_task(_auto_repair(acc, code, d.get("hint") or "", fp))
         # AI 托管：同一原因（指纹）反复出现才触发
@@ -713,6 +763,8 @@ async def _ai_repair_action(acc: str, channel: str, fingerprint: str) -> dict:
     if le.get("fingerprint") == fingerprint:
         le["repair"] = repair
         rt["last_error"] = le
+    await _set_handling(acc, fingerprint, "ai_repairing", 0.7, source="ai",
+                        channel=channel, detail="AI 正在执行修复")
     await _publish(acc, _emit_synthetic(acc, "error.repair", {
         "code": le.get("code"), "hint": le.get("hint"),
         "fingerprint": fingerprint, **repair,
@@ -729,6 +781,8 @@ async def _ai_repair_action(acc: str, channel: str, fingerprint: str) -> dict:
             l2["repair"] = {**repair, "status": "verifying",
                             "detail": f"AI 修复后观察 {_os.environ.get('OAS_REPAIR_VERIFY_SECONDS', '30')}s"}
             r2["last_error"] = l2
+        await _set_handling(acc, fingerprint, "ai_verifying", 0.88, source="ai",
+                            channel=channel, detail="AI 修复后等待观察")
         await _publish(acc, _emit_synthetic(acc, "error.repair", {
             "code": le.get("code"), "hint": le.get("hint"),
             "fingerprint": fingerprint, "status": "verifying",
@@ -740,6 +794,9 @@ async def _ai_repair_action(acc: str, channel: str, fingerprint: str) -> dict:
         l3["repair"] = {**repair, "status": "fixed" if ok else "failed",
                         "detail": str(detail)[:300], "by": "ai"}
         r3["last_error"] = l3
+    await _set_handling(acc, fingerprint, "ai_fixed" if ok else "ai_failed", 1.0,
+                        source="ai", channel=channel, active=False,
+                        detail=str(detail)[:300])
     if ok and ACCOUNTS.get(acc, {}).get("state") == "NEEDS_HUMAN":
         prev_state = ACCOUNTS[acc]["state"]
         ACCOUNTS[acc]["state"] = "RUNNING"
@@ -785,6 +842,8 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
                         {"accounts": global_accounts, "recent_errors": global_errors})
     ctx["actions"] = AI.allowed_actions(ctx)
     ctx["fingerprint"] = evt_data.get("fingerprint") or ctx.get("fingerprint") or code
+    await _set_handling(acc, ctx["fingerprint"], "ai_deciding", 0.55,
+                        source="ai", detail="AI 正在分析错误")
     # 截图惰性加载：默认**不读盘**，只有 AI 两轮判定认为"文本不够"时才拉图。
     # 这样纯文本能解决的情况完全不产生图片成本。
     oas_root = _Path(_OAS_ROOT) if _OAS_ROOT else None
@@ -806,6 +865,7 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
         **decision.to_event_data(),
         "mode": AI.mode,
         "code": code,
+        "fingerprint": ctx.get("fingerprint") or code,
         "repeat": repeat,
         "images": decision.meta.get("images", 0),
         "stage": decision.meta.get("stage", "text"),
@@ -816,7 +876,16 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
 
     if not decision.ok:
         # 三条失败路径（超时/超额度/给不出合法动作）统一退回人工
+        await _set_handling(acc, ctx.get("fingerprint") or code, "ai_failed", 1.0,
+                            source="ai", active=False,
+                            detail=decision.error or decision.reason)
         await _ensure_needs_human(acc, f"AI 无法处理：{decision.error or decision.reason}")
+        return
+
+    if AI.mode != "auto":
+        await _set_handling(acc, ctx.get("fingerprint") or code, "ai_report", 1.0,
+                            source="ai", active=False,
+                            detail="AI 仅报告，未自动执行")
         return
 
     if AI.mode == "auto" and decision.action:
@@ -831,8 +900,12 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
                                mode=AI.mode, stage=decision.meta.get("stage", "text"),
                                images=decision.meta.get("images", 0), executed=False,
                                result=decision.reason, error="low_confidence")
+            await _set_handling(acc, ctx.get("fingerprint") or code, "ai_skipped", 1.0,
+                                source="ai", active=False,
+                                detail=f"置信度 {decision.confidence:.2f} < {min_conf:.2f}，未执行")
             await _publish(acc, _emit_synthetic(acc, "ai.skipped", {
-                "code": code, "action": decision.action,
+                "code": code, "fingerprint": ctx.get("fingerprint") or code,
+                "action": decision.action,
                 "confidence": decision.confidence,
                 "threshold": min_conf,
                 "reason": "置信度低于自动执行阈值，未执行",
@@ -851,8 +924,13 @@ async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
                                mode=AI.mode, stage=decision.meta.get("stage", "text"),
                                images=decision.meta.get("images", 0), executed=True,
                                result=json.dumps(res, ensure_ascii=False)[:800] if isinstance(res, dict) else "")
+            if decision.action not in ("adb_restart_game", "oas_restart"):
+                await _set_handling(acc, ctx.get("fingerprint") or code, "ai_done", 1.0,
+                                    source="ai", active=False,
+                                    detail=f"AI 执行：{decision.action}")
             ev = _emit_synthetic(acc, "ai.executed",
                                  {"action": decision.action,
+                                  "fingerprint": ctx.get("fingerprint") or code,
                                   "result": res if isinstance(res, dict) else None})
             await _publish(acc, ev)
         except Exception as e:  # noqa: BLE001
@@ -1534,6 +1612,18 @@ def _account_config_path(aid: str) -> _Path:
         raise HTTPException(status_code=503, detail={"code": "NO_OAS_ROOT",
                                                      "message": "未设置 OAS_ROOT", "hint": ""})
     return d / f"{aid}.json"
+
+
+@app.get("/api/accounts/{aid}/errors")
+async def account_errors(aid: str, key: str | None = None, limit: int = 50):
+    """错误处理追溯：错误、自动修复、AI 判定/执行、最终状态。"""
+    if key:
+        d = await asyncio.to_thread(ERROR_TRACE.get_error, aid, key)
+        if d is None:
+            raise HTTPException(status_code=404, detail={"code": "ERROR_NOT_FOUND"})
+        return d
+    items = await asyncio.to_thread(ERROR_TRACE.list_errors, aid, limit)
+    return {"items": items, "total": len(items)}
 
 
 @app.get("/api/tasks/catalog")

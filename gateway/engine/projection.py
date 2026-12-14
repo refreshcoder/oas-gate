@@ -246,6 +246,7 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
             "domain": le.get("domain") or "",
             "fingerprint": le.get("fingerprint") or "",
             "repeat": le.get("repeat") or 1,
+            "handling": le.get("handling") or None,
         }
     sched = (project_schedule(rt["schedule_raw"])
              if rt.get("schedule_raw") else rt.get("schedule") or [])
@@ -299,6 +300,7 @@ def snapshot_account(aid: str, a: dict, rt: dict, seq: int) -> dict:
         "next": _next_task(),
         "queue": rt["queue"],
         "issue": issue_with_hint(aid, issue),
+        "handling": le.get("handling") if le else None,
         "health": health(aid, rt, stats=today),
         # 状态迁移（最近 5 次，新的在前）
         "transitions": list(reversed((rt.get("transitions") or [])[-5:])),

@@ -6,7 +6,7 @@
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
   import { onMount } from 'svelte';
-  import { ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, ListChecks, Monitor, Pause, Play, Plus, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
+  import { AlertTriangle, ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, ListChecks, Monitor, Pause, Play, Plus, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
@@ -20,6 +20,8 @@
   import TaskDetail from './components/TaskDetail.svelte';
   import ServicePanel from './components/ServicePanel.svelte';
   import TaskManager from './components/TaskManager.svelte';
+  import HandlingBar from './components/HandlingBar.svelte';
+  import ErrorTrace from './components/ErrorTrace.svelte';
   import type { AiStatus } from './lib/types';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
@@ -481,9 +483,9 @@
     (logLv === 'ALL' || l.lv.toUpperCase() === logLv)
     && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ) || (l.task_label || '').includes(logQ))));
 
-  const SHEET_TABS = ['logs', 'history', 'config', 'tasks'] as const;
+  const SHEET_TABS = ['logs', 'history', 'config', 'tasks', 'errors'] as const;
   type SheetTab = typeof SHEET_TABS[number] | 'detail' | 'service';
-  const SHEET_TITLE: Record<string, string> = { logs: '日志', history: '历史', config: '配置', tasks: '任务', detail: '任务详情', service: 'OAS 服务' };
+  const SHEET_TITLE: Record<string, string> = { logs: '日志', history: '历史', config: '配置', tasks: '任务', errors: '故障记录', detail: '任务详情', service: 'OAS 服务' };
   let sheet = $state<SheetTab | null>(null);
   let connInfoOpen = $state(false);
   let statusInfo = $state<any>(null);
@@ -682,6 +684,7 @@
   {#if notifOpen}
     <NotifDrawer
       items={notifications}
+      ontrace={(n) => { notifOpen = false; go(`#/a/${n.acc}/errors`); }}
       onclose={() => (notifOpen = false)}
       onact={notifAct}
       onreadall={() => (notifications = markAllRead(notifications))}
@@ -714,7 +717,9 @@
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭"><X size={15} /></button>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
-        {#if sheet === 'tasks' && acc}
+        {#if sheet === 'errors' && acc}
+          <ErrorTrace aid={acc.id} onscreenshot={(span) => openScreenshot(acc.id, span)} />
+        {:else if sheet === 'tasks' && acc}
           <TaskManager aid={acc.id} onadvanced={() => openSheet('config')} />
         {:else if sheet === 'service'}
           <ServicePanel onmessage={showToast} />
@@ -813,6 +818,9 @@
         {:else if sheet === 'history'}
           <HistoryPanel aid={acc.id} task={historyTask ?? undefined} onpublish={showToast} />
         {:else}
+          {#if acc?.handling?.active}
+            <div class="mb-3"><HandlingBar handling={acc.handling} /></div>
+          {/if}
           <ConfigPanel aid={acc.id} accName={acc.name} onpublish={showToast}
             canWrite={stream.canWriteConfig} canHotload={stream.canHotload}
             writeReason={stream.envChecks?.config_write?.reason ?? ''} />
@@ -1041,6 +1049,9 @@
                   <ArrowRight size={14} />
                 </button>
               </div>
+              {#if a.handling?.active}
+                <HandlingBar handling={a.handling} compact />
+              {/if}
               <div class="min-w-0">
                 <div class="flex items-baseline gap-2 min-w-0">
                   <span class="text-[14px] font-medium truncate">{currentTitle(a)}</span>
@@ -1103,6 +1114,9 @@
               </button>
             {/if}
             <div class="flex items-center gap-1 shrink-0">
+              <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="故障记录" aria-label="故障记录" onclick={() => openSheet('errors')}>
+                <AlertTriangle size={14} />
+              </button>
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="任务（T）" aria-label="任务" onclick={() => openSheet('tasks')}>
                 <ListChecks size={14} />
               </button>
@@ -1135,6 +1149,10 @@
             {#if acc.next?.task && acc.next.task !== '—'}<span>下次 {acc.next.label ?? acc.next.task} · {acc.next.at}</span>{/if}
           </div>
         </div>
+
+        {#if acc.handling?.active}
+          <div class="mb-3"><HandlingBar handling={acc.handling} /></div>
+        {/if}
 
         {#if stream.aiDecisions.some((d) => d.acc === acc.id)}
           {@const ai = stream.aiDecisions.filter((d) => d.acc === acc.id)[0]}
