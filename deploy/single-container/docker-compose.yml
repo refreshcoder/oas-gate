@@ -38,11 +38,9 @@ services:
       gate:
         ipv4_address: 172.31.99.3
 
-    # 保留宿主机 8765（浏览器继续用 http://192.168.1.200:8765）
-    # 若本机 Docker 的 port publish 与双网络不兼容，可去掉 ports，改用
-    # http://192.168.1.208:8765（macvlan 地址）。
-    ports:
-      - "8765:8765"
+    # 不做宿主机 8765 端口映射：Docker port publish 与 br0 macvlan
+    # 双网络不兼容，统一通过容器 macvlan 地址访问：
+    #   http://192.168.1.208:8765
 
     environment:
       TZ: Asia/Shanghai
