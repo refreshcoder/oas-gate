@@ -26,6 +26,7 @@ from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
 from engine import ai_ops, ai_config
 from engine import ui_learn as UI_LEARN
 from engine import oas_service as OAS_SVC
+from engine import oas_auto_update as OAS_AUTO
 from engine.oas_supervisor import OasSupervisor
 from engine import i18n as I18N
 from engine.screens import collect_images, resolve_path, pick_images
@@ -236,6 +237,7 @@ async def startup():
     ))
     print("[report] v2 日报定时 00:05 Asia/Shanghai", flush=True)
     asyncio.create_task(REPORT_V2.schedule_loop(lambda: list(ACCOUNTS)))
+    asyncio.create_task(_oas_auto_update_loop())
 
 
 def _account_serial(acc: str) -> str:
@@ -540,6 +542,40 @@ async def _sync_states_once():
                                  {"from": cur, "to": st, "by": "gateway",
                                   "reason": "OAS 进程状态同步"})
             await _publish(aid, ev)
+
+
+async def _oas_auto_update_loop():
+    """每天在设定时间窗口内、账号空闲时自动更新 OAS + 本地补丁。"""
+    from datetime import datetime as _dt, time as _time
+    from zoneinfo import ZoneInfo
+    while True:
+        try:
+            cfg = OAS_AUTO.load_settings()
+            if cfg.get("enabled") and _OAS_ROOT:
+                tz = ZoneInfo(_os.environ.get("OAS_TZ", "Asia/Shanghai"))
+                now = _dt.now(tz)
+                hh, mm = (int(x) for x in str(cfg.get("at") or "05:20").split(":")[:2])
+                start = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                end = start.replace(hour=min(23, hh + 2))
+                last = OAS_AUTO.load_last() or {}
+                last_at = str(last.get("at") or "")
+                already = last_at[:10] == now.strftime("%Y-%m-%d")
+                if start <= now <= end and not already:
+                    if not _accounts_idle():
+                        await asyncio.sleep(300)
+                        continue
+                    res = await asyncio.to_thread(
+                        OAS_AUTO.run, root=_OAS_ROOT,
+                        remote=str(cfg.get("remote") or "upstream"),
+                        branch=str(cfg.get("branch") or "dev"),
+                        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None),
+                        health_fn=lambda: OAS_SVC.oas_healthy(OAS_SERVER, timeout=90),
+                    )
+                    print(f"[oas-auto-update] {res.get('ok')} {res.get('message') or res.get('error')}",
+                          flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"[oas-auto-update] loop error: {type(e).__name__}: {e}", flush=True)
+        await asyncio.sleep(300)
 
 
 async def _state_sync_loop():
@@ -1607,6 +1643,44 @@ async def oas_overview():
                               ("ok", "state", "base", "head", "applied", "total", "error")}
     return {"repo": repo_public, "container": container, "idle": _accounts_idle(),
             "mode": (container or {}).get("status")}
+
+
+@app.get("/api/oas/auto-update")
+async def oas_auto_update_get():
+    return {"settings": OAS_AUTO.load_settings(), "last": OAS_AUTO.load_last()}
+
+
+@app.put("/api/oas/auto-update")
+async def oas_auto_update_put(payload: dict = Body(default={})):
+    cur = OAS_AUTO.load_settings()
+    at = str(payload.get("at") or cur.get("at") or "05:20").strip()
+    import re as _re
+    if not _re.match(r"^([01]\d|2[0-3]):[0-5]\d$", at):
+        raise HTTPException(status_code=400, detail={"code": "BAD_TIME",
+                                                     "message": "时间格式应为 HH:MM"})
+    cur.update({
+        "enabled": bool(payload.get("enabled", cur.get("enabled"))),
+        "at": at,
+        "remote": str(payload.get("remote") or cur.get("remote") or "upstream").strip(),
+        "branch": str(payload.get("branch") or cur.get("branch") or "dev").strip(),
+    })
+    return {"ok": True, "settings": OAS_AUTO.save_settings(cur)}
+
+
+@app.post("/api/oas/auto-update/run")
+async def oas_auto_update_run(payload: dict = Body(default={})):
+    if not _OAS_ROOT:
+        raise HTTPException(status_code=409, detail={"code": "NO_OAS_ROOT"})
+    if not _accounts_idle() and not bool(payload.get("force")):
+        return {"ok": False, "error": "账号正在运行任务，拒绝自动更新"}
+    res = await asyncio.to_thread(
+        OAS_AUTO.run, root=_OAS_ROOT,
+        remote=str(payload.get("remote") or "upstream"),
+        branch=str(payload.get("branch") or "dev"),
+        restart_fn=(SUPERVISOR.restart if SUPERVISOR is not None else None),
+        health_fn=lambda: OAS_SVC.oas_healthy(OAS_SERVER, timeout=90),
+    )
+    return res
 
 
 @app.get("/api/oas/status")

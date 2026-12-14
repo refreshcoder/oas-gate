@@ -72,6 +72,8 @@ services:
       - /root/oas-gate/data:/data
       - /root/oas-gate/gateway/ai-settings.json:/opt/oas-gate/gateway/ai-settings.json
       - /root/oas-gate/gateway/oas-service.json:/opt/oas-gate/gateway/oas-service.json
+      # 自动更新需要把 manifest/补丁写回宿主仓库，不能只写镜像层
+      - /root/oas-gate/oas-patches:/opt/oas-gate/oas-patches:rw
       - /root/oas-gate/log:/opt/oas-gate/log
 
     healthcheck:

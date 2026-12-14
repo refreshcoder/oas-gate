@@ -24,6 +24,8 @@
   let restart = $state(true);
   let force = $state(false);
   let usePatches = $state(false);
+  let auto = $state<any>(null);
+  let autoMsg = $state('');
 
   async function call(path: string, init: RequestInit = {}) {
     const r = await fetch(`${API_BASE}${path}`, {
@@ -60,6 +62,42 @@
   function syncRemoteUrl() {
     const r = (status?.repo?.remotes || []).find((x: any) => x.name === remote);
     remoteUrl = r?.url || '';
+  }
+
+  async function loadAuto() {
+    try {
+      const r = await fetch(`${API_BASE}/api/oas/auto-update`);
+      if (r.ok) auto = await r.json();
+    } catch { /* 自动更新状态不影响手动面板 */ }
+  }
+
+  async function saveAuto() {
+    autoMsg = '';
+    try {
+      const r = await fetch(`${API_BASE}/api/oas/auto-update`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(auto?.settings || {}),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d?.detail?.message || `HTTP ${r.status}`);
+      auto = { ...(auto || {}), settings: d.settings };
+      autoMsg = '自动更新设置已保存';
+    } catch (e: any) { autoMsg = String(e?.message ?? e); }
+  }
+
+  async function runAuto() {
+    autoMsg = '正在检查上游…';
+    try {
+      const r = await fetch(`${API_BASE}/api/oas/auto-update/run`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const d = await r.json();
+      auto = { ...(auto || {}), last: d };
+      autoMsg = d.ok ? (d.message || '已更新') : (d.error || '更新失败');
+      await load();
+    } catch (e: any) { autoMsg = String(e?.message ?? e); }
   }
 
   async function run(name: string, fn: () => Promise<void>) {
@@ -182,6 +220,7 @@
   $effect(() => {
     void loadOverview();
     void load();
+    void loadAuto();
   });
 </script>
 
@@ -245,6 +284,42 @@
         <button class="text-[11.5px] px-2.5 py-1.5 rounded border border-[var(--line)]"
           disabled={!!busy} onclick={loadLogs}>{showLogs ? '刷新日志' : '查看日志'}</button>
       </div>
+    </div>
+
+    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-[12.5px] font-medium">自动更新 OAS</span>
+        <span class="text-[10px] px-1.5 py-0.5 rounded {auto?.settings?.enabled ? 'bg-[var(--green)]/15 text-[var(--green)]' : 'bg-[var(--panel2)] text-[var(--dim2)]'}">
+          {auto?.settings?.enabled ? '已启用' : '已关闭'}
+        </span>
+      </div>
+      <div class="text-[10.5px] text-[var(--dim2)] mb-2">
+        每天在设定时间窗口内更新外部源 <code class="font-mono">upstream/dev</code>，自动重新应用 oas-gate 补丁；
+        失败会回滚并保留旧版本。只在账号空闲时执行。
+      </div>
+      {#if auto?.settings}
+        <div class="flex flex-wrap items-center gap-2 text-[11.5px]">
+          <label class="flex items-center gap-1"><input type="checkbox" bind:checked={auto.settings.enabled} /> 启用</label>
+          <label class="flex items-center gap-1">时间
+            <input type="time" bind:value={auto.settings.at} class="bg-[var(--panel2)] border border-[var(--line)] rounded px-1.5 py-1" />
+          </label>
+          <label class="flex items-center gap-1">remote
+            <input bind:value={auto.settings.remote} class="w-24 bg-[var(--panel2)] border border-[var(--line)] rounded px-1.5 py-1 font-mono" />
+          </label>
+          <label class="flex items-center gap-1">branch
+            <input bind:value={auto.settings.branch} class="w-24 bg-[var(--panel2)] border border-[var(--line)] rounded px-1.5 py-1 font-mono" />
+          </label>
+          <button class="px-2 py-1 rounded border border-[var(--line)]" onclick={saveAuto}>保存设置</button>
+          <button class="px-2 py-1 rounded border border-[var(--violet)]/50 text-[var(--violet)]" onclick={runAuto}>检查并立即更新</button>
+        </div>
+      {/if}
+      {#if autoMsg}<div class="text-[10.5px] text-[var(--amber)] mt-2">{autoMsg}</div>{/if}
+      {#if auto?.last}
+        <div class="text-[10.5px] mt-2 {auto.last.ok ? 'text-[var(--green)]' : 'text-[var(--red)]'}">
+          上次：{auto.last.ok ? '成功' : '失败'} · {auto.last.message || auto.last.error || ''}
+          {#if auto.last.at}<span class="text-[var(--dim2)]"> · {auto.last.at}</span>{/if}
+        </div>
+      {/if}
     </div>
 
     {#if status.repo?.patches}
