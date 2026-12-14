@@ -412,11 +412,12 @@
       if (a) { e.preventDefault(); go(`#/a/${a.id}/overview`); return; }
     }
 
-    // L / H / C：日志、历史、配置抽屉
+    // L / H / T / C：日志、历史、任务、配置抽屉
     if (acc) {
       const k = e.key.toLowerCase();
       if (k === 'l') { e.preventDefault(); openSheet('logs'); return; }
       if (k === 'h') { e.preventDefault(); openSheet('history'); return; }
+      if (k === 't') { e.preventDefault(); openSheet('tasks'); return; }
       if (k === 'c') { e.preventDefault(); openSheet('config'); return; }
     }
 

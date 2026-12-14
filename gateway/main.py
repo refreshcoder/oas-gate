@@ -1158,7 +1158,7 @@ def _oasgate_template_path() -> _Path:
     env = _os.environ.get("OAS_TEMPLATE_FILE")
     if env:
         return _Path(env)
-    return _Path(__file__).resolve().parents[2] / "oas-templates" / "oasgate-template.json"
+    return _Path(__file__).resolve().parents[1] / "oas-templates" / "oasgate-template.json"
 
 
 def _task_key(name: str) -> str:
