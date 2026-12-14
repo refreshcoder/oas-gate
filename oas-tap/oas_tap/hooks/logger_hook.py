@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 import threading
 import time
 
@@ -22,6 +23,26 @@ _HR3 = re.compile(r"^<<<\s*(.+?)\s*>>>$")
 # OAS server 父进程日志常带 [MAVEL]/[LEVEL] 前缀；不能把 MAVEL 的
 # websocket 错误记到 LEVEL 名下。
 _ACC_PREFIX = re.compile(r"^\[([^\]]+)\]")
+_ACC_CACHE = {"at": 0.0, "root": "", "names": set()}
+
+
+def _known_account(name: str, em) -> str | None:
+    """只有 config/<name>.json 存在时，[name] 才当账号前缀。
+
+    Rich 日志里大量 [bold]/[red]/[INFO] 样式标签，不能把它们
+    当成账号，否则会凭空出现 bold 这种“配置”。
+    """
+    if not name or "/" in name or "\\" in name:
+        return None
+    try:
+        root = Path(em.log_dir).resolve().parent
+        now = time.monotonic()
+        if _ACC_CACHE["root"] != str(root) or now - _ACC_CACHE["at"] > 5:
+            names = {p.stem for p in (root / "config").glob("*.json")}
+            _ACC_CACHE.update(at=now, root=str(root), names=names)
+        return name if name in _ACC_CACHE["names"] else None
+    except Exception:
+        return None
 
 _installed = False
 _lock = threading.Lock()
@@ -63,7 +84,7 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
             em = get_emitter()
             if em.enabled and text:
                 m_acc = _ACC_PREFIX.match(text)
-                account = m_acc.group(1) if m_acc else None
+                account = _known_account(m_acc.group(1), em) if m_acc else None
                 # 设备健康信号（包名变化/黑屏/adb 超时）：先于 classify 处理，
                 # 且**不影响**该行继续作为 log 保留
                 _catch_device(text)

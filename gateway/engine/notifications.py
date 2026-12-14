@@ -19,8 +19,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
+from pathlib import Path
 import time
 from datetime import datetime, timedelta
 
@@ -53,9 +55,21 @@ def _parse_ts(s: str | None) -> datetime | None:
 
 
 def _hint_account(hint: str, fallback: str) -> str:
-    """日志里的 [账号] 前缀优先于 event.acc；中文账号名也要匹配。"""
+    """日志里的 [账号] 前缀优先于 event.acc；中文账号名也要匹配。
+
+    只接受真实存在的 config/<name>.json，避免把 Rich 的 [bold] 当账号。
+    """
     m = re.match(r"^\[([^\]]+)\]", str(hint or "").strip())
-    return m.group(1) if m else fallback
+    if not m:
+        return fallback
+    name = m.group(1)
+    root = os.environ.get("OAS_ROOT")
+    if root:
+        try:
+            return name if (Path(root) / "config" / f"{name}.json").is_file() else fallback
+        except Exception:  # noqa: BLE001
+            return fallback
+    return name
 
 
 def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool = False) -> list[dict]:

@@ -370,8 +370,22 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
         }))
 
 
+def _known_account_id(acc: str) -> bool:
+    if acc in ACCOUNTS:
+        return True
+    if not _OAS_ROOT:
+        return False
+    try:
+        return (_Path(_OAS_ROOT) / "config" / f"{acc}.json").is_file()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def on_tap_event(acc: str, evt: dict):
     """tap 产出的事件：入 DB + 广播。"""
+    # [bold]/[red] 这类 Rich 样式标签曾被误当账号；没有配置文件的一律丢弃。
+    if not _known_account_id(acc):
+        return
     seq = evt.get("seq")
     if isinstance(seq, int):
         SEQ[acc] = max(SEQ.get(acc, 0), seq)
