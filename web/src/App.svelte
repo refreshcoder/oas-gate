@@ -6,7 +6,7 @@
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
   import { onMount } from 'svelte';
-  import { ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, Monitor, Pause, Play, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
+  import { ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, ListChecks, Monitor, Pause, Play, Plus, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
@@ -19,6 +19,7 @@
   import TimelineWaterfall from './components/TimelineWaterfall.svelte';
   import TaskDetail from './components/TaskDetail.svelte';
   import ServicePanel from './components/ServicePanel.svelte';
+  import TaskManager from './components/TaskManager.svelte';
   import type { AiStatus } from './lib/types';
   import Wizard from './components/Wizard.svelte';
   import { isTypingTarget, modKey } from './lib/keys';
@@ -476,8 +477,9 @@
     (logLv === 'ALL' || l.lv.toUpperCase() === logLv)
     && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ) || (l.task_label || '').includes(logQ))));
 
-  const SHEET_TABS = ['logs', 'history', 'config'] as const;
+  const SHEET_TABS = ['logs', 'history', 'config', 'tasks'] as const;
   type SheetTab = typeof SHEET_TABS[number] | 'detail' | 'service';
+  const SHEET_TITLE: Record<string, string> = { logs: '日志', history: '历史', config: '配置', tasks: '任务', detail: '任务详情', service: 'OAS 服务' };
   let sheet = $state<SheetTab | null>(null);
   let connInfoOpen = $state(false);
   let statusInfo = $state<any>(null);
@@ -699,16 +701,18 @@
     <div
       class="fixed top-0 right-0 bottom-0 z-[55] w-[min(760px,100vw)] bg-[var(--panel)] border-l border-[var(--line2)] shadow-2xl flex flex-col"
       role="dialog"
-      aria-label={sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : sheet === 'service' ? 'OAS 服务' : '配置'}
+      aria-label={SHEET_TITLE[sheet]}
     >
       <header class="flex items-center gap-2 px-4 h-[52px] border-b border-[var(--line)] shrink-0">
-        <span class="text-[13.5px] font-semibold">{sheet === 'logs' ? '日志' : sheet === 'history' ? '历史' : sheet === 'detail' ? '任务详情' : sheet === 'service' ? 'OAS 服务' : '配置'}</span>
+        <span class="text-[13.5px] font-semibold">{SHEET_TITLE[sheet]}</span>
         <span class="text-[11.5px] text-[var(--dim2)]">{acc?.name ?? ''}</span>
         <div class="flex-1"></div>
         <button class="text-[var(--dim)] hover:text-[var(--text)] px-1" onclick={closeSheet} aria-label="关闭"><X size={15} /></button>
       </header>
       <div class="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4">
-        {#if sheet === 'service'}
+        {#if sheet === 'tasks' && acc}
+          <TaskManager aid={acc.id} onadvanced={() => openSheet('config')} />
+        {:else if sheet === 'service'}
           <ServicePanel onmessage={showToast} />
         {:else if sheet === 'logs'}
             <div class="flex items-center gap-2 mb-3 flex-wrap">
@@ -960,6 +964,10 @@
         <div class="mb-4 flex items-center justify-between">
           <h1 class="text-[19px] font-semibold">全部账号 ({accounts.length})</h1>
           <div class="flex gap-1.5">
+            <button class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--green)] text-[#0b2a1a] text-[12px] font-medium"
+              title="新增账号" onclick={() => go('#/wizard')}>
+              <Plus size={14} /> 新增账号
+            </button>
             {#if stream.canControl}
               <button class="p-1.5 rounded-lg border border-[var(--line)] bg-[var(--panel)] text-[var(--dim)] hover:text-[var(--text)] disabled:opacity-40"
                 title="全部开始" aria-label="全部开始" disabled={!stream.writable} onclick={startAll}>
@@ -1091,6 +1099,9 @@
               </button>
             {/if}
             <div class="flex items-center gap-1 shrink-0">
+              <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="任务（T）" aria-label="任务" onclick={() => openSheet('tasks')}>
+                <ListChecks size={14} />
+              </button>
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="日志（L）" aria-label="日志" onclick={() => openSheet('logs')}>
                 <ScrollText size={14} />
               </button>

@@ -20,6 +20,7 @@ from engine import env_probe
 from engine import issue_text
 from engine import error_policy as ERROR_POLICY
 from engine import report as REPORT
+from engine import tasks as TASKS
 from engine import report_v2 as REPORT_V2
 from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
@@ -1153,6 +1154,37 @@ async def _publish(acc: str, evt: dict):
     await broadcast({"type": "event", "event": evt})
 
 
+def _oasgate_template_path() -> _Path:
+    env = _os.environ.get("OAS_TEMPLATE_FILE")
+    if env:
+        return _Path(env)
+    return _Path(__file__).resolve().parents[2] / "oas-templates" / "oasgate-template.json"
+
+
+def _task_key(name: str) -> str:
+    """OAS Task 名 -> 配置 JSON 的 snake_case key。"""
+    import re as _re
+    return _re.sub(r"(?<!^)(?=[A-Z])", "_", str(name)).lower()
+
+
+def _apply_routine_to_config(data: dict, routine_id: str, routine_tasks: list[str]) -> list[str]:
+    """只启用方案内任务，并重置 next_run；其余任务禁用但保留字段。"""
+    from datetime import datetime as _dt
+    now = _dt.now().strftime("%Y-%m-%d %H:%M:%S")
+    wanted = {_task_key(x) for x in routine_tasks}
+    changed = []
+    for task, val in data.items():
+        if not isinstance(val, dict) or not isinstance(val.get("scheduler"), dict):
+            continue
+        sched = val["scheduler"]
+        enabled = task in wanted or task == "restart"
+        if sched.get("enable") != enabled:
+            changed.append(task)
+        sched["enable"] = enabled
+        sched["next_run"] = now if enabled else "2023-01-01 00:00:00"
+    return changed
+
+
 @app.post("/api/accounts")
 async def create_account(payload: dict = Body(default={})):
     """新建账号（向导用）。写一份 OAS 配置，并向 ACCOUNTS 登记。"""
@@ -1169,28 +1201,61 @@ async def create_account(payload: dict = Body(default={})):
             "code": "EXISTS", "message": f"账号 {aid} 已存在", "hint": "换个名字"})
 
     emu = payload.get("emulator") or {}
-    serial = emu.get("serial") or "127.0.0.1:16384"
+    serial = str(emu.get("serial") or "127.0.0.1:16384").strip()
+    routine_id = str(payload.get("routine") or "daily-basic").strip()
+    routine = next((r for r in ROUTINES if r["id"] == routine_id), None)
+    if routine is None:
+        raise HTTPException(status_code=400, detail={
+            "code": "BAD_ROUTINE", "message": f"未知任务方案：{routine_id}", "hint": ""})
 
-    created_file = None
-    if _OAS_ROOT:
-        tpl = _Path(_OAS_ROOT) / "config" / "template.json"
-        dst = _Path(_OAS_ROOT) / "config" / f"{aid}.json"
-        try:
-            if tpl.exists() and not dst.exists():
-                data = json.loads(tpl.read_text(encoding="utf-8"))
-                data["config_name"] = aid
-                data.setdefault("script", {}).setdefault("emulator", {})["serial"] = serial
-                dst.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-                created_file = str(dst)
-        except Exception as e:  # noqa: BLE001
-            raise HTTPException(status_code=500, detail={
-                "code": "WRITE_FAILED", "message": f"写配置文件失败：{e}", "hint": ""})
+    if not _OAS_ROOT:
+        raise HTTPException(status_code=409, detail={"code": "NO_OAS_ROOT",
+                                                     "message": "未设置 OAS_ROOT"})
+    tpl = _oasgate_template_path()
+    dst = _Path(_OAS_ROOT) / "config" / f"{aid}.json"
+    if dst.exists():
+        raise HTTPException(status_code=409, detail={"code": "CONFIG_EXISTS",
+                                                     "message": f"配置文件已存在：{dst.name}"})
+    if not tpl.is_file():
+        raise HTTPException(status_code=500, detail={
+            "code": "TEMPLATE_MISSING", "message": f"模板不存在：{tpl}",
+            "hint": "从 MAVEL 生成 oas-templates/oasgate-template.json"})
+    try:
+        data = json.loads(tpl.read_text(encoding="utf-8"))
+        data["config_name"] = aid
+        data["running_task"] = ""
+        script = data.setdefault("script", {})
+        script.setdefault("device", {})["serial"] = serial
+        script.setdefault("error", {})["notify_config"] = ""
+        script["error"]["notify_enable"] = False
+        # 模板里已脱敏；这里再做一次防御，避免未来模板回退带出 key。
+        if isinstance(data.get("global_game"), dict):
+            tf = data["global_game"].get("team_flow")
+            if isinstance(tf, dict):
+                tf["enable"] = False
+                for k in ("username", "password", "broker", "ca"):
+                    if k in tf:
+                        tf[k] = ""
+        changed = _apply_routine_to_config(data, routine_id, list(routine["tasks"]))
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(dst)
+        created_file = str(dst)
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail={
+            "code": "WRITE_FAILED", "message": f"写配置文件失败：{e}", "hint": ""})
 
-    ACCOUNTS[aid] = {"id": aid, "name": name, "emu": emu.get("kind") or "—", "state": "IDLE"}
+    ACCOUNTS[aid] = {"id": aid, "name": name, "emu": emu.get("kind") or "—",
+                     "state": "IDLE", "serial": serial}
     evt = _emit_synthetic(aid, "state.changed",
                           {"from": None, "to": "IDLE", "by": "user", "reason": "通过向导创建"})
     await _publish(aid, evt)
-    return {"id": aid, "name": name, "config_file": created_file}
+    return {"id": aid, "name": name, "config_file": created_file,
+            "routine": routine_id, "enabled_tasks": changed,
+            "started": False}
 
 
 async def _audit_control(acc: str, action: str, request: Request | None, **extra):
@@ -1447,6 +1512,74 @@ def _account_config_path(aid: str) -> _Path:
         raise HTTPException(status_code=503, detail={"code": "NO_OAS_ROOT",
                                                      "message": "未设置 OAS_ROOT", "hint": ""})
     return d / f"{aid}.json"
+
+
+@app.get("/api/tasks/catalog")
+async def task_catalog():
+    return {"tasks": TASKS.catalog()}
+
+
+@app.get("/api/accounts/{aid}/tasks")
+async def get_account_tasks(aid: str):
+    if not _OAS_ROOT:
+        raise HTTPException(status_code=409, detail={"code": "NO_OAS_ROOT"})
+    try:
+        return {"tasks": await asyncio.to_thread(TASKS.list_tasks, _OAS_ROOT, aid)}
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail={"code": "TASK_READ_FAILED",
+                                                     "message": str(e)})
+
+
+@app.patch("/api/accounts/{aid}/tasks/{task}")
+async def patch_account_task(aid: str, task: str, payload: dict = Body(default={})):
+    """任务中心只写 scheduler.enable / scheduler.next_run。"""
+    if not _OAS_ROOT:
+        raise HTTPException(status_code=409, detail={"code": "NO_OAS_ROOT"})
+    meta = TASKS.task_meta(task)
+    if meta is None:
+        raise HTTPException(status_code=400, detail={"code": "TASK_UNSUPPORTED",
+                                                     "message": f"任务中心暂不支持 {task}"})
+    enabled = payload.get("enabled")
+    next_run = payload.get("next_run")
+    if enabled is None and next_run is None:
+        raise HTTPException(status_code=400, detail={"code": "EMPTY_PAYLOAD"})
+    values = {}
+    if enabled is not None:
+        values[("enable", bool(enabled))] = True
+    if next_run is not None:
+        try:
+            TASKS.validate_next_run(str(next_run))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail={"code": "BAD_TIME", "message": str(e)})
+        values[("next_run", str(next_run))] = True
+    if OAS_SERVER:
+        def apply():
+            ok, args = fetch_args(OAS_SERVER, aid, task)
+            if not ok or not isinstance(args, dict):
+                raise RuntimeError(f"读不到 {task} 的配置模型")
+            for (arg, val) in values:
+                item = _find_arg(args, "scheduler", arg)
+                if item is None:
+                    raise RuntimeError(f"OAS 配置模型缺少 scheduler.{arg}")
+                ok2, msg = set_arg(OAS_SERVER, aid, task, "scheduler", arg, val,
+                                    types=item.get("type") or "string")
+                if not ok2:
+                    raise RuntimeError(msg)
+        try:
+            await asyncio.to_thread(apply)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=422, detail={"code": "HOTLOAD_REJECTED",
+                                                         "message": str(e)})
+    else:
+        try:
+            await asyncio.to_thread(TASKS.patch_file, _OAS_ROOT, aid, task,
+                                    enabled=bool(enabled) if enabled is not None else None,
+                                    next_run=str(next_run) if next_run is not None else None)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(status_code=422, detail={"code": "WRITE_FAILED",
+                                                         "message": str(e)})
+    return {"ok": True, "task": task,
+            "tasks": await asyncio.to_thread(TASKS.list_tasks, _OAS_ROOT, aid)}
 
 
 @app.get("/api/accounts/{aid}/config")

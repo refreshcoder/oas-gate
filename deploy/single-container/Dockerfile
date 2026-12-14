@@ -33,6 +33,7 @@ WORKDIR /opt/oas-gate
 COPY gateway /opt/oas-gate/gateway
 COPY web/dist /opt/oas-gate/web/dist
 COPY oas-patches /opt/oas-gate/oas-patches
+COPY oas-templates /opt/oas-gate/oas-templates
 COPY oas-tap /opt/oas-tap
 
 # gateway 独立 venv：OAS 的依赖和 gateway 的依赖互不污染
