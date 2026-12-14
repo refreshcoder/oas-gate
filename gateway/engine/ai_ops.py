@@ -54,7 +54,9 @@ class Quota:
     _used: dict[str, dict[str, int]] = field(default_factory=dict)
 
     def _key(self, acc: str, now: float) -> tuple[str, str]:
-        return acc, time.strftime("%Y-%m-%d", time.localtime(now))
+        # AI 托管是 OASGate 全局能力：不再按账号/配置各算一份额度。
+        # 保留 acc 参数是为了兼容调用方，实际落到同一个全局桶。
+        return "__global__", time.strftime("%Y-%m-%d", time.localtime(now))
 
     def remaining(self, acc: str, now: float | None = None) -> int:
         now = now if now is not None else time.time()

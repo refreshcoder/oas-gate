@@ -69,8 +69,8 @@ def test_quota_limit():
     assert q.consume("a", 1000.0)
     assert not q.consume("a", 1000.0)
     assert q.remaining("a", 1000.0) == 0
-    # 不同账号独立
-    assert q.consume("b", 1000.0)
+    # AI 额度是 OASGate 全局共享，不再按账号独立
+    assert not q.consume("b", 1000.0)
 
 
 def test_failure_record_window():

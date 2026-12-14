@@ -192,7 +192,7 @@
             <input class="w-full bg-[var(--panel2)] border border-[var(--line)] rounded-md px-2 py-1.5 text-[12.5px] font-mono" bind:value={model} />
           </label>
           <label class="rounded-[var(--r)] border border-[var(--line)] p-3 block">
-            <div class="text-[12px] mb-1.5">每日额度（每账号）</div>
+            <div class="text-[12px] mb-1.5">每日额度（全局）</div>
             <input type="number" min="1" max="500" class="w-full bg-[var(--panel2)] border border-[var(--line)] rounded-md px-2 py-1.5 text-[12.5px] font-mono" bind:value={limit} />
           </label>
         </div>
@@ -204,10 +204,10 @@
 
         {#if st.accounts.length || st.ignored_accounts}
           <div class="rounded-[var(--r)] border border-[var(--line)] p-3">
-            <div class="text-[12px] mb-2">今日额度（按账号，跨天自动重置）</div>
+            <div class="text-[12px] mb-2">今日额度（OASGate 全局，跨天自动重置）</div>
             {#if st.ignored_accounts}
               <div class="text-[10.5px] text-[var(--dim2)] mb-1.5">
-                未启动 {st.ignored_accounts} 个账号（忽略组）不参与 AI 托管，也不显示额度。
+                未启动 {st.ignored_accounts} 个账号不参与触发，但 AI 仍可读取全局上下文；额度为 OASGate 共享。
               </div>
             {/if}
             {#each st.accounts as a}

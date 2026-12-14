@@ -817,12 +817,11 @@ async def get_ai():
     accounts = []
     ignored = 0
     for aid, a in ACCOUNTS.items():
-        # 未启动（忽略组）的账号不进入托管，也不占额度列表
         if (a.get("state") or "IDLE") == "IDLE":
             ignored += 1
-            continue
-        used = AI.quota.used(aid)
-        accounts.append({"id": aid, "used": used,
+    used = AI.quota.used("__global__")
+    if ACCOUNTS:
+        accounts.append({"id": "全局", "used": used,
                          "remaining": max(0, limit - used)})
     return {
         **ai_config.public(cfg),
