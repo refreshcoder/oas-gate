@@ -1622,7 +1622,31 @@ _SVC = OAS_SVC.load()
 
 
 def _accounts_idle() -> bool:
-    return not any((a.get("state") in ("RUNNING", "PREPARING")) for a in ACCOUNTS.values())
+    """真正空闲才允许更新/重启。
+
+    state=RUNNING 只代表 OAS 脚本进程还活着；「待命/等待下一次调度」也是
+    RUNNING，但 current.task 为空。旧逻辑把所有 RUNNING 都当忙，导致
+    待命账号永远无法手动更新/自动更新。
+    """
+    for aid, a in ACCOUNTS.items():
+        state = a.get("state") or "IDLE"
+        if state in ("PREPARING", "QUEUED"):
+            return False
+        if state != "RUNNING":
+            continue
+        rt = _project(aid)
+        cur = rt.get("current") or {}
+        task = str(cur.get("task") or "").strip()
+        if task and task != "—":
+            return False
+        raw = rt.get("schedule_raw")
+        if raw:
+            try:
+                if any(str(b.get("st")) == "running" for b in projection.project_schedule(raw)):
+                    return False
+            except Exception:  # noqa: BLE001
+                pass
+    return True
 
 
 @app.get("/api/oas/overview")
