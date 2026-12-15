@@ -11,7 +11,6 @@ import sqlite3
 from typing import Any
 
 from engine.ai_redact import redact
-from engine.notifications import _hint_account
 from engine.issue_text import title as issue_title
 from engine.store import DB
 
@@ -19,6 +18,7 @@ TYPES = ("error", "error.repair", "error.handling", "ai.decision",
          "ai.executed", "ai.skipped", "state.changed", "task.started", "task.finished")
 # 同一 fingerprint 的连续报错算一次故障；隔了这么久再报算新 episode。
 EPISODE_GAP_S = 10 * 60
+GLOBAL_ACC = "__oas__"
 
 
 def _rows(limit: int = 8000) -> list[dict]:
@@ -40,6 +40,7 @@ def _rows(limit: int = 8000) -> list[dict]:
             continue
         out.append({"seq": r["seq"], "ts": r["ts"], "type": r["type"],
                     "acc": ev.get("acc") or "unknown",
+                    "origin": ev.get("origin") or "legacy",
                     "account_source": ev.get("account_source") or "legacy",
                     "data": ev.get("data") or {}})
     return out
@@ -141,12 +142,19 @@ def _ts_gap(a: str, b: str) -> float:
 def list_errors(acc: str, limit: int = 50) -> list[dict]:
     by_key: dict[tuple[str, str], list[dict]] = {}
     for e in _rows():
+        origin = e.get("origin") or "legacy"
+        if acc == GLOBAL_ACC:
+            # 父进程没有账号身份：只进全局流。历史事件没有 origin，也放这里，
+            # 不再根据 [MAVEL] / 正文 / argv 猜配置。
+            if origin not in ("global", "legacy"):
+                continue
+            eff = GLOBAL_ACC
+        else:
+            # 账号错误只信 process 来源；request 为 Phase 4 预留。
+            if origin != "process" or e.get("acc") != acc:
+                continue
+            eff = acc
         d = e["data"]
-        hint = str(d.get("hint") or "")
-        # 前缀只作为父进程日志的线索；没有前缀时保留原 acc，但标记来源。
-        eff = _hint_account(hint, e["acc"])
-        if eff != acc:
-            continue
         fp = str(d.get("fingerprint") or d.get("code") or "unknown")
         by_key.setdefault((eff, fp), []).append(e)
 
@@ -166,7 +174,6 @@ def list_errors(acc: str, limit: int = 50) -> list[dict]:
                               if e["type"] in ("ai.decision", "ai.executed")
                               and e["data"].get("action")), "")
             hint = str(last["data"].get("hint") or first["data"].get("hint") or "")
-            source = _source(first, hint, eff)
             items.append({
                 "key": f"{eff}:{fp}@{first['ts']}",
                 "acc": eff,
@@ -180,22 +187,13 @@ def list_errors(acc: str, limit: int = 50) -> list[dict]:
                 "last_at": episode[-1]["ts"],
                 "channel": channel,
                 "ai_action": ai_action,
-                "source": source,
+                "source": "global" if eff == GLOBAL_ACC else "process",
                 "has_screenshot": bool(screen),
                 "screen_dir": screen,
                 "timeline": _timeline(episode)[-200:],
             })
     items.sort(key=lambda x: str(x.get("last_at") or ""), reverse=True)
     return items[:max(1, min(200, int(limit)))]
-
-
-def _source(event: dict, hint: str, effective: str) -> str:
-    text = str(hint or "").strip()
-    if re.match(r"^\[[^\]]+\]", text):
-        return "prefix"
-    if effective != event.get("acc"):
-        return "text"
-    return str(event.get("account_source") or "legacy")
 
 def get_error(acc: str, key: str) -> dict | None:
     return next((x for x in list_errors(acc, limit=200) if x["key"] == key), None)

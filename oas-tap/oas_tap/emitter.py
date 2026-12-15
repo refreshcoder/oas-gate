@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 V = 1
+GLOBAL_ACC = "__oas__"
 
 _IS_WIN = os.name == "nt"
 if _IS_WIN:
@@ -191,18 +192,28 @@ class Emitter:
     # ---------- 事件 ----------
     def emit(self, type_: str, data: dict | None = None, *, span: str | None = None,
              parent: str | None = None, run: str | None = None,
-             account: str | None = None, account_source: str | None = None) -> dict | None:
+             account: str | None = None, account_source: str | None = None,
+             origin: str | None = None) -> dict | None:
         if not self.enabled:
             return None
-        # OAS server 的父进程日志会夹带 [MAVEL] websocket error 这类
-        # 跨账号消息。不能按 server 当前 argv 账号记账，改写到消息前缀账号。
+        if origin is None:
+            origin = "process" if self.account_source in ("process", "explicit") else "global"
+        # 父进程没有账号身份：所有父进程事件进入独立 global 流，绝不猜配置。
+        if origin == "global" and self.account != GLOBAL_ACC:
+            aux = self._aux.get(GLOBAL_ACC)
+            if aux is None:
+                aux = Emitter(self.log_dir, account=GLOBAL_ACC, run=self.run_id, enabled=True)
+                self._aux[GLOBAL_ACC] = aux
+            return aux.emit(type_, data, span=span, parent=parent, run=run,
+                            account=GLOBAL_ACC, account_source="global", origin="global")
+        # 兼容显式账号覆盖（目前只用于内部调用）；不再是日志前缀推断。
         if account and account != self.account:
             aux = self._aux.get(account)
             if aux is None:
                 aux = Emitter(self.log_dir, account=account, run=self.run_id, enabled=True)
                 self._aux[account] = aux
             return aux.emit(type_, data, span=span, parent=parent, run=run,
-                            account_source=account_source or "prefix")
+                            account_source=account_source or "explicit", origin=origin)
         try:
             self._adopt_process()
             self._setup()
@@ -210,6 +221,7 @@ class Emitter:
             evt = {
                 "v": V, "seq": seq, "ts": _now_iso(), "acc": self.account,
                 "account_source": account_source or self.account_source,
+                "origin": origin,
                 "run": run if run is not None else self.run_id,
                 "type": type_, "span": span, "parent": parent, "data": data or {},
             }

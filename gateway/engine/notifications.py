@@ -19,15 +19,12 @@
 from __future__ import annotations
 
 import json
-import os
-import re
 import sqlite3
-import time
-from pathlib import Path
 import time
 from datetime import datetime, timedelta
 
 from engine.store import DB
+from engine import account_flags
 
 AGG_WINDOW_HOURS = 24
 
@@ -55,50 +52,6 @@ def _parse_ts(s: str | None) -> datetime | None:
         return None
 
 
-_KNOWN_CACHE: dict[str, tuple[float, set[str]]] = {}
-
-
-def _known_accounts() -> set[str]:
-    root = os.environ.get("OAS_ROOT")
-    if not root:
-        return set()
-    try:
-        cfg = Path(root) / "config"
-        key = str(cfg)
-        now = time.time()
-        cached = _KNOWN_CACHE.get(key)
-        if cached and now - cached[0] < 5:
-            return cached[1]
-        names = {p.stem for p in cfg.glob("*.json")}
-        _KNOWN_CACHE[key] = (now, names)
-        return names
-    except Exception:  # noqa: BLE001
-        return set()
-
-
-def _hint_account(hint: str, fallback: str) -> str:
-    """从日志文本推断账号，但只接受真实 config 名。
-
-    1. 行首 [MAVEL] 前缀；
-    2. 行内出现已知账号名，例如 "Script MAVEL subprocess terminate failed"；
-    3. 都不行才保留 event.acc（调用方标为低置信）。
-    Rich 的 [bold]/[red] 不是账号，永远不采信。
-    """
-    text = str(hint or "").strip()
-    known = _known_accounts()
-    m = re.match(r"^\[([^\]]+)\]", text)
-    if m:
-        name = m.group(1)
-        if not known or name in known:
-            return name
-    for name in sorted(known, key=len, reverse=True):
-        if not name:
-            continue
-        if re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", text):
-            return name
-    return fallback
-
-
 def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool = False) -> list[dict]:
     """按（账号, 错误码）聚合近 N 小时的错误事件。"""
     ensure_schema()
@@ -115,16 +68,18 @@ def list_notifications(*, hours: int = AGG_WINDOW_HOURS, include_dismissed: bool
     }
     con.close()
 
+    paused = account_flags.paused_accounts()
     agg: dict[tuple[str, str], dict] = {}
     for r in rows:
         evt = json.loads(r["payload"])
+        # 只收账号进程产生的错误；父进程/历史事件进入 OAS 全局流，不进通知。
+        if evt.get("origin") != "process":
+            continue
         d = evt.get("data") or {}
         code = d.get("code") or "UNKNOWN"
-        # OAS server 父进程的 [MAVEL] websocket error 曾被打成当前账号
-        # LEVEL；历史事件也按前缀纠正，避免“LEVEL 卡住，正文却是 MAVEL”。
-        hint = str(d.get("hint") or "")
-        acc = _hint_account(hint, r["acc"])
-        d["_acc_effective"] = acc
+        acc = r["acc"]
+        if acc in paused:
+            continue
         key = (acc, code)
         e = agg.get(key)
         if r["type"] == "error.repair":

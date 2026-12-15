@@ -19,6 +19,7 @@ export interface Handling {
 
 export interface Account {
   id:string; name:string; emu:string; state:State;
+  interaction_paused?: boolean;
   current:{task:string;task_label?:string;step:string;progress:number;startedAt:number};
   queue:{task:string;eta:string}[];
   next:{task:string;label?:string;at:string};

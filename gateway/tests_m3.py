@@ -5,6 +5,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import engine.notifications as N
 import engine.store as S
+import engine.account_flags as F
 
 
 def _fresh_db(tmp: Path):
@@ -12,6 +13,7 @@ def _fresh_db(tmp: Path):
     old = S.DB
     S.DB = str(tmp / "t.db")
     N.DB = S.DB
+    F.DB = S.DB
     return old
 
 
@@ -26,7 +28,7 @@ def test_notif_aggregates_by_acc_and_code():
             for i in range(3):
                 con.execute("INSERT INTO events(acc,seq,ts,type,payload) VALUES(?,?,?,?,?)",
                             ("a1", i, now, "error",
-                             json.dumps({"data": {"code": "NETWORK", "hint": f"h{i}"}})))
+                             json.dumps({"origin": "process", "data": {"code": "NETWORK", "hint": f"h{i}"}})))
             con.commit(); con.close()
             items = N.list_notifications()
             assert len(items) == 1, items
@@ -35,7 +37,7 @@ def test_notif_aggregates_by_acc_and_code():
             # hint 取最新
             assert items[0]["hint"] == "h2"
         finally:
-            S.DB = old; N.DB = old
+            S.DB = old; N.DB = old; F.DB = old
 
 
 def test_different_accounts_not_merged():
@@ -48,11 +50,11 @@ def test_different_accounts_not_merged():
             con = sqlite3.connect(S.DB)
             for acc in ("a1", "a2"):
                 con.execute("INSERT INTO events(acc,seq,ts,type,payload) VALUES(?,?,?,?,?)",
-                            (acc, 1, now, "error", json.dumps({"data": {"code": "NETWORK"}})))
+                            (acc, 1, now, "error", json.dumps({"origin": "process", "data": {"code": "NETWORK"}})))
             con.commit(); con.close()
             assert len(N.list_notifications()) == 2
         finally:
-            S.DB = old; N.DB = old
+            S.DB = old; N.DB = old; F.DB = old
 
 
 def test_mark_read_persists():
@@ -64,7 +66,7 @@ def test_mark_read_persists():
             now = __import__("datetime").datetime.now().astimezone().isoformat()
             con = sqlite3.connect(S.DB)
             con.execute("INSERT INTO events(acc,seq,ts,type,payload) VALUES(?,?,?,?,?)",
-                        ("a1", 1, now, "error", json.dumps({"data": {"code": "NETWORK"}})))
+                        ("a1", 1, now, "error", json.dumps({"origin": "process", "data": {"code": "NETWORK"}})))
             con.commit(); con.close()
             assert N.unread_count() == 1
             assert N.mark_read(["a1:NETWORK"]) == 1
@@ -72,7 +74,7 @@ def test_mark_read_persists():
             # 再查一次仍是已读（持久化，不是内存）
             assert N.list_notifications()[0]["read"] is True
         finally:
-            S.DB = old; N.DB = old
+            S.DB = old; N.DB = old; F.DB = old
 
 
 def test_dismiss_hides():
@@ -84,13 +86,13 @@ def test_dismiss_hides():
             now = __import__("datetime").datetime.now().astimezone().isoformat()
             con = sqlite3.connect(S.DB)
             con.execute("INSERT INTO events(acc,seq,ts,type,payload) VALUES(?,?,?,?,?)",
-                        ("a1", 1, now, "error", json.dumps({"data": {"code": "X"}})))
+                        ("a1", 1, now, "error", json.dumps({"origin": "process", "data": {"code": "X"}})))
             con.commit(); con.close()
             N.dismiss(["a1:X"])
             assert N.list_notifications() == []
             assert len(N.list_notifications(include_dismissed=True)) == 1
         finally:
-            S.DB = old; N.DB = old
+            S.DB = old; N.DB = old; F.DB = old
 
 
 def test_has_screenshot_flag():
@@ -103,11 +105,11 @@ def test_has_screenshot_flag():
             con = sqlite3.connect(S.DB)
             con.execute("INSERT INTO events(acc,seq,ts,type,payload) VALUES(?,?,?,?,?)",
                         ("a1", 1, now, "error",
-                         json.dumps({"data": {"code": "X", "screen_dir": "/a/b"}})))
+                         json.dumps({"origin": "process", "data": {"code": "X", "screen_dir": "/a/b"}})))
             con.commit(); con.close()
             assert N.list_notifications()[0]["has_screenshot"] is True
         finally:
-            S.DB = old; N.DB = old
+            S.DB = old; N.DB = old; F.DB = old
 
 
 def test_routines_shape():

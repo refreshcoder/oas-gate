@@ -6,7 +6,7 @@
   import { createStream } from './lib/events.svelte';
   import { commands, API_BASE } from './lib/commands';
   import { onMount } from 'svelte';
-  import { AlertTriangle, ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, ListChecks, Monitor, Pause, Play, Plus, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
+  import { AlertTriangle, ArrowRight, Bell, ChevronDown, ChevronRight, History, Link2, ListChecks, Monitor, Pause, PauseCircle, Play, PlayCircle, Plus, ScrollText, SlidersHorizontal, X } from '@lucide/svelte';
   import CommandPalette, { type Cmd } from './components/CommandPalette.svelte';
   import NotifDrawer from './components/NotifDrawer.svelte';
   import ShortcutSheet from './components/ShortcutSheet.svelte';
@@ -110,6 +110,19 @@
       return;
     }
     showToast(`${name} 停止中…`);
+  }
+
+  async function toggleInteraction(a: Account) {
+    const paused = !a.interaction_paused;
+    try {
+      const r = await fetch(`${API_BASE}/api/accounts/${encodeURIComponent(a.id)}/interaction`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d?.detail?.message || `HTTP ${r.status}`);
+      showToast(paused ? `${a.name} 已暂停 OASGate 交互` : `${a.name} 已恢复 OASGate 交互`);
+    } catch (e: any) { showToast(`切换交互状态失败：${e?.message ?? e}`); }
   }
 
   async function runAction(id: string, name: string, act: string, label: string) {
@@ -1046,6 +1059,11 @@
                   <button class="inline-flex items-center px-1.5 py-0.5 rounded bg-[var(--panel2)] shrink-0" title="点击查看状态详情"
                     onclick={(e) => { e.stopPropagation(); openStatusInfo(a); }}><StatusIcon state={displayState(a)} size={11} /></button>
                 </div>
+                <button class="text-[var(--dim2)] hover:text-[var(--text)] shrink-0 p-0.5" title={a.interaction_paused ? '恢复交互' : '暂停交互'}
+                  aria-label={a.interaction_paused ? '恢复交互' : '暂停交互'}
+                  onclick={(e) => { e.stopPropagation(); void toggleInteraction(a); }}>
+                  {#if a.interaction_paused}<PlayCircle size={14} class="text-[var(--amber)]" />{:else}<PauseCircle size={14} />{/if}
+                </button>
                 <button class="text-[var(--dim2)] hover:text-[var(--text)] shrink-0 p-0.5" title={`打开 ${a.name}`} aria-label={`打开 ${a.name}`}
                   onclick={() => go('#/a/'+a.id+'/overview')}>
                   <ArrowRight size={14} />
@@ -1116,6 +1134,9 @@
               </button>
             {/if}
             <div class="flex items-center gap-1 shrink-0">
+              <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] {acc.interaction_paused ? 'text-[var(--amber)]' : 'text-[var(--dim)]'} hover:text-[var(--text)]" title={acc.interaction_paused ? '恢复交互' : '暂停交互'} aria-label={acc.interaction_paused ? '恢复交互' : '暂停交互'} onclick={() => toggleInteraction(acc)}>
+                {#if acc.interaction_paused}<PlayCircle size={14} />{:else}<PauseCircle size={14} />{/if}
+              </button>
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="故障记录" aria-label="故障记录" onclick={() => openSheet('errors')}>
                 <AlertTriangle size={14} />
               </button>
@@ -1135,6 +1156,7 @@
           </div>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-[var(--dim2)]">
             <span>{acc.emu && acc.emu !== '—' ? acc.emu : '未配置设备'}</span>
+            {#if acc.interaction_paused}<span class="text-[var(--amber)]">已暂停 OASGate 交互</span>{/if}
             {#each (acc.health ?? []).slice(0, 2) as h, i}
                 <span class="inline-flex items-center {h[2] === 'ok' ? 'text-[var(--green)]' : h[2] === 'warn' ? 'text-[var(--amber)]' : h[2] === 'fail' ? 'text-[var(--red)]' : 'text-[var(--dim2)]'}"
                   title={`${h[0]}：${h[1]}${h[2] === 'dim' ? '（暂无数据）' : ''}`} aria-label={`${h[0]}：${h[1]}`}>

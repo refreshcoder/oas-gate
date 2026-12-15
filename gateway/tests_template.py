@@ -20,9 +20,9 @@ def test_template_is_sanitized():
     assert d["find_jade"]["find_jade_config"]["sup_account_count"] >= 1
 
 
-def test_unicode_account_prefix():
-    # 通知聚合里 [小号1] 这类中文前缀也必须能纠正账号归属
-    assert "小号1" == notifications._hint_account("[小号1] websocket error", "LEVEL")
+def test_no_text_account_inference():
+    # 新协议不再从日志文本/前缀推断账号；账号只由 origin/process 携带。
+    assert not hasattr(notifications, "_hint_account")
 
 
 if __name__ == "__main__":

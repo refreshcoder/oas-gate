@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 import threading
 import time
 
@@ -22,54 +21,6 @@ from ..parsers.steps import StepTracker
 _HR3 = re.compile(r"^<<<\s*(.+?)\s*>>>$")
 # OAS server 父进程日志常带 [MAVEL]/[LEVEL] 前缀；不能把 MAVEL 的
 # websocket 错误记到 LEVEL 名下。
-_ACC_PREFIX = re.compile(r"^\[([^\]]+)\]")
-_ACC_CACHE = {"at": 0.0, "root": "", "names": set()}
-
-
-def _known_account(name: str, em) -> str | None:
-    """只有 config/<name>.json 存在时，[name] 才当账号前缀。
-
-    Rich 日志里大量 [bold]/[red]/[INFO] 样式标签，不能把它们
-    当成账号，否则会凭空出现 bold 这种“配置”。
-    """
-    if not name or "/" in name or "\\" in name:
-        return None
-    try:
-        root = Path(em.log_dir).resolve().parent
-        now = time.monotonic()
-        if _ACC_CACHE["root"] != str(root) or now - _ACC_CACHE["at"] > 5:
-            names = {p.stem for p in (root / "config").glob("*.json")}
-            _ACC_CACHE.update(at=now, root=str(root), names=names)
-        return name if name in _ACC_CACHE["names"] else None
-    except Exception:
-        return None
-
-_installed = False
-_lock = threading.Lock()
-_orig_log = logging.Logger._log
-
-
-def _format(msg, args) -> str:
-    try:
-        if args:
-            return msg % args if isinstance(msg, str) else str(msg)
-        return str(msg)
-    except Exception:
-        # rich/自定义对象的 __str__ 可能炸，绝不外抛
-        try:
-            return str(msg)
-        except Exception:
-            return "<unprintable>"
-
-
-# 设备信号节流：黑屏告警在故障时能 5 秒刷 20 多条，必须限流，
-# 否则一次息屏就能把事件流灌满。
-DEV_WARN_MIN_INTERVAL = 60.0
-_dev = {"last_pkg": None, "last_black": 0.0, "last_adb": 0.0,
-        # 累计计数交给 gateway 判断"最近 N 分钟有没有异常"，
-        # tap 只报"又发生了一次"，不自己算窗口。
-        }
-
 _state = {"task": None, "failed": False,
           # OAS 的错误截图目录。日志里先出现「保存详细错误...」标记行，
           # **下一行**才是路径，所以要留一个 pending 位。
@@ -83,8 +34,7 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
             text = _format(msg, args)
             em = get_emitter()
             if em.enabled and text:
-                m_acc = _ACC_PREFIX.match(text)
-                account = _known_account(m_acc.group(1), em) if m_acc else None
+                # 父进程前缀 [MAVEL] 不再作为账号身份；只留在文本中供展示。
                 # 设备健康信号（包名变化/黑屏/adb 超时）：先于 classify 处理，
                 # 且**不影响**该行继续作为 log 保留
                 _catch_device(text)
@@ -108,7 +58,7 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         if _state["task"]:
                             step = _steps.feed_raw(text)
                             if step:
-                                em.emit("task.step", step, account=account, account_source="prefix" if account else None)
+                                em.emit("task.step", step)
                     elif type_ == "error":
                         _state["failed"] = True
                         if _state["screen_dir"]:
@@ -122,16 +72,16 @@ def _patched(self, level, msg, args, exc_info=None, extra=None, stack_info=False
                         # 任务结束前把挂起的最后一个 step 强制冲出去（无视节流）
                         final = _steps.tick(force=True)
                         if final:
-                            em.emit("task.step", final, account=account, account_source="prefix" if account else None)
+                            em.emit("task.step", final)
                         _state["task"] = None
                         _state["failed"] = False
-                    em.emit(type_, data, account=account,
-                            account_source="prefix" if account else None)
+                    # 身份只由 emitter 的进程来源决定；前缀只保留在日志文本里。
+                    em.emit(type_, data)
                 # 到点补发被节流的 step（保证中间状态不丢）
                 if _state["task"]:
                     pend = _steps.tick()
                     if pend:
-                        em.emit("task.step", pend, account=account, account_source="prefix" if account else None)
+                        em.emit("task.step", pend)
     except Exception:
         pass  # 埋点绝不影响引擎
     return _orig_log(self, level, msg, args, exc_info=exc_info, extra=extra,

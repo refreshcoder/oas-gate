@@ -22,6 +22,7 @@ from engine import error_policy as ERROR_POLICY
 from engine import report as REPORT
 from engine import tasks as TASKS
 from engine import error_trace as ERROR_TRACE
+from engine import account_flags as FLAGS
 from engine import report_v2 as REPORT_V2
 from engine import attribution
 from engine.ai_orchestrator import AiOps, build_context, AI_COOLDOWN
@@ -93,6 +94,8 @@ def discover_accounts():
             "id": name, "name": name, "emu": serial or "未配置设备",
             "state": "IDLE",
         })
+    for name in ACCOUNTS:
+        ACCOUNTS[name]["interaction_paused"] = FLAGS.get(name)
 
 def next_seq(acc):
     SEQ[acc]+=1
@@ -111,7 +114,7 @@ async def broadcast(msg):
 
 def restore_seq():
     con = sqlite3.connect(DB); cur = con.cursor()
-    for aid in SEQ:
+    for aid in [*SEQ, GLOBAL_ACC]:
         cur.execute("SELECT COALESCE(MAX(seq),0) FROM events WHERE acc=?", (aid,))
         SEQ[aid] = cur.fetchone()[0]
     con.close()
@@ -153,6 +156,7 @@ EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OA
 # 账号启停一律走 OAS server 的 HTTP API；单容器模式下 OAS server 本身由
 # SUPERVISOR 托管。这样不会出现宿主进程和容器内同名账号抢模拟器。
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
+GLOBAL_ACC = "__oas__"
 
 # 单容器模式：OAS server 由 gateway 自己托管（不依赖 docker）
 SUPERVISOR = None
@@ -372,6 +376,8 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
     le = rt.get("last_error") or {}
     if le.get("fingerprint") != fingerprint:
         return
+    if ACCOUNTS.get(acc, {}).get("interaction_paused"):
+        return
     if le.get("repair", {}).get("status") in ("repairing", "verifying", "fixed"):
         return
     before_at = str(le.get("at") or "")
@@ -440,6 +446,8 @@ async def _auto_repair(acc: str, code: str, hint: str, fingerprint: str):
 
 
 def _known_account_id(acc: str) -> bool:
+    if acc == GLOBAL_ACC:
+        return True
     if acc in ACCOUNTS:
         return True
     if not _OAS_ROOT:
@@ -466,6 +474,9 @@ async def on_tap_event(acc: str, evt: dict):
     if _is_replay(evt):
         if t == "task.finished" and str(evt.get("ts") or "")[:10] == now_iso()[:10]:
             _count_finished(rt, d)
+        return
+    # 父进程/全局事件只进事件库和 OAS 全局错误流，绝不关联到配置。
+    if acc == GLOBAL_ACC:
         return
     # 事件里的 task 是 OAS 原始名（Orochi/WantedQuests），界面要显示中文；
     # 在这里补 task_label，日志/时间轴/处方卡片就能一致地显示中文。
@@ -536,6 +547,9 @@ async def on_tap_event(acc: str, evt: dict):
             merged.pop("repair", None)
         domain = ERROR_POLICY.classify(code, d.get("hint") or prev.get("hint"))
         channel = ERROR_POLICY.repair_channel(domain)
+        paused = bool(ACCOUNTS.get(acc, {}).get("interaction_paused"))
+        if paused:
+            channel = None
         if channel:
             ts = evt.get("ts") or now_iso()
             merged["handling"] = {
@@ -550,7 +564,10 @@ async def on_tap_event(acc: str, evt: dict):
         if channel:
             await _set_handling(acc, fp, "detected", 0.05,
                                 channel=channel, detail="检测到错误，准备处理")
-        # 先做分级自动修复；AI 只处理修复失败/重复的情况
+        # 先做分级自动修复；暂停交互时只记录，不执行任何自动动作。
+        if paused:
+            ai_repeat = AI.record_failure(acc, fp)
+            return
         asyncio.create_task(_auto_repair(acc, code, d.get("hint") or "", fp))
         # AI 托管：同一原因（指纹）反复出现才触发
         ai_repeat = AI.record_failure(acc, fp)
@@ -846,6 +863,8 @@ async def _ai_repair_action(acc: str, channel: str, fingerprint: str) -> dict:
 
 
 async def _ai_takeover(acc: str, code: str, evt_data: dict, repeat: int):
+    if ACCOUNTS.get(acc, {}).get("interaction_paused"):
+        return
     """AI 托管：判定 -> 报告或执行 -> 失败退回人工。
 
     额度在这里扣（不是在 should_trigger 里），保证"判定了才算用掉"。
@@ -1408,6 +1427,21 @@ async def _audit_control(acc: str, action: str, request: Request | None, **extra
     await _publish(acc, ev)
 
 
+@app.post("/api/accounts/{aid}/interaction")
+async def set_interaction(aid: str, payload: dict = Body(default={})):
+    """暂停/恢复 OASGate 对该配置的自动交互；不停止 OAS 任务。"""
+    a = _require_account(aid)
+    paused = bool(payload.get("paused"))
+    FLAGS.set_paused(aid, paused)
+    a["interaction_paused"] = paused
+    ev = _emit_synthetic(aid, "interaction.changed", {
+        "paused": paused, "by": "user",
+        "reason": "用户暂停 OASGate 交互" if paused else "用户恢复 OASGate 交互",
+    })
+    await _publish(aid, ev)
+    return {"ok": True, "acc": aid, "interaction_paused": paused}
+
+
 @app.post("/api/accounts/{aid}/runs", status_code=202)
 async def start_run(aid: str, payload: dict = Body(default={}),
                     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
@@ -1645,6 +1679,18 @@ def _account_config_path(aid: str) -> _Path:
         raise HTTPException(status_code=503, detail={"code": "NO_OAS_ROOT",
                                                      "message": "未设置 OAS_ROOT", "hint": ""})
     return d / f"{aid}.json"
+
+
+@app.get("/api/oas/errors")
+async def oas_global_errors(key: str | None = None, limit: int = 50):
+    """OAS 父进程/全局错误流：不关联任何配置。"""
+    if key:
+        d = await asyncio.to_thread(ERROR_TRACE.get_error, GLOBAL_ACC, key)
+        if d is None:
+            raise HTTPException(status_code=404, detail={"code": "ERROR_NOT_FOUND"})
+        return d
+    items = await asyncio.to_thread(ERROR_TRACE.list_errors, GLOBAL_ACC, limit)
+    return {"items": items, "total": len(items), "scope": "global"}
 
 
 @app.get("/api/accounts/{aid}/errors")

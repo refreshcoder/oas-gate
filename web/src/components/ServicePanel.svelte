@@ -6,6 +6,7 @@
    * 更新只做 fast-forward，分叉会拒绝；重启前要求账号空闲（可强制）。
    */
   import { API_BASE } from '../lib/commands';
+  import ErrorTrace from './ErrorTrace.svelte';
 
   let { onmessage = (_m: string) => {} }: { onmessage?: (m: string) => void } = $props();
 
@@ -473,6 +474,14 @@
           </div>
         {/if}
       </div>
+    </div>
+
+    <div class="rounded-[var(--r)] border border-[var(--line)] bg-[var(--panel)] p-4">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="text-[12.5px] font-medium">OAS 全局错误</span>
+        <span class="text-[10.5px] text-[var(--dim2)]">父进程/无配置身份的日志，不归到任何账号</span>
+      </div>
+      <ErrorTrace scope="global" />
     </div>
 
     {#if showLogs}

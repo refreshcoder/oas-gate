@@ -83,6 +83,7 @@ export function createStream() {
       history: prev?.history ?? [],
       issue: s.issue !== undefined ? s.issue : prev?.issue,
       handling: s.handling !== undefined ? s.handling : prev?.handling,
+      interaction_paused: s.interaction_paused ?? prev?.interaction_paused ?? false,
     };
   }
 
@@ -164,6 +165,9 @@ export function createStream() {
           { acc, code: d.code || 'UNKNOWN', hint: d.hint || '', seq: evt.seq ?? 0, actions: d.actions || [] },
           ...errorEvents,
         ].slice(0, 50);
+        break;
+      case 'interaction.changed':
+        patchAcc(acc, a => ({ ...a, interaction_paused: !!d.paused }));
         break;
       case 'error.repair':
         repairEvents = [{
