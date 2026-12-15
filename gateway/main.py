@@ -1430,7 +1430,9 @@ async def _audit_control(acc: str, action: str, request: Request | None, **extra
 @app.post("/api/accounts/{aid}/interaction")
 async def set_interaction(aid: str, payload: dict = Body(default={})):
     """暂停/恢复 OASGate 对该配置的自动交互；不停止 OAS 任务。"""
-    a = _require_account(aid)
+    a = ACCOUNTS.get(aid)
+    if not a:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND", "message": f"账号 {aid} 不存在"})
     paused = bool(payload.get("paused"))
     FLAGS.set_paused(aid, paused)
     a["interaction_paused"] = paused
