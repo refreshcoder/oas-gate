@@ -19,8 +19,10 @@ from ..parsers.steps import StepTracker
 
 # `<<< UI GOTO PAGE_MAIN >>>` 出现在 classify 输出的 log.text 里（rich 标签已剥）
 _HR3 = re.compile(r"^<<<\s*(.+?)\s*>>>$")
-# OAS server 父进程日志常带 [MAVEL]/[LEVEL] 前缀；不能把 MAVEL 的
-# websocket 错误记到 LEVEL 名下。
+_installed = False
+_lock = threading.Lock()
+_orig_log = logging.Logger._log
+
 _state = {"task": None, "failed": False,
           # OAS 的错误截图目录。日志里先出现「保存详细错误...」标记行，
           # **下一行**才是路径，所以要留一个 pending 位。
