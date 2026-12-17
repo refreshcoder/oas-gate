@@ -6,7 +6,7 @@
    "serial": "",
    "handle": "",
    "package_name": "auto",
-   "screenshot_method": "DroidCast_raw",
+   "screenshot_method": "ADB",
    "control_method": "adb",
    "adb_restart": false,
    "emulatorinfo_type": "auto",
