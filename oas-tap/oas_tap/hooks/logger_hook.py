@@ -23,6 +23,28 @@ _installed = False
 _lock = threading.Lock()
 _orig_log = logging.Logger._log
 
+
+def _format(msg, args) -> str:
+    try:
+        if args:
+            return msg % args if isinstance(msg, str) else str(msg)
+        return str(msg)
+    except Exception:
+        # rich/自定义对象的 __str__ 可能炸，绝不外抛
+        try:
+            return str(msg)
+        except Exception:
+            return "<unprintable>"
+
+
+# 设备信号节流：黑屏告警在故障时能 5 秒刷 20 多条，必须限流，
+# 否则一次息屏就能把事件流灌满。
+DEV_WARN_MIN_INTERVAL = 60.0
+_dev = {"last_pkg": None, "last_black": 0.0, "last_adb": 0.0,
+        # 累计计数交给 gateway 判断"最近 N 分钟有没有异常"，
+        # tap 只报"又发生了一次"，不自己算窗口。
+        }
+
 _state = {"task": None, "failed": False,
           # OAS 的错误截图目录。日志里先出现「保存详细错误...」标记行，
           # **下一行**才是路径，所以要留一个 pending 位。
