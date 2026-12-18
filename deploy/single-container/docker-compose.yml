@@ -44,8 +44,12 @@ services:
 
     environment:
       TZ: Asia/Shanghai
-      # gateway 作为 OAS server 的 supervisor（不是 ProcManager）
-      OAS_SUPERVISED: "1"
+      # Phase 0/1：不启动 OAS server；Runner 以独立进程运行。
+      OAS_SUPERVISED: "0"
+      OAS_ENABLED: "0"
+      RUNNER_ENABLED: "1"
+      RUNNER_ACTIONS_ENABLED: "0"
+      RUNNER_SHOT_ROOT: /data/runner-shots
       OAS_ACCOUNTS: "LEVEL MAVEL"
       OAS_PYTHON: /usr/local/bin/python3
       OAS_TAP_DIR: /opt/oas-tap

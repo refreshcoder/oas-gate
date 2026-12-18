@@ -33,12 +33,14 @@ from engine import oas_auto_update as OAS_AUTO
 from engine.oas_supervisor import OasSupervisor
 from engine import i18n as I18N
 from engine.screens import collect_images, resolve_path, pick_images
+from runner.api import router as RUNNER_ROUTER
 from fastapi import Header, Body, HTTPException
 from pathlib import Path as _Path
 import os as _os
 import sqlite3
 
 app = FastAPI(title="OAS Cockpit Gateway", version="0.1.0")
+app.include_router(RUNNER_ROUTER)
 
 
 @app.exception_handler(ValueError)
@@ -157,6 +159,7 @@ EVENT_ROOT = _Path(_os.environ.get("OAS_EVENT_ROOT", "")) if _os.environ.get("OA
 # SUPERVISOR 托管。这样不会出现宿主进程和容器内同名账号抢模拟器。
 _OAS_ROOT = _os.environ.get("OAS_ROOT")
 GLOBAL_ACC = "__oas__"
+_OAS_ENABLED = _os.environ.get("OAS_ENABLED", "1") != "0"
 
 # 单容器模式：OAS server 由 gateway 自己托管（不依赖 docker）
 SUPERVISOR = None
@@ -220,19 +223,22 @@ async def startup():
     print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
     restore_seq()
     restore_runtime()
-    # 进程状态对账：重启后 tap 不会重发 state.changed，先查一次 OAS 再定期同步
-    asyncio.create_task(_state_sync_loop())
-    try:
-        await _sync_states_once()
-    except Exception:  # noqa: BLE001
-        pass
-    if EVENT_ROOT is not None:
-        print(f"[tap] tailing {EVENT_ROOT}", flush=True)
-        asyncio.create_task(tail_loop(
-            EVENT_ROOT, on_tap_event,
-            start_at_end=_os.environ.get("OAS_TAP_START_AT_END") == "1"))
+    if _OAS_ENABLED:
+        # 进程状态对账：重启后 tap 不会重发 state.changed，先查一次 OAS 再定期同步
+        asyncio.create_task(_state_sync_loop())
+        try:
+            await _sync_states_once()
+        except Exception:  # noqa: BLE001
+            pass
+        if EVENT_ROOT is not None:
+            print(f"[tap] tailing {EVENT_ROOT}", flush=True)
+            asyncio.create_task(tail_loop(
+                EVENT_ROOT, on_tap_event,
+                start_at_end=_os.environ.get("OAS_TAP_START_AT_END") == "1"))
+        else:
+            print("[tap] 未设置 OAS_EVENT_ROOT -> 不读事件（界面保持空）", flush=True)
     else:
-        print("[tap] 未设置 OAS_EVENT_ROOT -> 不读事件（界面保持空）", flush=True)
+        print("[oas] disabled by OAS_ENABLED=0; legacy OAS loops skipped", flush=True)
 
     # 事件留存：定期清理过期 NDJSON + DB 行（TASKS.md 承诺但一直没实现）。
     # 两个根都清：tap 的权威事件目录 + gateway 自己的镜像目录。
@@ -244,7 +250,8 @@ async def startup():
     ))
     print("[report] v2 日报定时 00:05 Asia/Shanghai", flush=True)
     asyncio.create_task(REPORT_V2.schedule_loop(lambda: list(ACCOUNTS)))
-    asyncio.create_task(_oas_auto_update_loop())
+    if _OAS_ENABLED:
+        asyncio.create_task(_oas_auto_update_loop())
     if SUPERVISOR is not None:
         asyncio.create_task(_oas_supervisor_watch_loop())
 
