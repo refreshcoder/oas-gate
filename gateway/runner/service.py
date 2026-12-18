@@ -1,8 +1,9 @@
 """Runner data-plane process.
 
-Phase 0/1 runs observe-only workers. It never calls tap/swipe/back and never
-starts/stops the game. All workers default to DISABLED; enabling is explicit
-through the control API/SQLite state.
+Phase 2 supports observe and a single human-approved step in assist mode.
+It never starts/stops the game, never logs in and never restarts anything.
+All accounts default to DISABLED; action execution is additionally gated by
+RUNNER_ACTIONS_ENABLED and per-action approval.
 """
 from __future__ import annotations
 
@@ -11,12 +12,32 @@ import os
 import random
 import signal
 import time
+from datetime import datetime
 from pathlib import Path
 
 from . import settings
+from .actions import ActionRegistry
 from .device import AdbDevice, DeviceActor, DeviceError, discover_accounts
-from .perception import PageClassifier
+from .perception import PageClassifier, PageResult
 from .store import RunnerStore
+
+
+def _expect_ok(expect: dict, page: str) -> bool:
+    if not expect:
+        return False
+    any_pages = expect.get("any_page") or []
+    if page in any_pages:
+        return True
+    return page == str(expect.get("page") or "")
+
+
+def _is_expired(expires_at: str) -> bool:
+    if not expires_at:
+        return False
+    try:
+        return datetime.fromisoformat(expires_at).timestamp() <= time.time()
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class RunnerService:
@@ -24,63 +45,86 @@ class RunnerService:
                  asset_root: str | None = None,
                  devices: dict[str, DeviceActor] | None = None,
                  classifier: PageClassifier | None = None,
+                 allow_actions: bool | None = None,
+                 registry: ActionRegistry | None = None,
                  observe_min_s: float | None = None,
-                 observe_max_s: float | None = None):
+                 observe_max_s: float | None = None,
+                 action_delay_min_s: float | None = None,
+                 action_delay_max_s: float | None = None,
+                 verify_min_s: float | None = None,
+                 verify_max_s: float | None = None,
+                 approval_ttl_s: int | None = None):
         self.store = store
         self.oas_root = Path(oas_root or settings.OAS_ROOT)
         self.asset_root = Path(asset_root or settings.ASSET_ROOT)
+        self.allow_actions = settings.ACTIONS_ENABLED if allow_actions is None else bool(allow_actions)
         self.serials = discover_accounts(self.oas_root)
         for acc in self.serials:
             store.ensure_account(acc)
         self.devices = devices or {
-            acc: DeviceActor(AdbDevice(serial, timeout=settings.SCREENSHOT_TIMEOUT_S))
+            acc: DeviceActor(AdbDevice(
+                serial, timeout=settings.SCREENSHOT_TIMEOUT_S,
+                allow_actions=self.allow_actions))
             for acc, serial in self.serials.items()
         }
         self.classifier = classifier or PageClassifier(self.asset_root)
+        self.registry = registry or ActionRegistry(self.asset_root)
         self.observe_min_s = float(
             settings.OBSERVE_MIN_S if observe_min_s is None else observe_min_s)
         self.observe_max_s = float(
             settings.OBSERVE_MAX_S if observe_max_s is None else observe_max_s)
+        self.action_delay_min_s = float(
+            settings.ACTION_DELAY_MIN_S if action_delay_min_s is None else action_delay_min_s)
+        self.action_delay_max_s = float(
+            settings.ACTION_DELAY_MAX_S if action_delay_max_s is None else action_delay_max_s)
+        self.verify_min_s = float(settings.VERIFY_MIN_S if verify_min_s is None else verify_min_s)
+        self.verify_max_s = float(settings.VERIFY_MAX_S if verify_max_s is None else verify_max_s)
+        self.approval_ttl_s = int(
+            settings.APPROVAL_TTL_S if approval_ttl_s is None else approval_ttl_s)
         self._stop = asyncio.Event()
         self._last_pages: dict[str, str] = {}
+        self._shot_counter = 0
 
     def stop(self) -> None:
         self._stop.set()
 
-    async def observe_once(self, acc: str) -> dict:
-        """Capture and classify exactly one frame for an account.
+    # ---------- capture ----------
+    def _shot_root(self) -> Path:
+        return Path(os.environ.get("RUNNER_SHOT_ROOT") or "/tmp/oas-runner-shots")
 
-        This method is safe to call in tests and never performs an input action.
-        """
+    def _save_shot(self, acc: str, frame, name: str = "latest") -> str:
+        try:
+            p = self._shot_root() / acc / f"{name}.png"
+            frame.save_png(p)
+            return str(p)
+        except Exception:  # noqa: BLE001
+            return ""
+
+    async def _capture(self, acc: str, *, kind: str = "latest") -> tuple[object, PageResult, str]:
         actor = self.devices.get(acc)
         if actor is None:
             raise DeviceError(f"no device configured for {acc}")
         frame = await actor.screenshot()
         result = self.classifier.classify(frame)
-        shot_dir = Path(os.environ.get("RUNNER_SHOT_ROOT") or "/tmp/oas-runner-shots")
-        shot = shot_dir / acc / "latest.png"
-        try:
-            frame.save_png(shot)
-            shot_path = str(shot)
-        except Exception:  # noqa: BLE001
-            shot_path = ""
-        update = {
-            "runner_state": "OBSERVING",
-            "last_page": result.page,
-            "last_error": result.unknown_reason or "",
-            "last_seen_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "last_screenshot": shot_path,
-        }
+        shot = self._save_shot(acc, frame, kind)
+        return frame, result, shot
+
+    def _record_observation(self, acc: str, result: PageResult, shot: str) -> None:
         before = self._last_pages.get(acc)
         self._last_pages[acc] = result.page
-        self.store.update_account(acc, **update)
+        self.store.update_account(
+            acc, runner_state="OBSERVING", last_page=result.page,
+            last_error=result.unknown_reason or "",
+            last_seen_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            last_screenshot=shot)
         if result.page != before:
             self.store.add_event(acc, "runner.page.changed", {
                 "page": result.page,
                 "confidence": result.confidence,
                 "unknown_reason": result.unknown_reason,
                 "matches": [
-                    {"id": m.id, "score": round(m.score, 4), "roi": m.roi}
+                    {"id": m.id, "score": round(m.score, 4), "roi": m.roi,
+                     "rect": m.rect}
                     for m in result.matches
                 ],
             })
@@ -88,13 +132,264 @@ class RunnerService:
             self.store.add_event(acc, "runner.page.unknown", {
                 "reason": result.unknown_reason or "unknown page",
             })
+
+    async def observe_once(self, acc: str) -> dict:
+        """Capture/classify one frame; never performs an input action."""
+        frame, result, shot = await self._capture(acc)
+        self._record_observation(acc, result, shot)
         return {
-            "acc": acc,
-            "page": result.page,
+            "acc": acc, "page": result.page,
             "confidence": result.confidence,
             "unknown_reason": result.unknown_reason,
-            "screenshot": shot_path,
+            "screenshot": shot,
         }
+
+    # ---------- Phase 2 manual action ----------
+    async def _handle_request(self, acc: str) -> None:
+        req = self.store.pending_request(acc)
+        if not req:
+            return
+        if not self.allow_actions:
+            self.store.finish_request(req["id"], "rejected:actions_disabled")
+            self.store.add_event(acc, "runner.action.rejected", {
+                "request_id": req["id"], "action_id": req["action_id"],
+                "reason": "actions disabled"})
+            return
+        action_id = str(req["action_id"])
+        if self.registry.get(action_id) is None:
+            self.store.finish_request(req["id"], "rejected:unknown_action")
+            self.store.add_event(acc, "runner.action.rejected", {
+                "request_id": req["id"], "action_id": action_id,
+                "reason": "unknown action"})
+            self.store.update_account(acc, runner_state="IDLE",
+                                      last_error=f"unknown action: {action_id}")
+            return
+        try:
+            frame, result, shot = await self._capture(acc, kind="before")
+        except Exception as e:  # noqa: BLE001
+            self.store.finish_request(req["id"], "failed:capture")
+            self.store.pause_safety(acc, f"proposal capture failed: {e}")
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": f"proposal capture failed: {e}", "phase": "proposal"})
+            return
+        self._record_observation(acc, result, shot)
+        resolved = self.registry.resolve(action_id, frame, result.page)
+        if resolved is None:
+            self.store.finish_request(req["id"], "rejected:page_or_target")
+            self.store.add_event(acc, "runner.action.rejected", {
+                "request_id": req["id"], "action_id": action_id,
+                "page": result.page,
+                "reason": "action not available on current page or target not found",
+            })
+            self.store.update_account(acc, runner_state="IDLE",
+                                      last_error="action not available on current page")
+            return
+        proposal = {
+            "action_id": action_id,
+            "page": result.page,
+            "confidence": result.confidence,
+            "point": resolved["point"],
+            "rect": resolved["rect"],
+            "score": resolved["score"],
+            "risk": resolved["risk"],
+            "expect": resolved["expect"],
+            "kind": resolved["kind"],
+            "screenshot_before": shot,
+        }
+        approval_id = self.store.create_approval(
+            acc, run_id=f"run-{req['id']}", step_id=action_id,
+            proposal=proposal, page=result.page,
+            confidence=result.confidence, risk=resolved["risk"],
+            ttl_s=self.approval_ttl_s)
+        self.store.update_account(
+            acc, runner_state="WAITING_APPROVAL", run_id=f"run-{req['id']}",
+            step_index=0, playbook_id=action_id, last_error="waiting approval")
+        self.store.finish_request(req["id"], "processed")
+        self.store.add_event(acc, "runner.action.proposed", {
+            "approval_id": approval_id, "request_id": req["id"], **proposal,
+        })
+
+    async def _execute_approval(self, acc: str, approval: dict) -> None:
+        aid = approval["id"]
+        prop = approval.get("proposal") or {}
+        action_id = str(prop.get("action_id") or "")
+        run_id = str(approval.get("run_id") or f"run-{aid}")
+        if not self.allow_actions:
+            self.store.set_approval(aid, "failed", "actions disabled")
+            self.store.pause_safety(acc, "actions disabled at execution")
+            return
+        ctl = self.store.control()
+        if ctl.get("emergency_stop") or not ctl.get("process_enabled"):
+            self.store.set_approval(aid, "failed", "control stopped")
+            self.store.pause_safety(acc, "control stopped before execution")
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": "control stopped before execution", "approval_id": aid})
+            return
+        start = time.monotonic()
+        try:
+            frame, result, before_shot = await self._capture(acc, kind="before")
+        except Exception as e:  # noqa: BLE001
+            self.store.set_approval(aid, "failed", f"capture failed: {e}")
+            self.store.pause_safety(acc, f"execution capture failed: {e}")
+            return
+        self._record_observation(acc, result, before_shot)
+        # Page must still be the approved page and target must resolve now.
+        resolved = None
+        if result.page == str(prop.get("page") or ""):
+            resolved = self.registry.resolve(action_id, frame, result.page)
+        if resolved is None:
+            self.store.set_approval(aid, "failed", "page or target changed")
+            self.store.add_action(
+                acc, run_id=run_id, step_id=action_id, kind=str(prop.get("kind") or "tap"),
+                target=str(prop.get("point") or ""), risk=str(prop.get("risk") or "low"),
+                approval_id=aid, source="human", page_before=result.page,
+                page_after=result.page, result="blocked",
+                duration_ms=int((time.monotonic() - start) * 1000),
+                error="page or target changed before execution",
+                screenshot_before=before_shot, screenshot_after=before_shot)
+            self.store.pause_safety(acc, "page or target changed before execution")
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": "page or target changed before execution", "approval_id": aid})
+            return
+        point = resolved.get("point") or prop.get("point")
+        kind = str(resolved.get("kind") or prop.get("kind") or "tap")
+        # Random human-like pre-action delay, bounded and auditable.
+        if self.action_delay_max_s > 0:
+            await asyncio.sleep(random.uniform(self.action_delay_min_s, self.action_delay_max_s))
+        ctl = self.store.control()
+        if ctl.get("emergency_stop") or not ctl.get("process_enabled"):
+            self.store.set_approval(aid, "failed", "stopped before tap")
+            self.store.pause_safety(acc, "stopped before tap")
+            return
+        actor = self.devices[acc]
+        try:
+            if kind == "back":
+                await actor.back()
+            else:
+                await actor.tap(int(point[0]), int(point[1]))
+        except Exception as e:  # noqa: BLE001
+            self.store.set_approval(aid, "failed", f"device action failed: {e}")
+            self.store.add_action(
+                acc, run_id=run_id, step_id=action_id, kind=kind,
+                target=str(point), risk=str(prop.get("risk") or "low"),
+                approval_id=aid, source="human", page_before=result.page,
+                page_after=result.page, result="failed",
+                duration_ms=int((time.monotonic() - start) * 1000),
+                error=f"device action failed: {e}",
+                screenshot_before=before_shot, screenshot_after="")
+            self.store.pause_safety(acc, f"device action failed: {e}")
+            self.store.add_event(acc, "runner.action.failed", {
+                "approval_id": aid, "action_id": action_id, "error": str(e)})
+            return
+        self.store.add_event(acc, "runner.action.executed", {
+            "approval_id": aid, "action_id": action_id, "point": point,
+            "kind": kind, "page_before": result.page})
+        # Verify expected page within timeout.
+        expect = prop.get("expect") or {}
+        timeout_s = float(expect.get("timeout_s") or 10)
+        deadline = time.monotonic() + timeout_s
+        verified = False
+        after_page = result.page
+        after_shot = ""
+        while time.monotonic() < deadline:
+            await asyncio.sleep(random.uniform(self.verify_min_s, self.verify_max_s))
+            try:
+                _, vres, vshot = await self._capture(acc, kind="after")
+            except Exception:  # noqa: BLE001
+                continue
+            after_page, after_shot = vres.page, vshot
+            self._record_observation(acc, vres, vshot)
+            if _expect_ok(expect, vres.page):
+                verified = True
+                break
+        duration_ms = int((time.monotonic() - start) * 1000)
+        if verified:
+            self.store.set_approval(aid, "executed", "page verified")
+            self.store.add_action(
+                acc, run_id=run_id, step_id=action_id, kind=kind,
+                target=str(point), risk=str(prop.get("risk") or "low"),
+                approval_id=aid, source="human", page_before=result.page,
+                page_after=after_page, result="ok", duration_ms=duration_ms,
+                screenshot_before=before_shot, screenshot_after=after_shot)
+            self.store.update_account(
+                acc, runner_state="IDLE", last_page=after_page,
+                last_error="", last_screenshot=after_shot)
+            self.store.add_event(acc, "runner.action.verified", {
+                "approval_id": aid, "action_id": action_id,
+                "page_before": result.page, "page_after": after_page,
+                "duration_ms": duration_ms})
+            return
+        self.store.set_approval(aid, "failed", "expected page not reached")
+        self.store.add_action(
+            acc, run_id=run_id, step_id=action_id, kind=kind,
+            target=str(point), risk=str(prop.get("risk") or "low"),
+            approval_id=aid, source="human", page_before=result.page,
+            page_after=after_page, result="failed", duration_ms=duration_ms,
+            error="expected page not reached",
+            screenshot_before=before_shot, screenshot_after=after_shot)
+        self.store.pause_safety(acc, "expected page not reached")
+        self.store.add_event(acc, "runner.action.failed", {
+            "approval_id": aid, "action_id": action_id,
+            "page_before": result.page, "page_after": after_page,
+            "reason": "expected page not reached"})
+        self.store.add_event(acc, "runner.safety_paused", {
+            "reason": "expected page not reached", "approval_id": aid})
+
+    async def _handle_approval(self, acc: str) -> bool:
+        a = self.store.pending_approval(acc)
+        if not a:
+            return False
+        aid = a["id"]
+        status = a.get("status") or "pending"
+        if status in ("pending", "approved") and _is_expired(str(a.get("expires_at") or "")):
+            self.store.set_approval(aid, "expired", "approval TTL expired")
+            self.store.pause_safety(acc, "approval TTL expired")
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": "approval TTL expired", "approval_id": aid})
+            return True
+        if status == "pending":
+            return True
+        if status == "approved":
+            await self._execute_approval(acc, a)
+            return True
+        # rejected/expired/failed: no device operation; return to IDLE.
+        if status == "rejected":
+            self.store.update_account(acc, runner_state="IDLE", last_error="approval rejected")
+            self.store.add_event(acc, "runner.action.rejected", {
+                "approval_id": aid, "reason": a.get("reason") or "rejected"})
+        elif status == "expired":
+            self.store.update_account(acc, runner_state="IDLE", last_error="approval expired")
+            self.store.add_event(acc, "runner.safety_paused", {
+                "approval_id": aid, "reason": "approval expired"})
+        else:
+            self.store.update_account(acc, runner_state="PAUSED_SAFETY",
+                                      last_error=f"approval {status}")
+        return True
+
+    async def process_once(self, acc: str) -> dict:
+        """Process one control/approval/observation step for an account.
+
+        Exposed for deterministic tests; production uses _account_loop.
+        """
+        a = self.store.account(acc) or {}
+        if a.get("runner_state") == "PAUSED_SAFETY":
+            return {"kind": "paused_safety"}
+        # Approval first: once proposed, no new capture/action may be made
+        # until the human decision is handled.
+        if await self._handle_approval(acc):
+            return {"kind": "approval"}
+        req = self.store.pending_request(acc)
+        if req:
+            if a.get("mode") != "assist":
+                self.store.finish_request(req["id"], "rejected:not_assist")
+                self.store.add_event(acc, "runner.action.rejected", {
+                    "request_id": req["id"], "action_id": req["action_id"],
+                    "reason": "mode is not assist"})
+                return {"kind": "request_rejected"}
+            await self._handle_request(acc)
+            return {"kind": "request"}
+        res = await self.observe_once(acc)
+        return {"kind": "observed", **res}
 
     async def _account_loop(self, acc: str) -> None:
         while not self._stop.is_set():
@@ -109,30 +404,39 @@ class RunnerService:
             if a.get("runner_state") in ("PAUSED_MANUAL", "PAUSED_SAFETY"):
                 await asyncio.sleep(1.0)
                 continue
-            if a.get("mode") != "observe":
-                # Phase 1 only supports observe; do not silently downgrade an
-                # unsupported mode into actions.
+            if a.get("mode") not in ("observe", "assist"):
                 self.store.pause_safety(acc, f"unsupported mode: {a.get('mode')}")
                 self.store.add_event(acc, "runner.safety_paused", {
                     "reason": f"unsupported mode: {a.get('mode')}"})
                 await asyncio.sleep(1.0)
                 continue
+            if a.get("mode") == "assist" and not self.allow_actions:
+                self.store.pause_safety(acc, "assist mode requires RUNNER_ACTIONS_ENABLED=1")
+                self.store.add_event(acc, "runner.safety_paused", {
+                    "reason": "assist mode requires actions enabled"})
+                await asyncio.sleep(1.0)
+                continue
             try:
-                await self.observe_once(acc)
+                out = await self.process_once(acc)
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
                 reason = f"{type(e).__name__}: {e}"
                 self.store.pause_safety(acc, reason[:500])
                 self.store.add_event(acc, "runner.safety_paused", {
-                    "reason": reason[:500], "phase": "observe"})
+                    "reason": reason[:500], "phase": "loop"})
+                await asyncio.sleep(1.0)
                 continue
-            await asyncio.sleep(random.uniform(self.observe_min_s, self.observe_max_s))
+            if out.get("kind") in ("approval", "request", "request_rejected", "paused_safety"):
+                await asyncio.sleep(0.25)
+            else:
+                await asyncio.sleep(random.uniform(self.observe_min_s, self.observe_max_s))
 
     async def run(self) -> None:
         self.store.heartbeat(os.getpid())
         self.store.add_event("__service__", "runner.service.started", {
             "pid": os.getpid(), "accounts": sorted(self.serials),
+            "actions_enabled": self.allow_actions,
         })
         tasks = [asyncio.create_task(self._account_loop(acc))
                  for acc in self.serials]

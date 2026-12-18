@@ -19,6 +19,7 @@ class Match:
     id: str
     score: float
     roi: list[int] | None = None
+    rect: list[int] | None = None
 
 
 @dataclass
@@ -33,8 +34,9 @@ def _gray(image: Image.Image) -> Image.Image:
     return image.convert("L")
 
 
-def _template_score(frame: Image.Image, template: Image.Image,
-                    roi: list[int] | None) -> float:
+def match_template(frame: Image.Image, template: Image.Image,
+                   roi: list[int] | None = None,
+                   roi_back: list[int] | None = None) -> tuple[float, list[int] | None]:
     """Mean absolute difference score in [0,1], higher is better.
 
     This is a deliberately simple Phase-1 matcher. It is not a replacement
@@ -42,19 +44,51 @@ def _template_score(frame: Image.Image, template: Image.Image,
     without adding OpenCV to the gateway image.
     """
     img = _gray(frame)
+    tpl = _gray(template)
+    # Prefer OpenCV normalized correlation when available. OAS defines both
+    # roi_front (template anchor / expected location) and roi_back (search
+    # area); using roi_back preserves the original OAS behavior.
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+        search = img
+        offset_x = offset_y = 0
+        if roi_back:
+            x, y, w, h = [int(v) for v in roi_back]
+            if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > img.width or y + h > img.height:
+                return 0.0, None
+            search = img.crop((x, y, x + w, y + h))
+            offset_x, offset_y = x, y
+        arr = np.asarray(search, dtype=np.uint8)
+        tarr = np.asarray(tpl, dtype=np.uint8)
+        if arr.shape[0] < tarr.shape[0] or arr.shape[1] < tarr.shape[1]:
+            return 0.0, None
+        res = cv2.matchTemplate(arr, tarr, cv2.TM_CCOEFF_NORMED)
+        score = float(np.nan_to_num(np.max(res), nan=0.0, posinf=0.0, neginf=0.0))
+        _, _, _, max_loc = cv2.minMaxLoc(res)
+        return (max(0.0, min(1.0, score)),
+                [offset_x + int(max_loc[0]), offset_y + int(max_loc[1]),
+                 int(tarr.shape[1]), int(tarr.shape[0])])
+    except Exception:
+        pass
+    # Pillow fallback for test environments without numpy/opencv. It uses
+    # the expected ROI; this is intentionally conservative and does not
+    # scan the whole frame.
     if roi:
         x, y, w, h = [int(v) for v in roi]
         if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > img.width or y + h > img.height:
-            return 0.0
+            return 0.0, None
         crop = img.crop((x, y, x + w, y + h))
     else:
-        crop = img
-    tpl = _gray(template)
+        # Without cv2 and without an explicit anchor ROI, do not guess a
+        # location; treat as unknown.
+        return 0.0, None
     if crop.size != tpl.size:
         crop = crop.resize(tpl.size)
     diff = ImageChops.difference(crop, tpl)
     mean = ImageStat.Stat(diff).mean[0]
-    return max(0.0, min(1.0, 1.0 - mean / 255.0))
+    score = max(0.0, min(1.0, 1.0 - mean / 255.0))
+    return score, [int(roi[0]), int(roi[1]), int(roi[2]), int(roi[3])] if roi else None
 
 
 class PageClassifier:
@@ -113,10 +147,11 @@ class PageClassifier:
                 if tpl is None:
                     ok = False
                     break
-                score = _template_score(frame.image, tpl, rule.get("roi"))
+                score, rect = match_template(
+                    frame.image, tpl, rule.get("roi"), rule.get("roi_back"))
                 threshold = float(rule.get("threshold", 0.85))
                 matches.append(Match(str(rule.get("id") or rule.get("asset")), score,
-                                     rule.get("roi")))
+                                     rule.get("roi"), rect))
                 conf = min(conf, score)
                 if score < threshold:
                     ok = False

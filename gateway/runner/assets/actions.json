@@ -1,0 +1,60 @@
+{
+  "actions": [
+    {
+      "id": "main_goto_daily",
+      "page": "page_main",
+      "kind": "tap",
+      "risk": "low",
+      "requires_approval": true,
+      "target": {
+        "asset": "buttons/main_goto_daily.png",
+        "roi": [
+          790,
+          618,
+          49,
+          40
+        ],
+        "roi_back": [
+          735,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      },
+      "expect": {
+        "page": "page_daily",
+        "timeout_s": 10
+      },
+      "source": "OAS I_MAIN_GOTO_DAILY"
+    },
+    {
+      "id": "daily_back",
+      "page": "page_daily",
+      "kind": "tap",
+      "risk": "low",
+      "requires_approval": true,
+      "target": {
+        "asset": "buttons/back_yellow.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      },
+      "expect": {
+        "page": "page_main",
+        "timeout_s": 10
+      },
+      "source": "OAS I_UI_BACK_YELLOW"
+    }
+  ]
+}

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
 from . import settings
+from .actions import ActionRegistry
 from .device import discover_accounts
 from .store import RunnerStore
 
@@ -27,6 +28,10 @@ def _store() -> RunnerStore:
 
 def _serials() -> dict[str, str]:
     return discover_accounts(settings.OAS_ROOT)
+
+
+def _registry() -> ActionRegistry:
+    return ActionRegistry(settings.ASSET_ROOT)
 
 
 def _require(aid: str) -> dict:
@@ -99,7 +104,12 @@ async def accounts():
 async def account(aid: str):
     a = _require(aid)
     s = _store()
-    return {"account": a, "events": s.events(aid, 50), "actions": s.actions(aid, 50)}
+    return {
+        "account": a,
+        "approvals": s.approvals(aid, 20),
+        "events": s.events(aid, 50),
+        "actions": s.actions(aid, 50),
+    }
 
 
 @router.post("/accounts/{aid}/enable")
@@ -124,10 +134,16 @@ async def disable(aid: str):
 async def mode(aid: str, payload: dict = Body(default={})):
     _require(aid)
     m = str(payload.get("mode") or "observe")
-    if m != "observe":
+    if m not in ("observe", "assist"):
         raise HTTPException(status_code=400, detail={"code": "UNSUPPORTED_MODE",
-                            "message": "Phase 1 仅支持 observe 模式"})
+                            "message": "只支持 observe/assist"})
+    if m == "assist" and not settings.ACTIONS_ENABLED:
+        raise HTTPException(status_code=409, detail={"code": "ACTIONS_DISABLED",
+                            "message": "assist 需要先启用 RUNNER_ACTIONS_ENABLED=1"})
     s = _store()
+    if s.pending_approval(aid):
+        raise HTTPException(status_code=409, detail={"code": "APPROVAL_PENDING",
+                            "message": "有等待审批的动作，不能切换模式"})
     a = s.update_account(aid, mode=m)
     s.add_event(aid, "runner.control.changed", {"field": "mode", "value": m}, origin="api")
     return a
@@ -137,17 +153,20 @@ async def mode(aid: str, payload: dict = Body(default={})):
 async def start(aid: str, payload: dict = Body(default={})):
     _require(aid)
     m = str(payload.get("mode") or "observe")
-    if m != "observe":
+    if m not in ("observe", "assist"):
         raise HTTPException(status_code=400, detail={"code": "UNSUPPORTED_MODE",
-                            "message": "Phase 1 仅支持 observe 模式"})
+                            "message": "只支持 observe/assist"})
+    if m == "assist" and not settings.ACTIONS_ENABLED:
+        raise HTTPException(status_code=409, detail={"code": "ACTIONS_DISABLED",
+                            "message": "assist 需要先启用 RUNNER_ACTIONS_ENABLED=1"})
     s = _store()
     try:
-        a = s.start_observe(aid)
+        a = s.start_account(aid, m)
     except ValueError as e:
         raise HTTPException(status_code=409, detail={"code": "SAFETY_PAUSED", "message": str(e)})
     ctl = s.control()
     s.add_event(aid, "runner.control.changed", {
-        "field": "start", "mode": "observe", "process_enabled": bool(ctl.get("process_enabled")),
+        "field": "start", "mode": m, "process_enabled": bool(ctl.get("process_enabled")),
     }, origin="api")
     return {"account": a, "process_enabled": bool(ctl.get("process_enabled"))}
 
@@ -197,6 +216,66 @@ async def events(aid: str, limit: int = 100):
 async def actions(aid: str, limit: int = 100):
     _require(aid)
     return {"actions": _store().actions(aid, limit)}
+
+
+@router.get("/actions")
+async def action_catalog():
+    reg = _registry()
+    return {"actions": reg.list(), "load_error": reg.load_error,
+            "actions_enabled": settings.ACTIONS_ENABLED}
+
+
+@router.post("/accounts/{aid}/actions/request")
+async def request_action(aid: str, payload: dict = Body(default={})):
+    _require(aid)
+    if not settings.ACTIONS_ENABLED:
+        raise HTTPException(status_code=409, detail={"code": "ACTIONS_DISABLED",
+                            "message": "动作执行未启用"})
+    action_id = str(payload.get("action_id") or "")
+    if _registry().get(action_id) is None:
+        raise HTTPException(status_code=404, detail={"code": "UNKNOWN_ACTION"})
+    s = _store()
+    a = s.account(aid) or {}
+    if a.get("mode") != "assist":
+        raise HTTPException(status_code=409, detail={"code": "NOT_ASSIST",
+                            "message": "当前账号不是 assist 模式"})
+    if s.pending_approval(aid) or s.pending_request(aid):
+        raise HTTPException(status_code=409, detail={"code": "BUSY",
+                            "message": "已有待处理请求或审批"})
+    rid = s.request_action(aid, action_id)
+    s.add_event(aid, "runner.action.requested", {
+        "request_id": rid, "action_id": action_id}, origin="api")
+    return {"request_id": rid, "status": "requested"}
+
+
+@router.get("/accounts/{aid}/approvals")
+async def approvals(aid: str, limit: int = 50):
+    _require(aid)
+    return {"approvals": _store().approvals(aid, limit)}
+
+
+@router.post("/accounts/{aid}/approvals/{approval_id}")
+async def decide_approval(aid: str, approval_id: str,
+                          payload: dict = Body(default={})):
+    _require(aid)
+    s = _store()
+    a = s.approval(approval_id)
+    if not a or a.get("acc") != aid:
+        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND"})
+    if a.get("status") != "pending":
+        raise HTTPException(status_code=409, detail={"code": "NOT_PENDING",
+                            "message": f"审批状态为 {a.get('status')}"})
+    decision = str(payload.get("decision") or "")
+    if decision not in ("approve", "reject"):
+        raise HTTPException(status_code=400, detail={"code": "BAD_DECISION"})
+    status = "approved" if decision == "approve" else "rejected"
+    s.set_approval(approval_id, status, str(payload.get("reason") or ""))
+    if status == "rejected":
+        s.update_account(aid, runner_state="IDLE", last_error="approval rejected")
+    s.add_event(aid, "runner.action.decision", {
+        "approval_id": approval_id, "decision": decision,
+        "reason": str(payload.get("reason") or "")}, origin="api")
+    return {"approval": s.approval(approval_id)}
 
 
 def _shot_root() -> Path:

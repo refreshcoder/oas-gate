@@ -9,6 +9,7 @@ from PIL import Image
 from runner.device import AdbDevice, DeviceActor, DeviceError, Frame, parse_screencap
 from runner.perception import PageClassifier, PageResult
 from runner.service import RunnerService
+from runner.actions import ActionRegistry
 from runner.store import RunnerStore
 
 
@@ -87,13 +88,25 @@ class _MockDevice:
 
     def __init__(self, frame):
         self.frame = frame
+        self.tapped = False
 
     async def screenshot(self):
         return self.frame
 
+    async def tap(self, x, y):
+        self.tapped = True
+
+    async def back(self):
+        self.tapped = True
+
 
 class _MockClassifier:
+    def __init__(self, device=None):
+        self.device = device
+
     def classify(self, frame):
+        if self.device is not None and self.device.tapped:
+            return PageResult(page="page_daily", confidence=0.95)
         return PageResult(page="page_main", confidence=0.95)
 
 
@@ -127,6 +140,60 @@ def test_actions_disabled_by_default():
         raise AssertionError("tap allowed in observe-only mode")
     except DeviceError:
         pass
+
+
+def test_action_registry_and_approval_flow():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "config").mkdir()
+        (root / "config" / "A.json").write_text(json.dumps({
+            "script": {"device": {"serial": "mock"}}
+        }))
+        assets = root / "assets"
+        (assets / "buttons").mkdir(parents=True)
+        from PIL import Image
+        Image.new("RGB", (20, 20), (9, 99, 199)).save(assets / "buttons" / "btn.png")
+        (assets / "actions.json").write_text(json.dumps({"actions": [{
+            "id": "go_daily", "page": "page_main", "kind": "tap",
+            "risk": "low", "requires_approval": True,
+            "target": {"asset": "buttons/btn.png", "roi": [10, 10, 20, 20],
+                       "threshold": 0.9},
+            "expect": {"page": "page_daily", "timeout_s": 0.2},
+        }]}))
+        img = Image.new("RGB", (128, 128), (9, 99, 199))
+        frame = Frame(128, 128, img, 0)
+        dev = _MockDevice(frame)
+        store = RunnerStore(root / "r.db")
+        store.start_account("A", "assist")
+        store.set_control(process_enabled=1)
+        reg = ActionRegistry(assets)
+        svc = RunnerService(
+            store, oas_root=str(root), asset_root=str(assets),
+            devices={"A": DeviceActor(dev)},
+            classifier=_MockClassifier(dev),
+            allow_actions=True, registry=reg,
+            observe_min_s=0.001, observe_max_s=0.002,
+            action_delay_min_s=0, action_delay_max_s=0,
+            verify_min_s=0.001, verify_max_s=0.002)
+        store.request_action("A", "go_daily")
+        out = asyncio.run(svc.process_once("A"))
+        assert out["kind"] == "request"
+        assert store.account("A")["runner_state"] == "WAITING_APPROVAL"
+        ap = store.pending_approval("A")
+        assert ap and ap["status"] == "pending" and not dev.tapped
+        # Pending approval blocks execution.
+        assert asyncio.run(svc.process_once("A"))["kind"] == "approval"
+        assert not dev.tapped
+        # Human approves; next process_once executes one tap and verifies.
+        store.set_approval(ap["id"], "approved", "test approval")
+        out = asyncio.run(svc.process_once("A"))
+        assert out["kind"] == "approval"
+        assert dev.tapped
+        assert store.account("A")["runner_state"] == "IDLE"
+        aps = store.approvals("A")
+        assert aps and aps[0]["status"] == "executed"
+        acts = store.actions("A")
+        assert acts and acts[0]["result"] == "ok" and acts[0]["page_after"] == "page_daily"
 
 
 if __name__ == "__main__":

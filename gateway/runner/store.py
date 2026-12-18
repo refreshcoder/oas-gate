@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+import uuid
 from datetime import datetime
 
 
@@ -77,7 +78,9 @@ class RunnerStore:
                 page_after TEXT NOT NULL DEFAULT '',
                 result TEXT NOT NULL DEFAULT '',
                 duration_ms INTEGER NOT NULL DEFAULT 0,
-                error TEXT NOT NULL DEFAULT ''
+                error TEXT NOT NULL DEFAULT '',
+                screenshot_before TEXT NOT NULL DEFAULT '',
+                screenshot_after TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS runner_approvals (
                 id TEXT PRIMARY KEY,
@@ -99,7 +102,22 @@ class RunnerStore:
                 pid INTEGER,
                 heartbeat_at REAL NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS runner_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                acc TEXT NOT NULL,
+                action_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'requested',
+                created_at TEXT NOT NULL,
+                processed_at TEXT NOT NULL DEFAULT ''
+            );
             """)
+            # Lightweight migration for DBs created before screenshot paths
+            # were added to runner_actions.
+            cols = {r[1] for r in con.execute("PRAGMA table_info(runner_actions)")}
+            if "screenshot_before" not in cols:
+                con.execute("ALTER TABLE runner_actions ADD COLUMN screenshot_before TEXT NOT NULL DEFAULT ''")
+            if "screenshot_after" not in cols:
+                con.execute("ALTER TABLE runner_actions ADD COLUMN screenshot_after TEXT NOT NULL DEFAULT ''")
             con.execute(
                 "INSERT OR IGNORE INTO runner_control(id,updated_at) VALUES(1,?)",
                 (time.time(),))
@@ -197,11 +215,16 @@ class RunnerStore:
         return self.update_account(acc, runner_state="IDLE", last_error="")
 
     def start_observe(self, acc: str) -> dict:
+        return self.start_account(acc, "observe")
+
+    def start_account(self, acc: str, mode: str = "observe") -> dict:
         a = self.ensure_account(acc)
         if a.get("runner_state") == "PAUSED_SAFETY":
             raise ValueError("PAUSED_SAFETY must be acknowledged before start")
+        if mode not in ("observe", "assist"):
+            raise ValueError("unsupported mode")
         return self.update_account(
-            acc, enabled=1, mode="observe", playbook_id="observe",
+            acc, enabled=1, mode=mode, playbook_id=("observe" if mode == "observe" else ""),
             runner_state="IDLE", last_error="")
 
     def pause_safety(self, acc: str, reason: str) -> dict:
@@ -271,6 +294,7 @@ class RunnerStore:
         allowed = {
             "run_id", "step_id", "kind", "target", "risk", "approval_id",
             "source", "page_before", "page_after", "result", "duration_ms", "error",
+            "screenshot_before", "screenshot_after",
         }
         vals = {k: fields.get(k, "") for k in allowed}
         con = self._con()
@@ -290,5 +314,116 @@ class RunnerStore:
             return [dict(r) for r in con.execute(
                 "SELECT * FROM runner_actions WHERE acc=? ORDER BY id DESC LIMIT ?",
                 (acc, max(1, min(500, int(limit))))).fetchall()]
+        finally:
+            con.close()
+
+    # ---------- action requests / approvals ----------
+    def request_action(self, acc: str, action_id: str) -> int:
+        con = self._con()
+        try:
+            cur = con.execute(
+                "INSERT INTO runner_requests(acc,action_id,status,created_at) VALUES(?,?,?,?)",
+                (acc, action_id, "requested", _now()))
+            con.commit()
+            return int(cur.lastrowid)
+        finally:
+            con.close()
+
+    def pending_request(self, acc: str) -> dict | None:
+        con = self._con()
+        try:
+            r = con.execute(
+                "SELECT * FROM runner_requests WHERE acc=? AND status='requested' "
+                "ORDER BY id LIMIT 1", (acc,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            con.close()
+
+    def finish_request(self, rid: int, status: str = "processed") -> None:
+        con = self._con()
+        try:
+            con.execute("UPDATE runner_requests SET status=?, processed_at=? WHERE id=?",
+                        (status, _now(), rid))
+            con.commit()
+        finally:
+            con.close()
+
+    def create_approval(self, acc: str, *, run_id: str, step_id: str,
+                        proposal: dict, page: str, confidence: float,
+                        risk: str, ttl_s: int = 300) -> str:
+        aid = uuid.uuid4().hex[:12]
+        now = time.time()
+        created = _now()
+        expires = datetime.fromtimestamp(now + ttl_s).astimezone().isoformat(
+            timespec="milliseconds")
+        con = self._con()
+        try:
+            con.execute(
+                "INSERT INTO runner_approvals(id,acc,run_id,step_id,proposal_json,page,"
+                "confidence,risk,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (aid, acc, run_id, step_id, json.dumps(proposal, ensure_ascii=False),
+                 page, float(confidence), risk, "pending", created, expires))
+            con.commit()
+        finally:
+            con.close()
+        return aid
+
+    def approval(self, aid: str) -> dict | None:
+        con = self._con()
+        try:
+            r = con.execute("SELECT * FROM runner_approvals WHERE id=?", (aid,)).fetchone()
+            if not r:
+                return None
+            d = dict(r)
+            try:
+                d["proposal"] = json.loads(d.get("proposal_json") or "{}")
+            except Exception:  # noqa: BLE001
+                d["proposal"] = {}
+            return d
+        finally:
+            con.close()
+
+    def pending_approval(self, acc: str) -> dict | None:
+        con = self._con()
+        try:
+            r = con.execute(
+                "SELECT * FROM runner_approvals WHERE acc=? AND status IN ('pending','approved') "
+                "ORDER BY created_at LIMIT 1", (acc,)).fetchone()
+            if not r:
+                return None
+            d = dict(r)
+            try:
+                d["proposal"] = json.loads(d.get("proposal_json") or "{}")
+            except Exception:  # noqa: BLE001
+                d["proposal"] = {}
+            return d
+        finally:
+            con.close()
+
+    def set_approval(self, aid: str, status: str, reason: str = "") -> dict | None:
+        if status not in ("approved", "rejected", "expired", "executed", "failed"):
+            raise ValueError("invalid approval status")
+        con = self._con()
+        try:
+            con.execute(
+                "UPDATE runner_approvals SET status=?, reason=?, decided_at=? WHERE id=?",
+                (status, str(reason)[:500], _now(), aid))
+            con.commit()
+        finally:
+            con.close()
+        return self.approval(aid)
+
+    def approvals(self, acc: str, limit: int = 50) -> list[dict]:
+        con = self._con()
+        try:
+            rows = [dict(r) for r in con.execute(
+                "SELECT * FROM runner_approvals WHERE acc=? ORDER BY created_at DESC LIMIT ?",
+                (acc, max(1, min(200, int(limit))))).fetchall()]
+            for d in rows:
+                try:
+                    d["proposal"] = json.loads(d.get("proposal_json") or "{}")
+                except Exception:  # noqa: BLE001
+                    d["proposal"] = {}
+            return rows
         finally:
             con.close()

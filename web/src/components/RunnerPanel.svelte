@@ -6,6 +6,7 @@
   let status = $state<any>(null);
   let selected = $state<string>('');
   let detail = $state<any>(null);
+  let catalog = $state<any[]>([]);
   let busy = $state<string>('');
   let tick = $state(0);
   let timer: any = null;
@@ -62,8 +63,28 @@
     act('安全恢复', () => api(`/accounts/${encodeURIComponent(a.acc)}/safety-resume`, 'POST', { reason }));
   }
 
+  async function loadCatalog() {
+    try {
+      const d = await api('/actions');
+      catalog = d.actions ?? [];
+    } catch { catalog = []; }
+  }
+
+  function requestAction(a: any, actionId: string) {
+    act(`提议 ${actionId}`, () => api(`/accounts/${encodeURIComponent(a.acc)}/actions/request`, 'POST', { action_id: actionId }));
+  }
+
+  function decide(a: any, approval: any, decision: 'approve' | 'reject') {
+    act(decision === 'approve' ? '批准动作' : '拒绝动作', () => api(
+      `/accounts/${encodeURIComponent(a.acc)}/approvals/${encodeURIComponent(approval.id)}`,
+      'POST',
+      { decision, reason: decision === 'approve' ? 'UI 人工确认' : 'UI 拒绝' },
+    ));
+  }
+
   onMount(() => {
     void refresh();
+    void loadCatalog();
     timer = setInterval(refresh, 2500);
     return () => clearInterval(timer);
   });
@@ -72,6 +93,11 @@
   const acct = $derived(accounts.find((a: any) => a.acc === selected) ?? null);
   const evs = $derived(detail?.events ?? []);
   const actions = $derived(detail?.actions ?? []);
+  const approvals = $derived(detail?.approvals ?? []);
+  const pendingApprovals = $derived(approvals.filter((x: any) => x.status === 'pending'));
+  const availableActions = $derived(acct
+    ? catalog.filter((x: any) => x.page === acct.last_page)
+    : []);
 </script>
 
 <div class="space-y-3">
@@ -138,6 +164,10 @@
                 onclick={() => act('禁用账号', () => api(`/accounts/${encodeURIComponent(acct.acc)}/disable`, 'POST', {}))}>禁用</button>
               <button class="text-[11px] px-2 py-1 rounded border border-[var(--line)] disabled:opacity-40" disabled={!!busy}
                 onclick={() => act('开始观察', () => api(`/accounts/${encodeURIComponent(acct.acc)}/start`, 'POST', { mode: 'observe' }))}>开始观察</button>
+              {#if status.actions_enabled}
+                <button class="text-[11px] px-2 py-1 rounded border border-[var(--violet)]/50 text-[var(--violet)] disabled:opacity-40" disabled={!!busy}
+                  onclick={() => act('开始 assist', () => api(`/accounts/${encodeURIComponent(acct.acc)}/start`, 'POST', { mode: 'assist' }))}>开始 assist</button>
+              {/if}
               <button class="text-[11px] px-2 py-1 rounded border border-[var(--line)] disabled:opacity-40" disabled={!!busy}
                 onclick={() => act('暂停', () => api(`/accounts/${encodeURIComponent(acct.acc)}/pause`, 'POST', { reason: 'UI 手动暂停' }))}>暂停</button>
               <button class="text-[11px] px-2 py-1 rounded border border-[var(--line)] disabled:opacity-40" disabled={!!busy}
@@ -150,6 +180,42 @@
             {#if acct.last_error}
               <div class="text-[11px] text-[var(--amber)] mt-2 break-words">{acct.last_error}</div>
             {/if}
+            {#if status.actions_enabled}
+              <div class="mt-3 pt-3 border-t border-[var(--line)]">
+                <div class="text-[11.5px] text-[var(--dim2)] mb-1.5">单步人工动作（每次必须审批）</div>
+                {#if acct.mode !== 'assist'}
+                  <div class="text-[10.5px] text-[var(--dim2)]">当前为 {acct.mode} 模式；切换到 assist 后才能提议动作。</div>
+                {:else if availableActions.length === 0}
+                  <div class="text-[10.5px] text-[var(--dim2)]">当前页面 {acct.last_page || '—'} 没有配置动作。</div>
+                {:else}
+                  <div class="flex gap-1.5 flex-wrap">
+                    {#each availableActions as item}
+                      <button class="text-[10.5px] px-2 py-1 rounded border border-[var(--violet)]/40 text-[var(--violet)] disabled:opacity-40"
+                        disabled={!!busy || pendingApprovals.length > 0}
+                        title={item.source}
+                        onclick={() => requestAction(acct, item.id)}>{item.id}</button>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {:else}
+              <div class="mt-3 text-[10.5px] text-[var(--dim2)]">动作执行未启用（RUNNER_ACTIONS_ENABLED=0）；仅可观察。</div>
+            {/if}
+            {#each pendingApprovals as approval}
+              <div class="mt-2 rounded-lg border border-[var(--amber)]/40 bg-[var(--amber)]/5 p-2.5">
+                <div class="text-[11.5px] text-[var(--amber)]">等待人工审批：{approval.proposal?.action_id}</div>
+                <div class="text-[10.5px] text-[var(--dim2)] mt-1 font-mono break-all">
+                  page={approval.proposal?.page} point={JSON.stringify(approval.proposal?.point)} score={approval.proposal?.score}
+                </div>
+                <div class="text-[10.5px] text-[var(--dim2)] mt-1">风险：{approval.risk} · 到期：{String(approval.expires_at || '').slice(0, 19)}</div>
+                <div class="flex gap-1.5 mt-2">
+                  <button class="text-[10.5px] px-2 py-1 rounded border border-[var(--green)]/50 text-[var(--green)] disabled:opacity-40" disabled={!!busy}
+                    onclick={() => decide(acct, approval, 'approve')}>批准并执行</button>
+                  <button class="text-[10.5px] px-2 py-1 rounded border border-[var(--red)]/50 text-[var(--red)] disabled:opacity-40" disabled={!!busy}
+                    onclick={() => decide(acct, approval, 'reject')}>拒绝</button>
+                </div>
+              </div>
+            {/each}
             {#if acct.last_screenshot}
               <div class="mt-3 rounded-lg border border-[var(--line)] bg-black/20 overflow-hidden">
                 {#if !shotFailed}

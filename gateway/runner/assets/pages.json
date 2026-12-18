@@ -1,21 +1,136 @@
 {
+  "_note": "Templates and ROIs imported from OAS assets.py; no recalibration per project decision. roi_front is kept as roi fallback; roi_back is the OAS search region.",
   "pages": [
+    {
+      "id": "page_login",
+      "required": [
+        {
+          "id": "login_16",
+          "asset": "pages/page_login.png",
+          "roi": [
+            8,
+            558,
+            64,
+            80
+          ],
+          "roi_back": [
+            1,
+            547,
+            241,
+            105
+          ],
+          "threshold": 0.8
+        }
+      ]
+    },
     {
       "id": "page_main",
       "required": [
-        {"id": "check_main", "asset": "pages/page_main.png", "roi": [807, 108, 76, 45], "threshold": 0.90}
+        {
+          "id": "check_main",
+          "asset": "pages/page_main.png",
+          "roi": [
+            807,
+            108,
+            76,
+            45
+          ],
+          "roi_back": [
+            49,
+            98,
+            1033,
+            74
+          ],
+          "threshold": 0.95
+        }
       ]
     },
     {
       "id": "page_guild",
       "required": [
-        {"id": "check_guild", "asset": "pages/page_guild.png", "roi": [1072, 630, 49, 46], "threshold": 0.80}
+        {
+          "id": "check_guild",
+          "asset": "pages/page_guild.png",
+          "roi": [
+            1072,
+            630,
+            49,
+            46
+          ],
+          "roi_back": [
+            1072,
+            630,
+            49,
+            46
+          ],
+          "threshold": 0.8
+        }
       ]
     },
     {
       "id": "page_reward",
       "required": [
-        {"id": "ui_reward", "asset": "pages/page_reward.png", "roi": [530, 126, 211, 66], "threshold": 0.75}
+        {
+          "id": "ui_reward",
+          "asset": "pages/page_reward.png",
+          "roi": [
+            530,
+            126,
+            211,
+            66
+          ],
+          "roi_back": [
+            464,
+            69,
+            352,
+            303
+          ],
+          "threshold": 0.73
+        }
+      ]
+    },
+    {
+      "id": "page_mail",
+      "required": [
+        {
+          "id": "mail_title",
+          "asset": "pages/page_mail.png",
+          "roi": [
+            520,
+            48,
+            245,
+            41
+          ],
+          "roi_back": [
+            520,
+            48,
+            245,
+            41
+          ],
+          "threshold": 0.8
+        }
+      ]
+    },
+    {
+      "id": "page_daily",
+      "required": [
+        {
+          "id": "check_daily",
+          "asset": "pages/page_daily.png",
+          "roi": [
+            28,
+            515,
+            58,
+            62
+          ],
+          "roi_back": [
+            1,
+            487,
+            154,
+            145
+          ],
+          "threshold": 0.8
+        }
       ]
     }
   ]

@@ -142,6 +142,14 @@ class DeviceActor:
         async with self._lock:
             return await self.device.screenshot()
 
+    async def tap(self, x: int, y: int) -> None:
+        async with self._lock:
+            await self.device.tap(x, y)
+
+    async def back(self) -> None:
+        async with self._lock:
+            await self.device.back()
+
 
 def discover_accounts(config_root: str | os.PathLike) -> dict[str, str]:
     """Return account -> serial from OAS config/*.json without loading OAS."""
