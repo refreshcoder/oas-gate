@@ -57,6 +57,7 @@
 | [07-storage-events-observability.md](./07-storage-events-observability.md) | SQLite、事件模型、审计、指标 |
 | [08-testing-and-rollout.md](./08-testing-and-rollout.md) | 测试、回放、分阶段上线和验收 |
 | [09-oas-reuse.md](./09-oas-reuse.md) | OAS/OASGate 资源复用清单和禁用项 |
+| [10-detection-risk-research.md](./10-detection-risk-research.md) | 反检测公开研究、数据可得性和风险边界 |
 
 ## 4. 核心架构决策
 
