@@ -6,9 +6,11 @@ switch it to observe mode, but cannot send taps/restarts/login commands.
 from __future__ import annotations
 
 import time
+import os
 from pathlib import Path
 
 from fastapi import APIRouter, Body, HTTPException
+from fastapi.responses import FileResponse
 
 from . import settings
 from .device import discover_accounts
@@ -195,3 +197,25 @@ async def events(aid: str, limit: int = 100):
 async def actions(aid: str, limit: int = 100):
     _require(aid)
     return {"actions": _store().actions(aid, limit)}
+
+
+def _shot_root() -> Path:
+    return Path(os.environ.get("RUNNER_SHOT_ROOT") or "/tmp/oas-runner-shots").resolve()
+
+
+@router.get("/accounts/{aid}/screenshot")
+async def screenshot(aid: str):
+    """Latest observe frame only; never triggers a new capture."""
+    a = _require(aid)
+    raw = str(a.get("last_screenshot") or "")
+    if not raw:
+        raise HTTPException(status_code=404, detail={"code": "NO_SCREENSHOT"})
+    root = _shot_root()
+    try:
+        p = Path(raw).resolve()
+        p.relative_to(root)
+    except Exception:
+        raise HTTPException(status_code=403, detail={"code": "BAD_SCREENSHOT_PATH"})
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail={"code": "NO_SCREENSHOT"})
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})

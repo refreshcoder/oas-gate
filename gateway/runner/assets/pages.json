@@ -1,0 +1,22 @@
+{
+  "pages": [
+    {
+      "id": "page_main",
+      "required": [
+        {"id": "check_main", "asset": "pages/page_main.png", "roi": [807, 108, 76, 45], "threshold": 0.90}
+      ]
+    },
+    {
+      "id": "page_guild",
+      "required": [
+        {"id": "check_guild", "asset": "pages/page_guild.png", "roi": [1072, 630, 49, 46], "threshold": 0.80}
+      ]
+    },
+    {
+      "id": "page_reward",
+      "required": [
+        {"id": "ui_reward", "asset": "pages/page_reward.png", "roi": [530, 126, 211, 66], "threshold": 0.75}
+      ]
+    }
+  ]
+}

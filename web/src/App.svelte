@@ -19,6 +19,7 @@
   import TimelineWaterfall from './components/TimelineWaterfall.svelte';
   import TaskDetail from './components/TaskDetail.svelte';
   import ServicePanel from './components/ServicePanel.svelte';
+  import RunnerPanel from './components/RunnerPanel.svelte';
   import TaskManager from './components/TaskManager.svelte';
   import HandlingBar from './components/HandlingBar.svelte';
   import ErrorTrace from './components/ErrorTrace.svelte';
@@ -497,8 +498,8 @@
     && (!logQ || l.text.includes(logQ) || (l.task || '').includes(logQ) || (l.task_label || '').includes(logQ))));
 
   const SHEET_TABS = ['logs', 'history', 'config', 'tasks', 'errors'] as const;
-  type SheetTab = typeof SHEET_TABS[number] | 'detail' | 'service';
-  const SHEET_TITLE: Record<string, string> = { logs: '日志', history: '历史', config: '配置', tasks: '任务', errors: '故障记录', detail: '任务详情', service: 'OAS 服务' };
+  type SheetTab = typeof SHEET_TABS[number] | 'detail' | 'service' | 'runner';
+  const SHEET_TITLE: Record<string, string> = { logs: '日志', history: '历史', config: '配置', tasks: '任务', errors: '故障记录', detail: '任务详情', service: 'OAS 服务', runner: 'Runner 控制台' };
   let sheet = $state<SheetTab | null>(null);
   let connInfoOpen = $state(false);
   let statusInfo = $state<any>(null);
@@ -539,6 +540,10 @@
     sheet = null;
     detailData = null;
     if (acc) go('#/a/' + acc.id + '/overview');
+  }
+
+  function openRunner() {
+    sheet = 'runner';
   }
 
   /** 打开单次任务详情（时间轴行/历史行），不默认跳日志 */
@@ -717,7 +722,7 @@
   {#if aiOpen}
     <AiPanel onclose={() => { aiOpen = false; void refreshAiStatus(); }} onchange={refreshAiStatus} />
   {/if}
-  {#if sheet && (acc || sheet === 'service')}
+  {#if sheet && (acc || sheet === 'service' || sheet === 'runner')}
     <div class="fixed inset-0 z-[54] bg-black/40" role="presentation" onclick={closeSheet}></div>
     <div
       class="fixed top-0 right-0 bottom-0 z-[55] w-[min(760px,100vw)] bg-[var(--panel)] border-l border-[var(--line2)] shadow-2xl flex flex-col"
@@ -737,6 +742,8 @@
           <TaskManager aid={acc.id} onadvanced={(task) => { configFocus = { task, n: (configFocus?.n ?? 0) + 1 }; openSheet('config'); }} />
         {:else if sheet === 'service'}
           <ServicePanel onmessage={showToast} />
+        {:else if sheet === 'runner'}
+          <RunnerPanel onmessage={showToast} />
         {:else if sheet === 'logs'}
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <!-- 视图切换：segmented control（规格要求，不用下拉） -->
@@ -898,6 +905,10 @@
     <button class="ghost top-btn shrink-0" onclick={openService}
       title="OAS 管理（启停/更新/仓库分支/版本）" aria-label="OAS 管理">
       <span class="hidden sm:inline">OAS</span><span class="sm:hidden">⚙</span>
+    </button>
+    <button class="ghost top-btn shrink-0" onclick={openRunner}
+      title="Runner 控制台（Phase 1 只观察）" aria-label="Runner 控制台">
+      <span class="hidden sm:inline">Runner</span><span class="sm:hidden">R</span>
     </button>
 
     <button
