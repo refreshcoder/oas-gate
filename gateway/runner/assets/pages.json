@@ -1,12 +1,583 @@
 {
-  "_note": "Templates and ROIs imported from OAS assets.py; no recalibration per project decision. roi_front is kept as roi fallback; roi_back is the OAS search region.",
+  "_note": "Generated from OAS assets.py/default_pages.py; ROIs/thresholds are OAS values. No recalibration.",
   "pages": [
     {
-      "id": "page_login",
+      "id": "page_network_error",
+      "priority": 90,
+      "any_of": [
+        {
+          "id": "network_abnormal",
+          "asset": "pages/network_abnormal.png",
+          "roi": [
+            583,
+            330,
+            221,
+            67
+          ],
+          "roi_back": [
+            583,
+            330,
+            221,
+            67
+          ],
+          "threshold": 0.8,
+          "source": "GlobalGameAssets.I_NETWORK_ABNORMAL"
+        },
+        {
+          "id": "network_error",
+          "asset": "pages/network_error.png",
+          "roi": [
+            431,
+            253,
+            416,
+            208
+          ],
+          "roi_back": [
+            431,
+            253,
+            416,
+            208
+          ],
+          "threshold": 0.8,
+          "source": "GlobalGameAssets.I_NETWORK_ERROR"
+        }
+      ]
+    },
+    {
+      "id": "page_battle_team_exit",
+      "priority": 75,
       "required": [
         {
-          "id": "login_16",
-          "asset": "pages/page_login.png",
+          "id": "I_GB_CHECK_TEAM_EXIT",
+          "asset": "oas_pages/page_battle_team_exit/I_GB_CHECK_TEAM_EXIT.png",
+          "roi": [
+            507,
+            288,
+            270,
+            54
+          ],
+          "roi_back": [
+            411,
+            233,
+            452,
+            247
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_GB_CHECK_TEAM_EXIT"
+        }
+      ]
+    },
+    {
+      "id": "page_area_boss",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_AREA_BOSS",
+          "asset": "oas_pages/page_area_boss/I_CHECK_AREA_BOSS.png",
+          "roi": [
+            20,
+            320,
+            150,
+            130
+          ],
+          "roi_back": [
+            20,
+            320,
+            150,
+            130
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_AREA_BOSS"
+        }
+      ]
+    },
+    {
+      "id": "page_awake_zones",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_AWAKE",
+          "asset": "oas_pages/page_awake_zones/I_CHECK_AWAKE.png",
+          "roi": [
+            165,
+            533,
+            39,
+            45
+          ],
+          "roi_back": [
+            115,
+            521,
+            201,
+            120
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_AWAKE"
+        }
+      ]
+    },
+    {
+      "id": "page_bondling_fairyland",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_BONDLING_FAIRYLAND",
+          "asset": "oas_pages/page_bondling_fairyland/I_CHECK_BONDLING_FAIRYLAND.png",
+          "roi": [
+            614,
+            660,
+            56,
+            49
+          ],
+          "roi_back": [
+            582,
+            630,
+            130,
+            90
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_BONDLING_FAIRYLAND"
+        }
+      ]
+    },
+    {
+      "id": "page_collection",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_COLLECTION",
+          "asset": "oas_pages/page_collection/I_CHECK_COLLECTION.png",
+          "roi": [
+            380,
+            620,
+            100,
+            100
+          ],
+          "roi_back": [
+            371,
+            608,
+            880,
+            112
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_COLLECTION"
+        }
+      ]
+    },
+    {
+      "id": "page_daily",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_DAILY",
+          "asset": "oas_pages/page_daily/I_CHECK_DAILY.png",
+          "roi": [
+            28,
+            515,
+            58,
+            62
+          ],
+          "roi_back": [
+            1,
+            487,
+            154,
+            145
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_DAILY"
+        }
+      ]
+    },
+    {
+      "id": "page_delegation",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_DELEGATION",
+          "asset": "oas_pages/page_delegation/I_CHECK_DELEGATION.png",
+          "roi": [
+            839,
+            132,
+            49,
+            45
+          ],
+          "roi_back": [
+            839,
+            132,
+            49,
+            45
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_DELEGATION"
+        }
+      ]
+    },
+    {
+      "id": "page_demon_encounter",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_DEMON_ENCOUNTER_2",
+          "asset": "oas_pages/page_demon_encounter/I_CHECK_DEMON_ENCOUNTER_2.png",
+          "roi": [
+            501,
+            441,
+            53,
+            122
+          ],
+          "roi_back": [
+            358,
+            326,
+            370,
+            288
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_DEMON_ENCOUNTER_2"
+        }
+      ]
+    },
+    {
+      "id": "page_demon_encounter_realworld",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_DEMON_ENCOUNTER_REALWORLD",
+          "asset": "oas_pages/page_demon_encounter_realworld/I_CHECK_DEMON_ENCOUNTER_REALWORLD.png",
+          "roi": [
+            26,
+            658,
+            42,
+            43
+          ],
+          "roi_back": [
+            2,
+            619,
+            100,
+            100
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_DEMON_ENCOUNTER_REALWORLD"
+        }
+      ]
+    },
+    {
+      "id": "page_draft_duel",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_DRAFT_DUEL",
+          "asset": "oas_pages/page_draft_duel/I_CHECK_DRAFT_DUEL.png",
+          "roi": [
+            1051,
+            612,
+            56,
+            58
+          ],
+          "roi_back": [
+            1029,
+            594,
+            100,
+            100
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_DRAFT_DUEL"
+        }
+      ]
+    },
+    {
+      "id": "page_duel",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_DUEL",
+          "asset": "oas_pages/page_duel/I_CHECK_DUEL.png",
+          "roi": [
+            149,
+            16,
+            64,
+            38
+          ],
+          "roi_back": [
+            133,
+            0,
+            110,
+            74
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_DUEL"
+        }
+      ]
+    },
+    {
+      "id": "page_entertainment",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_ENTERTAINMENT",
+          "asset": "oas_pages/page_entertainment/I_CHECK_ENTERTAINMENT.png",
+          "roi": [
+            151,
+            18,
+            102,
+            40
+          ],
+          "roi_back": [
+            151,
+            18,
+            102,
+            40
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_ENTERTAINMENT"
+        }
+      ]
+    },
+    {
+      "id": "page_exploration",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_EXPLORATION",
+          "asset": "oas_pages/page_exploration/I_CHECK_EXPLORATION.png",
+          "roi": [
+            1152,
+            148,
+            21,
+            22
+          ],
+          "roi_back": [
+            1138,
+            134,
+            56,
+            50
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_EXPLORATION"
+        }
+      ]
+    },
+    {
+      "id": "page_friends",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_FRIENDS",
+          "asset": "oas_pages/page_friends/I_CHECK_FRIENDS.png",
+          "roi": [
+            27,
+            251,
+            29,
+            47
+          ],
+          "roi_back": [
+            5,
+            216,
+            86,
+            106
+          ],
+          "threshold": 0.7,
+          "source": "GameUiAssets.I_CHECK_FRIENDS"
+        }
+      ]
+    },
+    {
+      "id": "page_goryou_realm",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_GORYOU",
+          "asset": "oas_pages/page_goryou_realm/I_CHECK_GORYOU.png",
+          "roi": [
+            880,
+            8,
+            30,
+            39
+          ],
+          "roi_back": [
+            880,
+            8,
+            30,
+            39
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_GORYOU"
+        }
+      ]
+    },
+    {
+      "id": "page_guild",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_GUILD",
+          "asset": "oas_pages/page_guild/I_CHECK_GUILD.png",
+          "roi": [
+            1072,
+            630,
+            49,
+            46
+          ],
+          "roi_back": [
+            1072,
+            630,
+            49,
+            46
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_GUILD"
+        }
+      ]
+    },
+    {
+      "id": "page_heian_kitan",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_HEIAN_KITAN",
+          "asset": "oas_pages/page_heian_kitan/I_CHECK_HEIAN_KITAN.png",
+          "roi": [
+            27,
+            48,
+            47,
+            39
+          ],
+          "roi_back": [
+            27,
+            48,
+            47,
+            39
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_HEIAN_KITAN"
+        }
+      ]
+    },
+    {
+      "id": "page_hero_test",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_HERO_TEST",
+          "asset": "oas_pages/page_hero_test/I_CHECK_HERO_TEST.png",
+          "roi": [
+            148,
+            10,
+            133,
+            48
+          ],
+          "roi_back": [
+            137,
+            0,
+            157,
+            71
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_HERO_TEST"
+        }
+      ]
+    },
+    {
+      "id": "page_hunt",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_HUNT",
+          "asset": "oas_pages/page_hunt/I_CHECK_HUNT.png",
+          "roi": [
+            575,
+            30,
+            46,
+            25
+          ],
+          "roi_back": [
+            553,
+            1,
+            81,
+            68
+          ],
+          "threshold": 0.7,
+          "source": "GameUiAssets.I_CHECK_HUNT"
+        }
+      ]
+    },
+    {
+      "id": "page_hunt_kirin",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_HUNT_KIRIN",
+          "asset": "oas_pages/page_hunt_kirin/I_CHECK_HUNT_KIRIN.png",
+          "roi": [
+            353,
+            240,
+            30,
+            54
+          ],
+          "roi_back": [
+            328,
+            234,
+            81,
+            68
+          ],
+          "threshold": 0.7,
+          "source": "GameUiAssets.I_CHECK_HUNT_KIRIN"
+        }
+      ]
+    },
+    {
+      "id": "page_hyakkiyakou",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_KYAKKIYAKOU",
+          "asset": "oas_pages/page_hyakkiyakou/I_CHECK_KYAKKIYAKOU.png",
+          "roi": [
+            1062,
+            564,
+            84,
+            73
+          ],
+          "roi_back": [
+            68,
+            519,
+            1185,
+            141
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_KYAKKIYAKOU"
+        }
+      ]
+    },
+    {
+      "id": "page_kekkai_toppa",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_KEKKAI_TOPPA",
+          "asset": "oas_pages/page_kekkai_toppa/I_KEKKAI_TOPPA.png",
+          "roi": [
+            1065,
+            3,
+            203,
+            61
+          ],
+          "roi_back": [
+            1065,
+            3,
+            203,
+            61
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_KEKKAI_TOPPA"
+        }
+      ]
+    },
+    {
+      "id": "page_login",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_LOGIN_16",
+          "asset": "oas_pages/page_login/I_LOGIN_16.png",
           "roi": [
             8,
             558,
@@ -19,73 +590,8 @@
             241,
             105
           ],
-          "threshold": 0.8
-        }
-      ]
-    },
-    {
-      "id": "page_main",
-      "required": [
-        {
-          "id": "check_main",
-          "asset": "pages/page_main.png",
-          "roi": [
-            807,
-            108,
-            76,
-            45
-          ],
-          "roi_back": [
-            49,
-            98,
-            1033,
-            74
-          ],
-          "threshold": 0.95
-        }
-      ]
-    },
-    {
-      "id": "page_guild",
-      "required": [
-        {
-          "id": "check_guild",
-          "asset": "pages/page_guild.png",
-          "roi": [
-            1072,
-            630,
-            49,
-            46
-          ],
-          "roi_back": [
-            1072,
-            630,
-            49,
-            46
-          ],
-          "threshold": 0.8
-        }
-      ]
-    },
-    {
-      "id": "page_reward",
-      "required": [
-        {
-          "id": "ui_reward",
-          "asset": "pages/page_reward.png",
-          "roi": [
-            530,
-            126,
-            211,
-            66
-          ],
-          "roi_back": [
-            464,
-            69,
-            352,
-            303
-          ],
-          "threshold": 0.73
+          "threshold": 0.8,
+          "source": "RestartAssets.I_LOGIN_16"
         }
       ]
     },
@@ -112,24 +618,998 @@
       ]
     },
     {
-      "id": "page_daily",
+      "id": "page_main",
+      "priority": 50,
       "required": [
         {
-          "id": "check_daily",
-          "asset": "pages/page_daily.png",
+          "id": "I_CHECK_MAIN",
+          "asset": "oas_pages/page_main/I_CHECK_MAIN.png",
           "roi": [
-            28,
-            515,
-            58,
-            62
+            807,
+            108,
+            76,
+            45
           ],
           "roi_back": [
-            1,
-            487,
-            154,
-            145
+            49,
+            98,
+            1033,
+            74
           ],
-          "threshold": 0.8
+          "threshold": 0.95,
+          "source": "GameUiAssets.I_CHECK_MAIN"
+        }
+      ]
+    },
+    {
+      "id": "page_mall",
+      "priority": 50,
+      "any_of": [
+        {
+          "id": "I_CHECK_MALL",
+          "asset": "oas_pages/page_mall/I_CHECK_MALL.png",
+          "roi": [
+            1087,
+            413,
+            47,
+            114
+          ],
+          "roi_back": [
+            1043,
+            397,
+            116,
+            155
+          ],
+          "threshold": 0.6,
+          "source": "GameUiAssets.I_CHECK_MALL"
+        },
+        {
+          "id": "I_CHECK_MALL_PURPLE",
+          "asset": "oas_pages/page_mall/I_CHECK_MALL_PURPLE.png",
+          "roi": [
+            231,
+            455,
+            131,
+            78
+          ],
+          "roi_back": [
+            201,
+            432,
+            185,
+            121
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_MALL_PURPLE"
+        }
+      ]
+    },
+    {
+      "id": "page_mall_recommend",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_MALL_RECOMMEND",
+          "asset": "oas_pages/page_mall_recommend/I_CHECK_MALL_RECOMMEND.png",
+          "roi": [
+            930,
+            12,
+            42,
+            37
+          ],
+          "roi_back": [
+            905,
+            0,
+            100,
+            100
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_MALL_RECOMMEND"
+        }
+      ]
+    },
+    {
+      "id": "page_onmyodo",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_ONMYODO",
+          "asset": "oas_pages/page_onmyodo/I_CHECK_ONMYODO.png",
+          "roi": [
+            1166,
+            117,
+            84,
+            547
+          ],
+          "roi_back": [
+            1166,
+            117,
+            84,
+            547
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_ONMYODO"
+        }
+      ]
+    },
+    {
+      "id": "page_pet",
+      "priority": 50,
+      "any_of": [
+        {
+          "id": "I_PET_CLAW",
+          "asset": "oas_pages/page_pet/I_PET_CLAW.png",
+          "roi": [
+            1171,
+            625,
+            55,
+            56
+          ],
+          "roi_back": [
+            1171,
+            625,
+            55,
+            56
+          ],
+          "threshold": 0.8,
+          "source": "PetsAssets.I_PET_CLAW"
+        },
+        {
+          "id": "I_PET_FEAST",
+          "asset": "oas_pages/page_pet/I_PET_FEAST.png",
+          "roi": [
+            849,
+            624,
+            69,
+            49
+          ],
+          "roi_back": [
+            849,
+            624,
+            69,
+            49
+          ],
+          "threshold": 0.8,
+          "source": "PetsAssets.I_PET_FEAST"
+        }
+      ]
+    },
+    {
+      "id": "page_realm_raid",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_REALM_RAID",
+          "asset": "oas_pages/page_realm_raid/I_CHECK_REALM_RAID.png",
+          "roi": [
+            129,
+            632,
+            52,
+            48
+          ],
+          "roi_back": [
+            66,
+            526,
+            233,
+            188
+          ],
+          "threshold": 0.7,
+          "source": "GameUiAssets.I_CHECK_REALM_RAID"
+        }
+      ]
+    },
+    {
+      "id": "page_secret_zones",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_SECRET_ZONES",
+          "asset": "oas_pages/page_secret_zones/I_CHECK_SECRET_ZONES.png",
+          "roi": [
+            1145,
+            592,
+            110,
+            119
+          ],
+          "roi_back": [
+            1145,
+            592,
+            110,
+            119
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_SECRET_ZONES"
+        }
+      ]
+    },
+    {
+      "id": "page_shikigami_records",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_RECORDS",
+          "asset": "oas_pages/page_shikigami_records/I_CHECK_RECORDS.png",
+          "roi": [
+            269,
+            71,
+            55,
+            50
+          ],
+          "roi_back": [
+            269,
+            71,
+            55,
+            50
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_RECORDS"
+        }
+      ]
+    },
+    {
+      "id": "page_shirin",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_SHRIN",
+          "asset": "oas_pages/page_shirin/I_CHECK_SHRIN.png",
+          "roi": [
+            80,
+            92,
+            33,
+            97
+          ],
+          "roi_back": [
+            56,
+            73,
+            84,
+            138
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_SHRIN"
+        }
+      ]
+    },
+    {
+      "id": "page_soul_zones",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_SOUL_ZONES",
+          "asset": "oas_pages/page_soul_zones/I_CHECK_SOUL_ZONES.png",
+          "roi": [
+            1188,
+            635,
+            48,
+            46
+          ],
+          "roi_back": [
+            1158,
+            616,
+            103,
+            93
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_SOUL_ZONES"
+        }
+      ]
+    },
+    {
+      "id": "page_summon",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_SUMMON",
+          "asset": "oas_pages/page_summon/I_CHECK_SUMMON.png",
+          "roi": [
+            750,
+            580,
+            30,
+            28
+          ],
+          "roi_back": [
+            578,
+            516,
+            419,
+            204
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_SUMMON"
+        }
+      ]
+    },
+    {
+      "id": "page_team",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_TEAM",
+          "asset": "oas_pages/page_team/I_CHECK_TEAM.png",
+          "roi": [
+            32,
+            585,
+            82,
+            65
+          ],
+          "roi_back": [
+            0,
+            563,
+            148,
+            139
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_TEAM"
+        }
+      ]
+    },
+    {
+      "id": "page_touch_fish",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_TOUCH_FISH",
+          "asset": "oas_pages/page_touch_fish/I_CHECK_TOUCH_FISH.png",
+          "roi": [
+            1082,
+            20,
+            27,
+            27
+          ],
+          "roi_back": [
+            1082,
+            20,
+            27,
+            27
+          ],
+          "threshold": 0.8,
+          "source": "WeeklyTriflesAssets.I_CHECK_TOUCH_FISH"
+        }
+      ]
+    },
+    {
+      "id": "page_town",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_TOWN",
+          "asset": "oas_pages/page_town/I_CHECK_TOWN.png",
+          "roi": [
+            1026,
+            106,
+            68,
+            82
+          ],
+          "roi_back": [
+            765,
+            98,
+            402,
+            96
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_TOWN"
+        }
+      ]
+    },
+    {
+      "id": "page_travel",
+      "priority": 50,
+      "required": [
+        {
+          "id": "I_CHECK_TRAVEL",
+          "asset": "oas_pages/page_travel/I_CHECK_TRAVEL.png",
+          "roi": [
+            1134,
+            583,
+            78,
+            77
+          ],
+          "roi_back": [
+            1134,
+            583,
+            78,
+            77
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_TRAVEL"
+        }
+      ]
+    },
+    {
+      "id": "page_act_list",
+      "priority": 25,
+      "required": [
+        {
+          "id": "I_CHECK_ACT_LIST",
+          "asset": "oas_pages/page_act_list/I_CHECK_ACT_LIST.png",
+          "roi": [
+            112,
+            13,
+            125,
+            44
+          ],
+          "roi_back": [
+            75,
+            3,
+            205,
+            66
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_ACT_LIST"
+        }
+      ]
+    },
+    {
+      "id": "page_battle",
+      "priority": 25,
+      "required": [
+        {
+          "id": "I_BATTLE_INFO",
+          "asset": "oas_pages/page_battle/I_BATTLE_INFO.png",
+          "roi": [
+            230,
+            12,
+            37,
+            39
+          ],
+          "roi_back": [
+            210,
+            1,
+            147,
+            72
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_BATTLE_INFO"
+        }
+      ]
+    },
+    {
+      "id": "page_battle_prepare",
+      "priority": 25,
+      "any_of": [
+        {
+          "id": "I_BUFF",
+          "asset": "oas_pages/page_battle_prepare/I_BUFF.png",
+          "roi": [
+            115,
+            670,
+            39,
+            36
+          ],
+          "roi_back": [
+            107,
+            668,
+            55,
+            49
+          ],
+          "threshold": 0.7,
+          "source": "GeneralBattleAssets.I_BUFF"
+        },
+        {
+          "id": "I_PREPARE_HIGHLIGHT",
+          "asset": "oas_pages/page_battle_prepare/I_PREPARE_HIGHLIGHT.png",
+          "roi": [
+            1128,
+            536,
+            100,
+            100
+          ],
+          "roi_back": [
+            1110,
+            500,
+            169,
+            200
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_PREPARE_HIGHLIGHT"
+        },
+        {
+          "id": "I_PREPARE_DARK",
+          "asset": "oas_pages/page_battle_prepare/I_PREPARE_DARK.png",
+          "roi": [
+            1131,
+            538,
+            100,
+            100
+          ],
+          "roi_back": [
+            1131,
+            538,
+            100,
+            100
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_PREPARE_DARK"
+        },
+        {
+          "id": "I_PRESET",
+          "asset": "oas_pages/page_battle_prepare/I_PRESET.png",
+          "roi": [
+            32,
+            650,
+            47,
+            45
+          ],
+          "roi_back": [
+            32,
+            650,
+            47,
+            45
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_PRESET"
+        },
+        {
+          "id": "I_PRESET_WIT_NUMBER",
+          "asset": "oas_pages/page_battle_prepare/I_PRESET_WIT_NUMBER.png",
+          "roi": [
+            40,
+            655,
+            37,
+            37
+          ],
+          "roi_back": [
+            9,
+            636,
+            100,
+            74
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_PRESET_WIT_NUMBER"
+        }
+      ]
+    },
+    {
+      "id": "page_battle_result",
+      "priority": 25,
+      "any_of": [
+        {
+          "id": "I_WIN",
+          "asset": "oas_pages/page_battle_result/I_WIN.png",
+          "roi": [
+            385,
+            47,
+            100,
+            100
+          ],
+          "roi_back": [
+            296,
+            33,
+            414,
+            224
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_WIN"
+        },
+        {
+          "id": "I_DE_WIN",
+          "asset": "oas_pages/page_battle_result/I_DE_WIN.png",
+          "roi": [
+            472,
+            49,
+            100,
+            100
+          ],
+          "roi_back": [
+            239,
+            36,
+            399,
+            133
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_DE_WIN"
+        },
+        {
+          "id": "I_FALSE",
+          "asset": "oas_pages/page_battle_result/I_FALSE.png",
+          "roi": [
+            413,
+            124,
+            100,
+            100
+          ],
+          "roi_back": [
+            413,
+            124,
+            100,
+            100
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_FALSE"
+        },
+        {
+          "id": "I_BATTLE_STATE_INFO",
+          "asset": "oas_pages/page_battle_result/I_BATTLE_STATE_INFO.png",
+          "roi": [
+            725,
+            51,
+            67,
+            31
+          ],
+          "roi_back": [
+            483,
+            18,
+            337,
+            102
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_BATTLE_STATE_INFO"
+        }
+      ]
+    },
+    {
+      "id": "page_battle_team",
+      "priority": 25,
+      "any_of": [
+        {
+          "id": "I_GI_EMOJI_1",
+          "asset": "oas_pages/page_battle_team/I_GI_EMOJI_1.png",
+          "roi": [
+            27,
+            526,
+            55,
+            51
+          ],
+          "roi_back": [
+            27,
+            526,
+            55,
+            51
+          ],
+          "threshold": 0.8,
+          "source": "GeneralInviteAssets.I_GI_EMOJI_1"
+        },
+        {
+          "id": "I_GI_EMOJI_2",
+          "asset": "oas_pages/page_battle_team/I_GI_EMOJI_2.png",
+          "roi": [
+            27,
+            622,
+            55,
+            51
+          ],
+          "roi_back": [
+            27,
+            622,
+            55,
+            51
+          ],
+          "threshold": 0.8,
+          "source": "GeneralInviteAssets.I_GI_EMOJI_2"
+        },
+        {
+          "id": "I_FIRE",
+          "asset": "oas_pages/page_battle_team/I_FIRE.png",
+          "roi": [
+            1179,
+            602,
+            81,
+            74
+          ],
+          "roi_back": [
+            1179,
+            602,
+            81,
+            74
+          ],
+          "threshold": 0.8,
+          "source": "GeneralInviteAssets.I_FIRE"
+        }
+      ]
+    },
+    {
+      "id": "page_reward",
+      "priority": 25,
+      "any_of": [
+        {
+          "id": "I_REWARD",
+          "asset": "oas_pages/page_reward/I_REWARD.png",
+          "roi": [
+            547,
+            518,
+            172,
+            96
+          ],
+          "roi_back": [
+            547,
+            518,
+            172,
+            96
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD"
+        },
+        {
+          "id": "I_GB_SKIN_CONFIRM",
+          "asset": "oas_pages/page_reward/I_GB_SKIN_CONFIRM.png",
+          "roi": [
+            594,
+            447,
+            90,
+            55
+          ],
+          "roi_back": [
+            594,
+            447,
+            90,
+            55
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_GB_SKIN_CONFIRM"
+        },
+        {
+          "id": "I_OVER_GHOST",
+          "asset": "oas_pages/page_reward/I_OVER_GHOST.png",
+          "roi": [
+            697,
+            409,
+            89,
+            32
+          ],
+          "roi_back": [
+            697,
+            409,
+            89,
+            32
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_OVER_GHOST"
+        },
+        {
+          "id": "I_REWARD_STATISTICS",
+          "asset": "oas_pages/page_reward/I_REWARD_STATISTICS.png",
+          "roi": [
+            51,
+            629,
+            54,
+            59
+          ],
+          "roi_back": [
+            51,
+            629,
+            54,
+            59
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_STATISTICS"
+        },
+        {
+          "id": "I_REWARD_GOLD",
+          "asset": "oas_pages/page_reward/I_REWARD_GOLD.png",
+          "roi": [
+            268,
+            178,
+            97,
+            69
+          ],
+          "roi_back": [
+            254,
+            163,
+            797,
+            261
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_GOLD"
+        },
+        {
+          "id": "I_REWARD_EXP_SOUL_4",
+          "asset": "oas_pages/page_reward/I_REWARD_EXP_SOUL_4.png",
+          "roi": [
+            806,
+            177,
+            97,
+            69
+          ],
+          "roi_back": [
+            254,
+            163,
+            797,
+            261
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_EXP_SOUL_4"
+        },
+        {
+          "id": "I_REWARD_GOLD_SNAKE_SKIN",
+          "asset": "oas_pages/page_reward/I_REWARD_GOLD_SNAKE_SKIN.png",
+          "roi": [
+            537,
+            176,
+            97,
+            75
+          ],
+          "roi_back": [
+            254,
+            163,
+            797,
+            261
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_GOLD_SNAKE_SKIN"
+        },
+        {
+          "id": "I_REWARD_PURPLE_SNAKE_SKIN",
+          "asset": "oas_pages/page_reward/I_REWARD_PURPLE_SNAKE_SKIN.png",
+          "roi": [
+            604,
+            213,
+            67,
+            37
+          ],
+          "roi_back": [
+            108,
+            163,
+            1070,
+            261
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_PURPLE_SNAKE_SKIN"
+        },
+        {
+          "id": "I_REWARD_SOUL_5",
+          "asset": "oas_pages/page_reward/I_REWARD_SOUL_5.png",
+          "roi": [
+            266,
+            533,
+            97,
+            20
+          ],
+          "roi_back": [
+            254,
+            163,
+            797,
+            396
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_SOUL_5"
+        },
+        {
+          "id": "I_REWARD_SOUL_6",
+          "asset": "oas_pages/page_reward/I_REWARD_SOUL_6.png",
+          "roi": [
+            942,
+            397,
+            97,
+            20
+          ],
+          "roi_back": [
+            254,
+            163,
+            797,
+            396
+          ],
+          "threshold": 0.8,
+          "source": "GeneralBattleAssets.I_REWARD_SOUL_6"
+        },
+        {
+          "id": "I_UI_REWARD",
+          "asset": "oas_pages/page_reward/I_UI_REWARD.png",
+          "roi": [
+            530,
+            126,
+            211,
+            66
+          ],
+          "roi_back": [
+            464,
+            69,
+            352,
+            303
+          ],
+          "threshold": 0.73,
+          "source": "GlobalGameAssets.I_UI_REWARD"
+        }
+      ]
+    },
+    {
+      "id": "page_six_gates",
+      "priority": 25,
+      "any_of": [
+        {
+          "id": "I_CHECK_MOON_SEA",
+          "asset": "oas_pages/page_six_gates/I_CHECK_MOON_SEA.png",
+          "roi": [
+            347,
+            163,
+            29,
+            106
+          ],
+          "roi_back": [
+            296,
+            117,
+            165,
+            256
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_MOON_SEA"
+        },
+        {
+          "id": "I_CHECK_INCENSE_REALM",
+          "asset": "oas_pages/page_six_gates/I_CHECK_INCENSE_REALM.png",
+          "roi": [
+            347,
+            163,
+            29,
+            106
+          ],
+          "roi_back": [
+            296,
+            117,
+            165,
+            256
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_INCENSE_REALM"
+        },
+        {
+          "id": "I_CHECK_SEASONRIFT_FOREST",
+          "asset": "oas_pages/page_six_gates/I_CHECK_SEASONRIFT_FOREST.png",
+          "roi": [
+            348,
+            158,
+            30,
+            106
+          ],
+          "roi_back": [
+            296,
+            117,
+            165,
+            256
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_SEASONRIFT_FOREST"
+        },
+        {
+          "id": "I_CHECK_PURE_BUDDHA_REALM",
+          "asset": "oas_pages/page_six_gates/I_CHECK_PURE_BUDDHA_REALM.png",
+          "roi": [
+            348,
+            158,
+            30,
+            106
+          ],
+          "roi_back": [
+            296,
+            117,
+            165,
+            256
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_PURE_BUDDHA_REALM"
+        },
+        {
+          "id": "I_CHECK_MANTRA_TOWER",
+          "asset": "oas_pages/page_six_gates/I_CHECK_MANTRA_TOWER.png",
+          "roi": [
+            348,
+            158,
+            30,
+            106
+          ],
+          "roi_back": [
+            296,
+            117,
+            165,
+            256
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_MANTRA_TOWER"
+        },
+        {
+          "id": "I_CHECK_PEACOCK_KINGDOM",
+          "asset": "oas_pages/page_six_gates/I_CHECK_PEACOCK_KINGDOM.png",
+          "roi": [
+            348,
+            158,
+            30,
+            106
+          ],
+          "roi_back": [
+            296,
+            117,
+            165,
+            256
+          ],
+          "threshold": 0.8,
+          "source": "GameUiAssets.I_CHECK_PEACOCK_KINGDOM"
         }
       ]
     }

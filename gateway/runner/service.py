@@ -107,6 +107,7 @@ class RunnerService:
         frame = await actor.screenshot()
         result = self.classifier.classify(frame)
         shot = self._save_shot(acc, frame, kind)
+        self.store.touch_usage(acc)
         return frame, result, shot
 
     def _record_observation(self, acc: str, result: PageResult, shot: str) -> None:
@@ -184,6 +185,17 @@ class RunnerService:
             self.store.update_account(acc, runner_state="IDLE",
                                       last_error="action not available on current page")
             return
+        allowed, limit_reason = self.store.action_allowed(acc, action_id)
+        if not allowed:
+            self.store.finish_request(req["id"], f"rejected:{limit_reason}")
+            self.store.pause_safety(acc, limit_reason)
+            self.store.add_event(acc, "runner.action.rejected", {
+                "request_id": req["id"], "action_id": action_id,
+                "reason": limit_reason,
+            })
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": limit_reason, "phase": "quota"})
+            return
         proposal = {
             "action_id": action_id,
             "page": result.page,
@@ -253,6 +265,21 @@ class RunnerService:
             return
         point = resolved.get("point") or prop.get("point")
         kind = str(resolved.get("kind") or prop.get("kind") or "tap")
+        allowed, limit_reason = self.store.consume_action(acc, action_id)
+        if not allowed:
+            self.store.set_approval(aid, "failed", limit_reason)
+            self.store.add_action(
+                acc, run_id=run_id, step_id=action_id, kind=kind,
+                target=str(prop.get("point") or ""), risk=str(prop.get("risk") or "low"),
+                approval_id=aid, source="human", page_before=result.page,
+                page_after=result.page, result="blocked",
+                duration_ms=int((time.monotonic() - start) * 1000),
+                error=limit_reason,
+                screenshot_before=before_shot, screenshot_after=before_shot)
+            self.store.pause_safety(acc, limit_reason)
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": limit_reason, "approval_id": aid, "phase": "quota"})
+            return
         # Random human-like pre-action delay, bounded and auditable.
         if self.action_delay_max_s > 0:
             await asyncio.sleep(random.uniform(self.action_delay_min_s, self.action_delay_max_s))

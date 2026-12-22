@@ -26,6 +26,7 @@ class Match:
 class PageResult:
     page: str = "page_unknown"
     confidence: float = 0.0
+    priority: int = 0
     matches: list[Match] = field(default_factory=list)
     unknown_reason: str | None = None
 
@@ -133,35 +134,60 @@ class PageClassifier:
     def classify(self, frame: Frame) -> PageResult:
         if not self.pages:
             return PageResult(unknown_reason=self.load_error or "no page rules")
-        results: list[tuple[float, str, list[Match]]] = []
+        results: list[tuple[int, float, str, list[Match]]] = []
         for spec in self.pages:
             pid = str(spec.get("id") or "")
             req = spec.get("required") or []
-            if not pid or not req:
+            any_req = spec.get("any_of") or []
+            if not pid or (not req and not any_req):
                 continue
             matches: list[Match] = []
-            ok = True
-            conf = 1.0
+            req_ok = True
+            req_conf = 1.0
             for rule in req:
                 tpl = self._asset(str(rule.get("asset") or ""))
                 if tpl is None:
-                    ok = False
+                    req_ok = False
                     break
                 score, rect = match_template(
                     frame.image, tpl, rule.get("roi"), rule.get("roi_back"))
                 threshold = float(rule.get("threshold", 0.85))
                 matches.append(Match(str(rule.get("id") or rule.get("asset")), score,
                                      rule.get("roi"), rect))
-                conf = min(conf, score)
+                req_conf = min(req_conf, score)
                 if score < threshold:
-                    ok = False
-            if ok:
-                results.append((conf, pid, matches))
+                    req_ok = False
+                    break
+            if not req_ok:
+                continue
+            any_conf = 1.0
+            if any_req:
+                any_conf = 0.0
+                for rule in any_req:
+                    tpl = self._asset(str(rule.get("asset") or ""))
+                    if tpl is None:
+                        continue
+                    score, rect = match_template(
+                        frame.image, tpl, rule.get("roi"), rule.get("roi_back"))
+                    threshold = float(rule.get("threshold", 0.85))
+                    matches.append(Match(str(rule.get("id") or rule.get("asset")), score,
+                                         rule.get("roi"), rect))
+                    if score >= threshold:
+                        any_conf = max(any_conf, score)
+                if any_conf <= 0.0:
+                    continue
+            conf = min(req_conf, any_conf)
+            results.append((int(spec.get("priority") or 50), conf, pid, matches))
         if not results:
             return PageResult(unknown_reason="no page matched")
-        results.sort(key=lambda x: x[0], reverse=True)
-        if len(results) > 1 and results[0][0] - results[1][0] < 0.03:
+        # OAS page priority wins first; confidence breaks ties. Different
+        # pages at the same priority with nearly equal confidence are
+        # ambiguous and must be treated as unknown.
+        results.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        if (len(results) > 1 and results[0][0] == results[1][0]
+                and results[0][1] - results[1][1] < 0.03):
             return PageResult(unknown_reason="ambiguous page match",
-                              matches=results[0][2])
-        conf, pid, matches = results[0]
-        return PageResult(page=pid, confidence=round(conf, 4), matches=matches)
+                              matches=results[0][3])
+        priority, conf, pid, matches = results[0]
+        return PageResult(page=pid, confidence=round(conf, 4),
+                          priority=priority, matches=matches)

@@ -11,6 +11,8 @@ import time
 import uuid
 from datetime import datetime
 
+from . import settings
+
 
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="milliseconds")
@@ -110,6 +112,19 @@ class RunnerStore:
                 created_at TEXT NOT NULL,
                 processed_at TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS runner_usage (
+                acc TEXT PRIMARY KEY,
+                minute_bucket INTEGER NOT NULL DEFAULT 0,
+                minute_count INTEGER NOT NULL DEFAULT 0,
+                last_action_at REAL NOT NULL DEFAULT 0,
+                last_target TEXT NOT NULL DEFAULT '',
+                day TEXT NOT NULL DEFAULT '',
+                day_actions INTEGER NOT NULL DEFAULT 0,
+                session_actions INTEGER NOT NULL DEFAULT 0,
+                active_seconds REAL NOT NULL DEFAULT 0,
+                session_started_at REAL NOT NULL DEFAULT 0,
+                last_tick_at REAL NOT NULL DEFAULT 0
+            );
             """)
             # Lightweight migration for DBs created before screenshot paths
             # were added to runner_actions.
@@ -204,6 +219,7 @@ class RunnerStore:
         return self.account(acc) or {}
 
     def pause(self, acc: str, reason: str = "manual pause") -> dict:
+        self.end_session(acc)
         return self.update_account(acc, runner_state="PAUSED_MANUAL",
                                    last_error=reason)
 
@@ -212,6 +228,7 @@ class RunnerStore:
         if a.get("runner_state") == "PAUSED_SAFETY":
             # Safety pauses require an explicit separate acknowledgement.
             raise ValueError("PAUSED_SAFETY requires explicit safety resume")
+        self.start_session(acc)
         return self.update_account(acc, runner_state="IDLE", last_error="")
 
     def start_observe(self, acc: str) -> dict:
@@ -223,11 +240,13 @@ class RunnerStore:
             raise ValueError("PAUSED_SAFETY must be acknowledged before start")
         if mode not in ("observe", "assist"):
             raise ValueError("unsupported mode")
+        self.start_session(acc)
         return self.update_account(
             acc, enabled=1, mode=mode, playbook_id=("observe" if mode == "observe" else ""),
             runner_state="IDLE", last_error="")
 
     def pause_safety(self, acc: str, reason: str) -> dict:
+        self.end_session(acc)
         return self.update_account(acc, runner_state="PAUSED_SAFETY",
                                    last_error=str(reason)[:500])
 
@@ -237,6 +256,7 @@ class RunnerStore:
             raise ValueError("account is not in PAUSED_SAFETY")
         if not reason.strip():
             raise ValueError("safety resume requires a reason")
+        self.start_session(acc)
         return self.update_account(acc, runner_state="IDLE", last_error="")
 
     # ---------- service heartbeat ----------
@@ -425,5 +445,142 @@ class RunnerStore:
                 except Exception:  # noqa: BLE001
                     d["proposal"] = {}
             return rows
+        finally:
+            con.close()
+
+    # ---------- quotas / limits ----------
+    def _usage(self, con: sqlite3.Connection, acc: str) -> dict:
+        con.execute(
+            "INSERT OR IGNORE INTO runner_usage(acc) VALUES(?)", (acc,))
+        r = con.execute("SELECT * FROM runner_usage WHERE acc=?", (acc,)).fetchone()
+        return dict(r) if r else {}
+
+    @staticmethod
+    def _day(now: float) -> str:
+        return datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+
+    def start_session(self, acc: str, now: float | None = None) -> dict:
+        now = time.time() if now is None else float(now)
+        day = self._day(now)
+        con = self._con()
+        try:
+            u = self._usage(con, acc)
+            day_actions = u["day_actions"] if u["day"] == day else 0
+            active_seconds = u["active_seconds"] if u["day"] == day else 0.0
+            con.execute(
+                "UPDATE runner_usage SET day=?,day_actions=?,active_seconds=?,"
+                "session_actions=0,session_started_at=?,last_tick_at=? WHERE acc=?",
+                (day, day_actions, active_seconds, now, now, acc))
+            con.commit()
+        finally:
+            con.close()
+        return self.usage(acc) or {}
+
+    def end_session(self, acc: str, now: float | None = None) -> dict:
+        now = time.time() if now is None else float(now)
+        self.touch_usage(acc, now)
+        con = self._con()
+        try:
+            self._usage(con, acc)
+            con.execute(
+                "UPDATE runner_usage SET session_started_at=0,last_tick_at=0 WHERE acc=?",
+                (acc,))
+            con.commit()
+        finally:
+            con.close()
+        return self.usage(acc) or {}
+
+    def touch_usage(self, acc: str, now: float | None = None) -> dict:
+        now = time.time() if now is None else float(now)
+        day = self._day(now)
+        con = self._con()
+        try:
+            u = self._usage(con, acc)
+            day_actions = u["day_actions"] if u["day"] == day else 0
+            active = u["active_seconds"] if u["day"] == day else 0.0
+            last = float(u.get("last_tick_at") or 0)
+            if last > 0:
+                # Conservative cap: a long gap (e.g. sleep/pause) cannot add
+                # unlimited active time, but still counts up to 60s.
+                active += max(0.0, min(60.0, now - last))
+            con.execute(
+                "UPDATE runner_usage SET day=?,day_actions=?,active_seconds=?,"
+                "last_tick_at=? WHERE acc=?",
+                (day, day_actions, active, now, acc))
+            con.commit()
+        finally:
+            con.close()
+        return self.usage(acc) or {}
+
+    def usage(self, acc: str) -> dict | None:
+        con = self._con()
+        try:
+            self._usage(con, acc)
+            r = con.execute("SELECT * FROM runner_usage WHERE acc=?", (acc,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            con.close()
+
+    def _action_check(self, u: dict, target: str, now: float) -> tuple[bool, str]:
+        day = self._day(now)
+        if u.get("day") != day:
+            u["day"] = day
+            u["day_actions"] = 0
+            u["active_seconds"] = 0.0
+        if int(u.get("day_actions") or 0) >= settings.DAILY_ACTIONS_MAX:
+            return False, f"daily action limit {settings.DAILY_ACTIONS_MAX}"
+        if int(u.get("session_actions") or 0) >= settings.SESSION_ACTIONS_MAX:
+            return False, f"session action limit {settings.SESSION_ACTIONS_MAX}"
+        started = float(u.get("session_started_at") or 0)
+        if started and now - started > settings.SESSION_MAX_MINUTES * 60:
+            return False, f"session duration limit {settings.SESSION_MAX_MINUTES}m"
+        if float(u.get("active_seconds") or 0) > settings.DAILY_ACTIVE_MAX_MINUTES * 60:
+            return False, f"daily active limit {settings.DAILY_ACTIVE_MAX_MINUTES}m"
+        bucket = int(now // 60)
+        if int(u.get("minute_bucket") or 0) == bucket:
+            if int(u.get("minute_count") or 0) >= settings.MAX_ACTIONS_PER_MIN:
+                return False, f"per-minute action limit {settings.MAX_ACTIONS_PER_MIN}"
+        last = float(u.get("last_action_at") or 0)
+        if last and now - last < settings.MIN_ACTION_INTERVAL_S:
+            return False, f"minimum action interval {settings.MIN_ACTION_INTERVAL_S}s"
+        if (last and u.get("last_target") == target
+                and now - last < settings.SAME_TARGET_COOLDOWN_S):
+            return False, f"same target cooldown {settings.SAME_TARGET_COOLDOWN_S}s"
+        return True, ""
+
+    def action_allowed(self, acc: str, target: str, now: float | None = None) -> tuple[bool, str]:
+        now = time.time() if now is None else float(now)
+        con = self._con()
+        try:
+            u = self._usage(con, acc)
+            ok, reason = self._action_check(dict(u), target, now)
+            con.commit()
+            return ok, reason
+        finally:
+            con.close()
+
+    def consume_action(self, acc: str, target: str, now: float | None = None) -> tuple[bool, str]:
+        now = time.time() if now is None else float(now)
+        con = self._con()
+        try:
+            u = self._usage(con, acc)
+            ok, reason = self._action_check(u, target, now)
+            if not ok:
+                con.commit()
+                return False, reason
+            bucket = int(now // 60)
+            minute_count = int(u.get("minute_count") or 0) + 1
+            if u.get("minute_bucket") != bucket:
+                minute_count = 1
+            day = self._day(now)
+            con.execute(
+                "UPDATE runner_usage SET minute_bucket=?,minute_count=?,"
+                "last_action_at=?,last_target=?,day=?,day_actions=?,"
+                "session_actions=? WHERE acc=?",
+                (bucket, minute_count, now, target, day,
+                 int(u.get("day_actions") or 0) + 1,
+                 int(u.get("session_actions") or 0) + 1, acc))
+            con.commit()
+            return True, ""
         finally:
             con.close()

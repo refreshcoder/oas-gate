@@ -56,6 +56,15 @@ def _status(s: RunnerStore) -> dict:
         "service_alive": alive,
         "service_pid": hb.get("pid"),
         "heartbeat_age_s": round(now - float(hb.get("heartbeat_at") or 0), 1) if hb else None,
+        "limits": {
+            "max_actions_per_min": settings.MAX_ACTIONS_PER_MIN,
+            "min_action_interval_s": settings.MIN_ACTION_INTERVAL_S,
+            "same_target_cooldown_s": settings.SAME_TARGET_COOLDOWN_S,
+            "session_max_minutes": settings.SESSION_MAX_MINUTES,
+            "daily_active_max_minutes": settings.DAILY_ACTIVE_MAX_MINUTES,
+            "daily_actions_max": settings.DAILY_ACTIONS_MAX,
+            "session_actions_max": settings.SESSION_ACTIONS_MAX,
+        },
         "accounts": s.accounts(),
     }
 
@@ -106,6 +115,7 @@ async def account(aid: str):
     s = _store()
     return {
         "account": a,
+        "usage": s.usage(aid),
         "approvals": s.approvals(aid, 20),
         "events": s.events(aid, 50),
         "actions": s.actions(aid, 50),

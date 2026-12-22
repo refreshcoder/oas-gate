@@ -180,6 +180,14 @@
             {#if acct.last_error}
               <div class="text-[11px] text-[var(--amber)] mt-2 break-words">{acct.last_error}</div>
             {/if}
+            {#if detail?.usage}
+              <div class="text-[10.5px] text-[var(--dim2)] mt-2 flex flex-wrap gap-x-3 gap-y-1">
+                <span>今日动作 {detail.usage.day_actions ?? 0}/{status.limits?.daily_actions_max ?? '—'}</span>
+                <span>会话动作 {detail.usage.session_actions ?? 0}/{status.limits?.session_actions_max ?? '—'}</span>
+                <span>每分钟 {detail.usage.minute_count ?? 0}/{status.limits?.max_actions_per_min ?? '—'}</span>
+                <span>活跃 {Math.round(detail.usage.active_seconds ?? 0)}s/{((status.limits?.daily_active_max_minutes ?? 0) * 60)}s</span>
+              </div>
+            {/if}
             {#if status.actions_enabled}
               <div class="mt-3 pt-3 border-t border-[var(--line)]">
                 <div class="text-[11.5px] text-[var(--dim2)] mb-1.5">单步人工动作（每次必须审批）</div>

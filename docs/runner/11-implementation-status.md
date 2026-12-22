@@ -1,6 +1,6 @@
 # Runner 实施状态
 
-> 更新：2026-12-18
+> 更新：2026-12-22
 
 ## 已完成
 
@@ -17,6 +17,9 @@
 - `DeviceActor` 对同一 serial 串行化操作；
 - OAS 页面模板和 ROI 直接导入，不做二次校准；
 - 支持 OpenCV 归一化模板匹配；无 OpenCV 时退回固定 ROI 的 Pillow 匹配；
+- 页面规则支持 `required`、`any_of`、`priority`；
+- 新增 OAS 导入器 `python -m runner.import_oas`，从
+  `assets.py`/`default_pages.py` 直接导入页面和素材；
 - `GET /api/runner/accounts/{aid}/screenshot` 只读最新观察帧；
 - Runner 控制台：状态、账号启停、开始观察、暂停、恢复、急停、安全恢复、
   事件、动作记录、截图。
@@ -27,9 +30,11 @@
 page_login
 page_main
 page_guild
-page_reward
-page_mail
+page_reward（OAS any_of 11 个变体）
+page_mail（手工保留）
 page_daily
+page_network_error（OAS 网络异常/断线）
+...以及 OAS default_pages.py 中其余 global 页面，共 47 个页面定义
 ```
 
 ### Phase 2：单步人工动作
@@ -62,6 +67,31 @@ daily_back       page_daily -> page_main
 I_MAIN_GOTO_DAILY
 I_UI_BACK_YELLOW
 ```
+
+### 限额与配额
+
+动作请求和执行会经过 `runner_usage` 检查，任一限制触发时：
+
+```text
+不生成/不执行动作
+写事件
+账号进入 PAUSED_SAFETY
+需要人工安全恢复
+```
+
+默认值：
+
+```text
+每分钟动作数           8
+最小动作间隔           0.8s
+同目标冷却             8s
+会话最长时长           50m
+每日活跃最长时长       120m
+每日动作数上限         120
+单会话动作数上限       30
+```
+
+`usage` 会随账号详情 API 返回，UI 展示今日动作、会话动作、每分钟计数和活跃时长。
 
 ## 默认安全开关
 
@@ -126,12 +156,14 @@ POST /api/runner/accounts/{aid}/approvals/{approval_id}
 
 - 尚未在真机执行过动作；只做了模拟设备和单元测试；
 - 没有多步 Playbook；
-- 没有自动重试；
+- 没有自动重试；没有 `runner_runs` 完整运行记录；
 - 没有 OCR/VLM 辅助识别；
-- 没有异常页面/验证页面的完整资产集合；
-- 没有会话/每日配额统计和自动冷却；
+- 没有验证/CAPTCHA/处罚页面的完整资产集合（已导入网络异常页）；
+- 没有定时自动冷却和跨天调度；
 - 没有视频/连续帧回放；
-- 没有动作执行前的人工确认二次口令。
+- 没有动作执行前的人工确认二次口令；
+- 没有控制接口鉴权/CSRF 保护；
+- 没有动作级自动重试和多步验证。
 
 在启用 `RUNNER_ACTIONS_ENABLED=1` 前，应先完成真机 observe 验证和
 至少一轮人工单步动作演练。

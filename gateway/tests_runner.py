@@ -196,6 +196,75 @@ def test_action_registry_and_approval_flow():
         assert acts and acts[0]["result"] == "ok" and acts[0]["page_after"] == "page_daily"
 
 
+def test_any_of_priority_and_assets():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "assets").mkdir()
+        Image.new("RGB", (16, 16), (10, 200, 30)).save(root / "assets" / "a.png")
+        Image.new("RGB", (16, 16), (200, 10, 10)).save(root / "assets" / "b.png")
+        Image.new("RGB", (16, 16), (10, 200, 30)).save(root / "assets" / "low.png")
+        (root / "pages.json").write_text(json.dumps({"pages": [
+            {"id": "page_any", "priority": 50, "any_of": [
+                {"id": "a", "asset": "assets/a.png", "roi": [0, 0, 16, 16], "threshold": 0.9},
+                {"id": "b", "asset": "assets/b.png", "roi": [0, 0, 16, 16], "threshold": 0.9},
+            ]},
+            {"id": "page_low", "priority": 40, "required": [
+                {"id": "low", "asset": "assets/low.png", "roi": [0, 0, 16, 16], "threshold": 0.9},
+            ]},
+        ]}))
+        clf = PageClassifier(root)
+        frame = Frame(64, 64, Image.new("RGB", (64, 64), (10, 200, 30)), 0)
+        r = clf.classify(frame)
+        # Higher priority wins when both match.
+        assert r.page == "page_any" and r.priority == 50
+        # Any-one branch works.
+        (root / "pages.json").write_text(json.dumps({"pages": [
+            {"id": "page_any", "priority": 50, "any_of": [
+                {"id": "a", "asset": "assets/a.png", "roi": [0, 0, 16, 16], "threshold": 0.99},
+                {"id": "b", "asset": "assets/b.png", "roi": [0, 0, 16, 16], "threshold": 0.99},
+            ]}
+        ]}))
+        r2 = PageClassifier(root).classify(frame)
+        assert r2.page == "page_any"
+    # Actual generated assets must exist and contain no duplicate page ids.
+    from pathlib import Path as _P
+    base = _P(__file__).resolve().parent / "runner" / "assets"
+    cfg = json.loads((base / "pages.json").read_text())
+    ids = [p["id"] for p in cfg["pages"]]
+    assert len(ids) == len(set(ids))
+    for page in cfg["pages"]:
+        for rule in (page.get("required") or []) + (page.get("any_of") or []):
+            assert (base / rule["asset"]).is_file(), rule["asset"]
+    reward = next(p for p in cfg["pages"] if p["id"] == "page_reward")
+    assert len(reward.get("any_of") or []) >= 2
+
+
+def test_usage_limits():
+    with tempfile.TemporaryDirectory() as d:
+        s = RunnerStore(Path(d) / "r.db")
+        s.ensure_account("A")
+        s.start_session("A", now=1000)
+        ok, _ = s.action_allowed("A", "a", now=1000)
+        assert ok
+        assert s.consume_action("A", "a", now=1000)[0]
+        ok, reason = s.action_allowed("A", "a", now=1000.2)
+        assert not ok and "interval" in reason
+        ok, _ = s.action_allowed("A", "b", now=1001)
+        assert ok
+        # Same target has a longer cooldown independent of the minimum interval.
+        assert s.consume_action("A", "b", now=1001)[0]
+        ok, reason = s.action_allowed("A", "b", now=1002)
+        assert not ok and "cooldown" in reason
+        # Six more actions in this minute reach the cap of eight total.
+        for i in range(6):
+            assert s.consume_action("A", f"t{i}", now=1003 + i)[0], i
+        ok, reason = s.action_allowed("A", "t8", now=1010)
+        assert not ok and "per-minute" in reason
+        # A new minute gets a new bucket.
+        ok, _ = s.action_allowed("A", "t8", now=1061)
+        assert ok
+
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn()
