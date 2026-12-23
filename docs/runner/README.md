@@ -59,6 +59,7 @@
 | [09-oas-reuse.md](./09-oas-reuse.md) | OAS/OASGate 资源复用清单和禁用项 |
 | [10-detection-risk-research.md](./10-detection-risk-research.md) | 反检测公开研究、数据可得性和风险边界 |
 | [11-implementation-status.md](./11-implementation-status.md) | Runner 已实现内容、接口、安全开关和未完成项 |
+| [12-nodevice-work-plan.md](./12-nodevice-work-plan.md) | 无真机环境可推进工作的优先级、验收标准和开工顺序 |
 
 ## 4. 核心架构决策
 
