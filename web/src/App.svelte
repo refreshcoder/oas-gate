@@ -542,7 +542,10 @@
     if (acc) go('#/a/' + acc.id + '/overview');
   }
 
-  function openRunner() {
+  let runnerInitial = $state('');
+  function openRunner(arg?: any) {
+    if (typeof arg === 'string') runnerInitial = arg;
+    else runnerInitial = acc?.id ?? '';
     sheet = 'runner';
   }
 
@@ -743,7 +746,7 @@
         {:else if sheet === 'service'}
           <ServicePanel onmessage={showToast} />
         {:else if sheet === 'runner'}
-          <RunnerPanel onmessage={showToast} />
+          <RunnerPanel onmessage={showToast} initialAccount={runnerInitial} />
         {:else if sheet === 'logs'}
             <div class="flex items-center gap-2 mb-3 flex-wrap">
               <!-- 视图切换：segmented control（规格要求，不用下拉） -->
@@ -1162,6 +1165,9 @@
               </button>
               <button class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)]" title="配置（C）" aria-label="配置" onclick={() => openSheet('config')}>
                 <SlidersHorizontal size={14} />
+              </button>
+              <button class="h-7 px-2 inline-flex items-center justify-center rounded-md border border-[var(--line)] text-[var(--dim)] hover:text-[var(--text)] text-[11px]" title="Runner 控制台" aria-label="Runner 控制台" onclick={() => openRunner(acc.id)}>
+                Runner
               </button>
             </div>
           </div>

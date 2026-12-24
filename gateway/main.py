@@ -49,7 +49,15 @@ async def _bad_request(_request, exc: ValueError):
     return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
 
 
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+_ALLOWED_ORIGINS = [
+    x.strip() for x in _os.environ.get("OAS_ALLOWED_ORIGINS", "").split(",") if x.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Idempotency-Key", "X-API-Token", "Authorization"],
+)
 
 # in-memory seq counters
 SEQ: dict[str, int] = {}
@@ -161,6 +169,38 @@ _OAS_ROOT = _os.environ.get("OAS_ROOT")
 GLOBAL_ACC = "__oas__"
 _OAS_ENABLED = _os.environ.get("OAS_ENABLED", "1") != "0"
 
+
+def _mask_oas_env(env: dict) -> dict:
+    """Hide legacy OAS controls when OAS is not running.
+
+    Runner uses its own /api/runner/* control plane; exposing old OAS
+    start/restart/config capabilities while OAS_ENABLED=0 would let the UI
+    present dead or bypass controls.
+    """
+    if _OAS_ENABLED:
+        return env
+    out = dict(env or {})
+    hidden = {"process", "config_write", "accounts_create",
+              "config_hotload", "screenshot"}
+    out["capabilities"] = [c for c in (out.get("capabilities") or []) if c not in hidden]
+    out["oas_enabled"] = False
+    return out
+
+
+@app.middleware("http")
+async def _legacy_oas_write_guard(request: Request, call_next):
+    if (not _OAS_ENABLED and request.method not in ("GET", "HEAD", "OPTIONS")
+            and request.url.path.startswith((
+                "/api/accounts", "/api/oas", "/api/service",
+                "/api/scheduler", "/api/ai"))):
+        return JSONResponse(status_code=503, content={
+            "detail": {
+                "code": "OAS_DISABLED",
+                "message": "OAS 已禁用；请使用 /api/runner/* 控制面",
+            }
+        })
+    return await call_next(request)
+
 # 单容器模式：OAS server 由 gateway 自己托管（不依赖 docker）
 SUPERVISOR = None
 if _OAS_ROOT and _os.environ.get("OAS_SUPERVISED") == "1":
@@ -220,6 +260,7 @@ async def startup():
     # 探测本机能力：界面据此隐藏不可用按钮
     ENV = env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"))
+    ENV = _mask_oas_env(ENV)
     print(f"[env] capabilities = {ENV.get('capabilities')}", flush=True)
     restore_seq()
     restore_runtime()
@@ -1007,6 +1048,31 @@ async def _ensure_needs_human(acc: str, reason: str):
     await _publish(acc, ev)
 
 
+@app.get("/api/runner/health")
+async def runner_health():
+    """Runner data-plane health, separate from the gateway HTTP health."""
+    import time as _time
+    from runner.store import RunnerStore
+    from runner import settings as _rset
+
+    s = RunnerStore(DB)
+    hb = s.service_heartbeat()
+    alive = bool(hb and _time.time() - float(hb.get("heartbeat_at") or 0)
+                 <= _rset.HEARTBEAT_STALE_S)
+    enabled = bool(_rset.RUNNER_ENABLED)
+    ctl = s.control()
+    ok = alive if enabled else True
+    return JSONResponse(status_code=200 if ok else 503, content={
+        "status": "ok" if ok else "runner_down",
+        "enabled": enabled,
+        "runner_alive": alive,
+        "process_enabled": bool(ctl.get("process_enabled")),
+        "emergency_stop": bool(ctl.get("emergency_stop")),
+        "actions_enabled": bool(_rset.ACTIONS_ENABLED),
+        "heartbeat_age_s": round(_time.time() - float(hb.get("heartbeat_at") or 0), 1) if hb else None,
+    })
+
+
 @app.get("/api/health")
 async def health():
     """机器可读健康检查（agent/doctor 用，不需要 token，不含密钥）。"""
@@ -1199,9 +1265,9 @@ async def fill_i18n(payload: dict = Body(default={})):
 @app.get("/api/env")
 async def get_env(refresh: bool = False):
     """本机能力探测：前端据此**隐藏**不可用的按钮，而不是让人点了才失败。"""
-    return env_probe.probe(_OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
-                           OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"),
-                           refresh=refresh)
+    return _mask_oas_env(env_probe.probe(
+        _OAS_ROOT, _os.environ.get("OAS_PYTHON") or "python3",
+        OAS_SERVER, _os.environ.get("OAS_EVENT_ROOT"), refresh=refresh))
 
 
 @app.get("/api/accounts/{aid}/attribution")

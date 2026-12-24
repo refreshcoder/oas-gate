@@ -81,7 +81,7 @@ services:
       - /root/oas-gate/log:/opt/oas-gate/log
 
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=3)"]
+      test: ["CMD", "python", "-c", "import os,urllib.request;urllib.request.urlopen('http://127.0.0.1:8765/api/health',timeout=3); (os.environ.get('RUNNER_ENABLED')=='1') and urllib.request.urlopen('http://127.0.0.1:8765/api/runner/health',timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3

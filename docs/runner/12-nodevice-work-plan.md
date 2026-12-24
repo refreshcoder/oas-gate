@@ -48,6 +48,19 @@
 下一步：UI 审批/Run/Trace/账号页，或鉴权/CSRF/旧 OAS 隔离
 ```
 
+```text
+2026-12-24：P2 UI、P2 安全隔离、P3 运维完成
+  - Runner 控制台三页签：控制 / 运行记录 / Playbook
+  - 审批倒计时、二次确认、拒绝原因、审批前截图
+  - Run trace 步骤时间线、前后截图、下载
+  - Playbook 列表/启动/停止
+  - 账号详情 Runner 入口
+  - SSE + 轮询兜底
+  - 可选 Runner Token；CORS 白名单；旧 OAS 写接口 503 + 能力隐藏
+  - /api/runner/health、runner.validate、运维手册、Compose healthcheck
+下一步：全量回归 + 构建镜像 + 真机验收门槛
+```
+
 ## 0. 当前基线
 
 已完成：

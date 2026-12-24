@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import time
 import os
+import hmac
+import asyncio
 from pathlib import Path
 
-from fastapi import APIRouter, Body, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import settings
 from .actions import ActionRegistry
@@ -18,7 +20,28 @@ from .device import discover_accounts
 from .playbook import PlaybookRegistry
 from .store import RunnerStore
 
-router = APIRouter(prefix="/api/runner", tags=["runner"])
+
+def _check_token(request: Request) -> None:
+    expected = (os.environ.get("OAS_RUNNER_TOKEN")
+                or os.environ.get("OAS_API_TOKEN") or "")
+    if not expected:
+        return
+    supplied = request.headers.get("X-API-Token") or ""
+    if not supplied:
+        auth = request.headers.get("Authorization") or ""
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:].strip()
+    if not supplied and request.method in ("GET", "HEAD"):
+        supplied = request.query_params.get("token") or ""
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail={
+            "code": "UNAUTHORIZED", "message": "需要 Runner Token"})
+
+
+router = APIRouter(
+    prefix="/api/runner", tags=["runner"],
+    dependencies=[Depends(_check_token)],
+)
 
 
 def _store() -> RunnerStore:
@@ -100,6 +123,23 @@ async def status():
     return _status(_store())
 
 
+@router.get("/stream")
+async def runner_stream(request: Request, interval: float = 2.0):
+    """Lightweight SSE heartbeat; UI refreshes from DB and keeps polling as
+    fallback. Event payloads are intentionally only a timestamp."""
+    delay = max(0.5, min(10.0, float(interval)))
+
+    async def gen():
+        while True:
+            if await request.is_disconnected():
+                break
+            yield f"data: {time.time():.3f}\n\n"
+            await asyncio.sleep(delay)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.post("/process")
 async def set_process(payload: dict = Body(default={})):
     enabled = bool(payload.get("enabled"))
@@ -147,6 +187,7 @@ async def account(aid: str):
     return {
         "account": a,
         "usage": s.usage(aid),
+        "playbook": s.playbook_state(aid),
         "approvals": s.approvals(aid, 20),
         "events": s.events(aid, 50),
         "actions": s.actions(aid, 50),
@@ -334,6 +375,29 @@ async def account_trace(aid: str, run_id: str | None = None):
     if not run or run.get("acc") != aid:
         raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
     return _trace_data(s, run)
+
+
+@router.get("/runs/{run_id}/steps/{step_pk}/screenshot")
+async def run_step_screenshot(run_id: str, step_pk: int, which: str = "before"):
+    s = _store()
+    run = s.run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+    step = next((x for x in s.run_steps(run_id) if int(x["id"]) == int(step_pk)), None)
+    if not step:
+        raise HTTPException(status_code=404, detail={"code": "STEP_NOT_FOUND"})
+    raw = str(step.get("screenshot_before" if which == "before" else "screenshot_after") or "")
+    if not raw:
+        raise HTTPException(status_code=404, detail={"code": "NO_SCREENSHOT"})
+    root = _shot_root()
+    try:
+        p = Path(raw).resolve()
+        p.relative_to(root)
+    except Exception:
+        raise HTTPException(status_code=403, detail={"code": "BAD_SCREENSHOT_PATH"})
+    if not p.is_file():
+        raise HTTPException(status_code=404, detail={"code": "NO_SCREENSHOT"})
+    return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/actions")

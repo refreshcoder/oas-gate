@@ -214,6 +214,79 @@ mode=assist
 所有 step 动作已在 actions.json review 通过
 ```
 
+### P2 UI、实时刷新与异常入口（2026-12-24）
+
+- Runner 控制台拆分为：
+
+```text
+控制
+运行记录
+Playbook
+```
+
+- 审批队列增加：
+  - 剩余时间倒计时；
+  - 动作/页面/坐标/预期页面/风险展示；
+  - 审批前截图；
+  - 普通动作 confirm 二次确认；
+  - 非 low 风险输入动作 id 二次确认；
+  - 拒绝原因输入；
+  - 审批历史可从 Run trace 查看。
+- Run 页面：
+  - 账号运行记录列表；
+  - trace 详情、步骤时间线、前后截图；
+  - 动作/审批记录；
+  - trace JSON 下载；
+  - 新增步骤截图接口：
+
+```text
+GET /api/runner/runs/{run_id}/steps/{step_pk}/screenshot?which=before|after
+```
+
+- Playbook 页面：
+  - 查看定义和步骤；
+  - 启动/停止；
+  - 当前 step/状态显示；
+  - 只有 assist、已启用、无待审批、动作已 allowlist 才可启动。
+- 账号详情页增加 Runner 入口并自动选中当前账号；
+- Runner 事件使用 `/api/runner/stream` SSE 心跳触发刷新，2.5s 轮询继续作为断线兜底。
+
+### P2 安全隔离（2026-12-24）
+
+- 可选 Runner Token：
+
+```text
+OAS_RUNNER_TOKEN 或 OAS_API_TOKEN
+X-API-Token / Authorization: Bearer
+GET 图片/下载链接支持 ?token=
+```
+
+- CORS 不再默认允许 `*`，改为 `OAS_ALLOWED_ORIGINS` 白名单；
+  同源 UI 不需要配置；
+- `OAS_ENABLED=0` 时：
+  - `/api/accounts`、`/api/oas`、`/api/service`、`/api/scheduler`、
+    `/api/ai` 的写请求返回 503 `OAS_DISABLED`；
+  - `/api/env` 和 WebSocket 能力隐藏旧 OAS 的
+    process/config_write/accounts_create/config_hotload/screenshot 能力；
+- 注意：这是 Runner API Token + 旧 OAS 入口隔离，不是完整登录系统；
+  正式暴露 Gateway 仍建议反向代理鉴权或访问控制。
+
+### P3 健康检查、校验与运维（2026-12-24）
+
+- 新增 `/api/runner/health`（runner service heartbeat/process/actions 状态，
+  Runner 离线返回 503）；
+- Compose healthcheck 同时检查 gateway 和 Runner 健康（Runner 启用时）；
+- 新增离线校验：
+
+```bash
+python -m runner.validate --asset-root /path/assets --oas-root /path/OAS
+```
+
+  校验 pages/actions/playbooks schema、缺失模板、ROI/阈值、未 allowlist
+  的 Playbook 动作、重复 serial 警告；
+- 新增运维手册 [13-operations-runbook.md](./13-operations-runbook.md)：
+  启动/停止、急停、安全恢复、备份恢复、留存、鉴权、升级回退。
+
 ## 默认安全开关
 
 ```text
