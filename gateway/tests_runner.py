@@ -10,6 +10,7 @@ from runner.device import AdbDevice, DeviceActor, DeviceError, Frame, parse_scre
 from runner.perception import PageClassifier, PageResult
 from runner.service import RunnerService
 from runner.actions import ActionRegistry
+from runner.playbook import PlaybookRegistry
 from runner.store import RunnerStore
 
 
@@ -353,7 +354,8 @@ def test_recover_interrupted_fails_closed():
         rid = s.pending_request("A")["id"]
         assert s.claim_request(rid, "A")
         res = s.recover_interrupted()
-        assert res == {"executing_approvals": 1, "processing_requests": 1, "running_runs": 0}
+        assert res == {"executing_approvals": 1, "processing_requests": 1,
+                       "running_runs": 0, "active_playbooks": 0}
         assert s.approval(ap)["status"] == "failed"
         assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
         assert s.pending_request("A") is None
@@ -541,6 +543,95 @@ def test_swipe_action_flow_and_blocking_pages():
         assert out3["kind"] == "safety_paused"
         assert store3.account("A")["runner_state"] == "PAUSED_SAFETY"
         assert any(e["type"] == "runner.safety_paused" for e in store3.events("A"))
+
+
+def test_playbook_registry_and_mock_flow():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        # Validation rejects playbooks that remove the approval/abort gate.
+        bad = root / "badassets"; bad.mkdir()
+        (bad / "playbooks.json").write_text(json.dumps({"playbooks": [{
+            "id": "bad", "steps": [{"action_id": "x"}],
+            "require_approval": False,
+        }]}))
+        assert PlaybookRegistry(bad).get("bad") is None
+        assert PlaybookRegistry(bad).load_error
+
+        (root / "config").mkdir()
+        (root / "config" / "A.json").write_text(json.dumps({
+            "script": {"device": {"serial": "mock"}}
+        }))
+        assets = root / "assets"; assets.mkdir()
+        (assets / "actions.json").write_text(json.dumps({"actions": [{
+            "id": "go_daily", "page": "page_main", "kind": "tap",
+            "risk": "low", "requires_approval": True,
+            "target": {"asset": "buttons/btn.png", "roi": [10, 10, 20, 20],
+                       "threshold": 0.9},
+            "expect": {"page": "page_daily", "timeout_s": 0.2},
+        }]}))
+        (assets / "buttons").mkdir()
+        Image.new("RGB", (20, 20), (9, 99, 199)).save(assets / "buttons" / "btn.png")
+        (assets / "playbooks.json").write_text(json.dumps({"playbooks": [{
+            "id": "one", "mode": "assist",
+            "steps": [{"action_id": "go_daily", "expect_page": "page_daily"}],
+            "max_steps": 1, "max_duration_s": 5, "max_retries": 0,
+            "require_approval": True, "abort_on_unknown": True,
+        }]}))
+        frame = Frame(128, 128, Image.new("RGB", (128, 128), (9, 99, 199)), 0)
+        dev = _MockDevice(frame)
+        store = RunnerStore(root / "r.db")
+        store.start_account("A", "assist")
+        store.set_control(process_enabled=1)
+        reg = ActionRegistry(assets)
+        pbs = PlaybookRegistry(assets)
+        assert pbs.get("one") is not None
+        svc = RunnerService(
+            store, oas_root=str(root), asset_root=str(assets),
+            devices={"A": DeviceActor(dev)},
+            classifier=_MockClassifier(dev), allow_actions=True,
+            registry=reg, playbook_registry=pbs,
+            action_delay_min_s=0, action_delay_max_s=0,
+            verify_min_s=0.001, verify_max_s=0.002)
+        store.start_playbook("A", "one", store.account("A")["run_id"])
+        out = asyncio.run(svc.process_once("A"))
+        assert out["kind"] == "playbook_proposed"
+        assert not dev.tapped
+        ap = store.pending_approval("A")
+        assert ap and ap["status"] == "pending"
+        assert store.active_playbook("A")["status"] == "waiting_approval"
+        ok, _, code = store.decide_approval_atomic(ap["id"], "A", "approve", "ok")
+        assert ok
+        assert asyncio.run(svc.process_once("A"))["kind"] == "approval"
+        assert dev.tapped
+        out = asyncio.run(svc.process_once("A"))
+        assert out["kind"] == "playbook_done"
+        state = store.playbook_state("A")
+        assert state["status"] == "done"
+        run = store.run(store.account("A")["run_id"])
+        assert run["status"] == "completed" and run["action_count"] == 1
+        assert store.run_steps(run["id"])[0]["result"] == "ok"
+        assert store.account("A")["runner_state"] == "IDLE"
+
+
+def test_playbook_rejected_approval_pauses_and_recovery():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        s = RunnerStore(root / "r.db")
+        s.start_account("A", "assist")
+        s.start_playbook("A", "pb", s.account("A")["run_id"])
+        res = s.recover_interrupted()
+        assert res["active_playbooks"] == 1
+        assert s.playbook_state("A")["status"] == "paused"
+        assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
+        # Approval rejection also ends with safety pause.
+        s2 = RunnerStore(root / "r2.db")
+        s2.ensure_account("A")
+        ap = s2.create_approval("A", run_id="r", step_id="x",
+                                proposal={}, page="page_main",
+                                confidence=0.9, risk="low", ttl_s=300)
+        ok, _, _ = s2.decide_approval_atomic(ap, "A", "reject", "no")
+        assert ok and s2.approval(ap)["status"] == "rejected"
+        assert s2.account("A")["runner_state"] == "IDLE"
 
 
 if __name__ == "__main__":

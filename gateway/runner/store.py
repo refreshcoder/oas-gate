@@ -158,6 +158,18 @@ class RunnerStore:
             );
             CREATE INDEX IF NOT EXISTS idx_runner_run_steps_run
                 ON runner_run_steps(run_id, step_index);
+            CREATE TABLE IF NOT EXISTS runner_playbook_state (
+                acc TEXT PRIMARY KEY,
+                playbook_id TEXT NOT NULL,
+                run_id TEXT NOT NULL DEFAULT '',
+                step_index INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'running',
+                approval_id TEXT NOT NULL DEFAULT '',
+                retries INTEGER NOT NULL DEFAULT 0,
+                started_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_error TEXT NOT NULL DEFAULT ''
+            );
             """)
             # Lightweight migration for DBs created before screenshot paths
             # were added to runner_actions.
@@ -226,6 +238,10 @@ class RunnerStore:
                 "UPDATE runner_runs SET status='emergency_stop', ended_at=?, "
                 "stop_reason=? WHERE status='running'",
                 (ts, f"emergency stop: {str(reason)[:300]}"))
+            con.execute(
+                "UPDATE runner_playbook_state SET status='emergency_stop', "
+                "last_error=?, updated_at=? WHERE status IN ('running','waiting_approval')",
+                (f"emergency stop: {str(reason)[:300]}", now))
             con.commit()
         except Exception:
             con.rollback()
@@ -286,6 +302,7 @@ class RunnerStore:
         return self.account(acc) or {}
 
     def pause(self, acc: str, reason: str = "manual pause") -> dict:
+        self.stop_playbook(acc, "paused", reason)
         self.end_current_run(acc, "paused", reason)
         self.cancel_pending(acc, reason)
         self.end_session(acc)
@@ -297,6 +314,7 @@ class RunnerStore:
         if a.get("runner_state") == "PAUSED_SAFETY":
             # Safety pauses require an explicit separate acknowledgement.
             raise ValueError("PAUSED_SAFETY requires explicit safety resume")
+        self.stop_playbook(acc, "resumed", "new session")
         self.cancel_pending(acc, "manual resume")
         self.start_session(acc)
         self.start_run(acc, str(a.get("mode") or "observe"),
@@ -312,6 +330,7 @@ class RunnerStore:
             raise ValueError("PAUSED_SAFETY must be acknowledged before start")
         if mode not in ("observe", "assist"):
             raise ValueError("unsupported mode")
+        self.stop_playbook(acc, "restarted", "new start")
         self.end_current_run(acc, "restarted", "new start")
         self.cancel_pending(acc, "account start")
         self.start_session(acc)
@@ -321,6 +340,7 @@ class RunnerStore:
             runner_state="IDLE", last_error="")
 
     def pause_safety(self, acc: str, reason: str) -> dict:
+        self.stop_playbook(acc, "paused_safety", reason)
         self.end_current_run(acc, "paused_safety", reason)
         self.cancel_pending(acc, str(reason))
         self.end_session(acc)
@@ -333,6 +353,7 @@ class RunnerStore:
             raise ValueError("account is not in PAUSED_SAFETY")
         if not reason.strip():
             raise ValueError("safety resume requires a reason")
+        self.stop_playbook(acc, "resumed", "safety resume")
         self.cancel_pending(acc, "safety resume")
         self.start_session(acc)
         self.start_run(acc, str(a.get("mode") or "observe"),
@@ -750,6 +771,89 @@ class RunnerStore:
         finally:
             con.close()
 
+    # ---------- playbook state ----------
+    def playbook_state(self, acc: str) -> dict | None:
+        con = self._con()
+        try:
+            r = con.execute(
+                "SELECT * FROM runner_playbook_state WHERE acc=?", (acc,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            con.close()
+
+    def active_playbook(self, acc: str) -> dict | None:
+        con = self._con()
+        try:
+            r = con.execute(
+                "SELECT * FROM runner_playbook_state WHERE acc=? "
+                "AND status IN ('running','waiting_approval')", (acc,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            con.close()
+
+    def start_playbook(self, acc: str, playbook_id: str,
+                       run_id: str = "") -> dict:
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "INSERT OR IGNORE INTO runner_accounts(acc,updated_at) VALUES(?,?)",
+                (acc, time.time()))
+            if not run_id:
+                row = con.execute(
+                    "SELECT run_id FROM runner_accounts WHERE acc=?", (acc,)).fetchone()
+                run_id = str(row["run_id"] or "") if row else ""
+            con.execute(
+                "INSERT INTO runner_playbook_state(acc,playbook_id,run_id,step_index,"
+                "status,approval_id,retries,started_at,updated_at,last_error) "
+                "VALUES(?,?,?,0,'running','',0,?,?,'') "
+                "ON CONFLICT(acc) DO UPDATE SET playbook_id=excluded.playbook_id,"
+                "run_id=excluded.run_id,step_index=0,status='running',approval_id='',"
+                "retries=0,started_at=excluded.started_at,updated_at=excluded.updated_at,"
+                "last_error=''",
+                (acc, playbook_id, run_id, ts, ts))
+            con.execute(
+                "UPDATE runner_accounts SET playbook_id=?, run_id=?, updated_at=? "
+                "WHERE acc=?", (playbook_id, run_id, time.time(), acc))
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+        return self.playbook_state(acc) or {}
+
+    def update_playbook_state(self, acc: str, **fields) -> dict | None:
+        allowed = {"run_id", "step_index", "status", "approval_id",
+                   "retries", "last_error"}
+        vals = {k: v for k, v in fields.items() if k in allowed}
+        if vals:
+            vals["updated_at"] = _now()
+            sets = ", ".join(f"{k}=?" for k in vals)
+            con = self._con()
+            try:
+                con.execute(
+                    f"UPDATE runner_playbook_state SET {sets} WHERE acc=?",
+                    (*vals.values(), acc))
+                con.commit()
+            finally:
+                con.close()
+        return self.playbook_state(acc)
+
+    def stop_playbook(self, acc: str, status: str = "stopped",
+                      reason: str = "") -> dict | None:
+        con = self._con()
+        try:
+            con.execute(
+                "UPDATE runner_playbook_state SET status=?, last_error=?, "
+                "updated_at=? WHERE acc=? AND status IN ('running','waiting_approval')",
+                (status, str(reason)[:500], _now(), acc))
+            con.commit()
+        finally:
+            con.close()
+        return self.playbook_state(acc)
+
     @staticmethod
     def _expired(expires_at: str, now: float) -> bool:
         if not expires_at:
@@ -943,10 +1047,29 @@ class RunnerStore:
                     "UPDATE runner_runs SET status='aborted', ended_at=?, "
                     "stop_reason=? WHERE id=? AND status='running'",
                     (ts, "runner restarted", r["id"]))
+            playbooks = con.execute(
+                "SELECT acc,playbook_id FROM runner_playbook_state "
+                "WHERE status IN ('running','waiting_approval')").fetchall()
+            for r in playbooks:
+                con.execute(
+                    "UPDATE runner_playbook_state SET status='paused', "
+                    "last_error=?, updated_at=? WHERE acc=?",
+                    ("runner restarted", ts, r["acc"]))
+                con.execute(
+                    "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
+                    "last_error=?, updated_at=? WHERE acc=?",
+                    ("playbook interrupted by runner restart", now, r["acc"]))
+                con.execute(
+                    "INSERT INTO runner_events(ts,acc,type,data,origin) VALUES(?,?,?,?,?)",
+                    (ts, r["acc"], "runner.safety_paused",
+                     json.dumps({"reason": "playbook interrupted by runner restart",
+                                 "playbook_id": r["playbook_id"]}, ensure_ascii=False),
+                     "runner"))
             con.commit()
             return {"executing_approvals": len(executing),
                     "processing_requests": len(requests),
-                    "running_runs": len(runs)}
+                    "running_runs": len(runs),
+                    "active_playbooks": len(playbooks)}
         except Exception:
             con.rollback()
             raise

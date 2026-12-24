@@ -159,6 +159,61 @@ python -m runner.backup --db /data/cockpit.db --out-dir /data/backups --keep 7
   未知/blocking 页面时进入 `PAUSED_SAFETY` 并写事件；
 - 增加 swipe、未知页面和 blocking 页面测试。
 
+### P1 Playbook 状态机（2026-12-24）
+
+- 新增 `runner/playbook.py` 与 `assets/playbooks.json`；
+- Playbook 字段：
+
+```text
+id, mode, steps, max_steps, max_duration_s,
+max_retries=0, require_approval=true, abort_on_unknown=true
+```
+
+- 校验强制 `require_approval=true`、`abort_on_unknown=true`、
+  自动重试=0；不符合直接拒绝加载；
+- 每个 step 只允许一个 allowlist action；
+- 当前示例 playbook：
+
+```text
+daily_roundtrip:
+  page_main main_goto_daily -> page_daily
+  page_daily daily_back -> page_main
+```
+
+- Runner 状态机：
+
+```text
+每步重新截图/识别
+  -> 未知/blocking 页面 -> PAUSED_SAFETY
+  -> 生成 approval（不直接点击）
+  -> 人工批准 -> claim -> 执行 -> 页面验证
+  -> 下一步
+  -> 全部完成 -> run completed / playbook done
+```
+
+- 任一步失败/拒绝/过期、超过 `max_duration_s`、动作不存在/当前页面不可用
+  都会安全暂停并停止 Playbook；
+- Playbook 状态持久化 `runner_playbook_state`；
+- 服务重启后活跃 Playbook 标记 paused，相关账号进入 `PAUSED_SAFETY`；
+- 新增 API：
+
+```text
+GET  /api/runner/playbooks
+GET  /api/runner/accounts/{aid}/playbook
+POST /api/runner/accounts/{aid}/playbook/start
+POST /api/runner/accounts/{aid}/playbook/stop
+```
+
+Playbook 启动仍要求：
+
+```text
+RUNNER_ACTIONS_ENABLED=1
+账号 enabled
+mode=assist
+无待审批/请求/其他 Playbook
+所有 step 动作已在 actions.json review 通过
+```
+
 ## 默认安全开关
 
 ```text
@@ -221,7 +276,8 @@ POST /api/runner/accounts/{aid}/approvals/{approval_id}
 ## 尚未完成
 
 - 尚未在真机执行过动作；只做了模拟设备和单元测试；
-- 没有多步 Playbook；
+- Playbook 目前只有示例 `daily_roundtrip`；`claim_mail`/
+  `collect_rewards` 仍需先 allowlist 对应动作；
 - 没有 trace 页面 UI（API 已提供）；
 - 没有 OCR/VLM 辅助识别；
 - 没有验证/CAPTCHA/处罚页面的真实截图/模板（已具备 blocking 框架）；

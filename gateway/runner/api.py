@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import settings
 from .actions import ActionRegistry
 from .device import discover_accounts
+from .playbook import PlaybookRegistry
 from .store import RunnerStore
 
 router = APIRouter(prefix="/api/runner", tags=["runner"])
@@ -32,6 +33,10 @@ def _serials() -> dict[str, str]:
 
 def _registry() -> ActionRegistry:
     return ActionRegistry(settings.ASSET_ROOT)
+
+
+def _playbook_registry() -> PlaybookRegistry:
+    return PlaybookRegistry(settings.ASSET_ROOT)
 
 
 def _serial_conflict(aid: str, s: RunnerStore) -> str | None:
@@ -153,6 +158,7 @@ async def enable(aid: str):
     _require(aid)
     s = _store()
     _reject_serial_conflict(aid, s)
+    s.stop_playbook(aid, "restarted", "account enabled")
     s.cancel_pending(aid, "account enabled")
     s.start_session(aid)
     cur = s.account(aid) or {}
@@ -167,6 +173,7 @@ async def enable(aid: str):
 async def disable(aid: str):
     _require(aid)
     s = _store()
+    s.stop_playbook(aid, "disabled", "account disabled")
     s.cancel_pending(aid, "account disabled")
     s.end_session(aid)
     s.end_current_run(aid, "disabled", "account disabled")
@@ -187,6 +194,9 @@ async def mode(aid: str, payload: dict = Body(default={})):
                             "message": "assist 需要先启用 RUNNER_ACTIONS_ENABLED=1"})
     s = _store()
     cur = s.account(aid) or {}
+    if s.active_playbook(aid):
+        raise HTTPException(status_code=409, detail={"code": "PLAYBOOK_ACTIVE",
+                            "message": "Playbook 运行中，不能切换模式"})
     if cur.get("enabled"):
         _reject_serial_conflict(aid, s)
     if s.pending_approval(aid):
@@ -344,6 +354,9 @@ async def request_action(aid: str, payload: dict = Body(default={})):
         raise HTTPException(status_code=404, detail={"code": "UNKNOWN_ACTION"})
     s = _store()
     a = s.account(aid) or {}
+    if s.active_playbook(aid):
+        raise HTTPException(status_code=409, detail={"code": "PLAYBOOK_ACTIVE",
+                            "message": "Playbook 运行中，不能另外提议单步动作"})
     if a.get("mode") != "assist":
         raise HTTPException(status_code=409, detail={"code": "NOT_ASSIST",
                             "message": "当前账号不是 assist 模式"})
@@ -354,6 +367,64 @@ async def request_action(aid: str, payload: dict = Body(default={})):
     s.add_event(aid, "runner.action.requested", {
         "request_id": rid, "action_id": action_id}, origin="api")
     return {"request_id": rid, "status": "requested"}
+
+
+@router.get("/playbooks")
+async def playbooks():
+    reg = _playbook_registry()
+    return {"playbooks": reg.list(), "load_error": reg.load_error,
+            "actions_enabled": settings.ACTIONS_ENABLED}
+
+
+@router.get("/accounts/{aid}/playbook")
+async def account_playbook(aid: str):
+    _require(aid)
+    s = _store()
+    return {"state": s.playbook_state(aid)}
+
+
+@router.post("/accounts/{aid}/playbook/start")
+async def start_playbook(aid: str, payload: dict = Body(default={})):
+    _require(aid)
+    if not settings.ACTIONS_ENABLED:
+        raise HTTPException(status_code=409, detail={"code": "ACTIONS_DISABLED",
+                            "message": "Playbook 需要先启用 RUNNER_ACTIONS_ENABLED=1"})
+    s = _store()
+    _reject_serial_conflict(aid, s)
+    a = s.account(aid) or {}
+    if not a.get("enabled") or a.get("mode") != "assist":
+        raise HTTPException(status_code=409, detail={"code": "NOT_READY",
+                            "message": "账号必须先启用并处于 assist 模式"})
+    if s.pending_approval(aid) or s.pending_request(aid) or s.active_playbook(aid):
+        raise HTTPException(status_code=409, detail={"code": "BUSY",
+                            "message": "已有待处理请求、审批或 Playbook"})
+    pid = str(payload.get("playbook_id") or "")
+    pb = _playbook_registry().get(pid)
+    if pb is None:
+        raise HTTPException(status_code=404, detail={"code": "PLAYBOOK_NOT_FOUND"})
+    actions = _registry()
+    missing = [st.action_id for st in pb.steps if actions.get(st.action_id) is None]
+    if missing:
+        raise HTTPException(status_code=409, detail={
+            "code": "UNKNOWN_ACTION", "message": f"动作未 allowlist: {missing}"})
+    run_id = str(a.get("run_id") or "")
+    run = s.run(run_id) if run_id else None
+    if not run or run.get("status") != "running":
+        run_id = s.start_run(aid, "assist", pid)
+    state = s.start_playbook(aid, pid, run_id)
+    s.add_event(aid, "runner.playbook.started", {
+        "playbook_id": pid, "run_id": run_id, "steps": len(pb.steps)}, origin="api")
+    return {"state": state}
+
+
+@router.post("/accounts/{aid}/playbook/stop")
+async def stop_playbook(aid: str, payload: dict = Body(default={})):
+    _require(aid)
+    s = _store()
+    s.pause(aid, str(payload.get("reason") or "playbook stopped"))
+    s.add_event(aid, "runner.playbook.stopped", {
+        "reason": str(payload.get("reason") or "playbook stopped")}, origin="api")
+    return {"account": s.account(aid), "state": s.playbook_state(aid)}
 
 
 @router.get("/accounts/{aid}/approvals")

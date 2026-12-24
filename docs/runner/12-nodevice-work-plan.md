@@ -38,6 +38,16 @@
 下一步：Playbook 状态机，或 UI Run/Trace/审批页面
 ```
 
+```text
+2026-12-24：Playbook 状态机（Phase 3 核心）已完成
+  - playbook 定义/校验/强制人工审批
+  - step 提议 -> 审批 -> 执行 -> 验证 -> 下一步
+  - 超时/未知/拒绝/失败 -> 安全暂停
+  - 运行状态持久化，服务重启不续跑
+  - 示例 daily_roundtrip + Mock 流程测试
+下一步：UI 审批/Run/Trace/账号页，或鉴权/CSRF/旧 OAS 隔离
+```
+
 ## 0. 当前基线
 
 已完成：

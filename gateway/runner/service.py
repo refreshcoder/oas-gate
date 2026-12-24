@@ -20,6 +20,7 @@ from . import retention as RETENTION
 from .actions import ActionRegistry
 from .device import AdbDevice, DeviceActor, DeviceError, discover_accounts
 from .perception import PageClassifier, PageResult
+from .playbook import PlaybookRegistry
 from .store import RunnerStore
 
 
@@ -35,6 +36,13 @@ def _expect_ok(expect: dict, page: str) -> bool:
 def _is_expired(expires_at: str) -> bool:
     if not expires_at:
         return False
+
+
+def _elapsed_since(iso: str) -> float:
+    try:
+        return max(0.0, time.time() - datetime.fromisoformat(iso).timestamp())
+    except Exception:  # noqa: BLE001
+        return 0.0
     try:
         return datetime.fromisoformat(expires_at).timestamp() <= time.time()
     except Exception:  # noqa: BLE001
@@ -48,6 +56,7 @@ class RunnerService:
                  classifier: PageClassifier | None = None,
                  allow_actions: bool | None = None,
                  registry: ActionRegistry | None = None,
+                 playbook_registry: PlaybookRegistry | None = None,
                  observe_min_s: float | None = None,
                  observe_max_s: float | None = None,
                  action_delay_min_s: float | None = None,
@@ -79,6 +88,7 @@ class RunnerService:
                 self.devices[acc] = actor
         self.classifier = classifier or PageClassifier(self.asset_root)
         self.registry = registry or ActionRegistry(self.asset_root)
+        self.playbooks = playbook_registry or PlaybookRegistry(self.asset_root)
         self.observe_min_s = float(
             settings.OBSERVE_MIN_S if observe_min_s is None else observe_min_s)
         self.observe_max_s = float(
@@ -275,6 +285,143 @@ class RunnerService:
         self.store.add_event(acc, "runner.action.proposed", {
             "approval_id": approval_id, "request_id": req["id"], **proposal,
         })
+
+    async def _finish_playbook(self, acc: str, playbook_id: str,
+                               run_id: str) -> None:
+        self.store.update_playbook_state(
+            acc, status="done", approval_id="", last_error="",
+        )
+        self.store.end_current_run(acc, "completed", f"playbook {playbook_id}")
+        self.store.update_account(acc, runner_state="IDLE", playbook_id="",
+                                  last_error="")
+        self.store.add_event(acc, "runner.playbook.completed", {
+            "playbook_id": playbook_id, "run_id": run_id})
+
+    async def _process_playbook(self, acc: str, account: dict) -> dict | None:
+        state = self.store.active_playbook(acc)
+        if not state:
+            return None
+        pb = self.playbooks.get(str(state.get("playbook_id") or ""))
+        if pb is None:
+            reason = f"unknown playbook: {state.get('playbook_id')}"
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": state.get("playbook_id")})
+            return {"kind": "playbook_paused", "reason": reason}
+        if _elapsed_since(str(state.get("started_at") or "")) > pb.max_duration_s:
+            reason = f"playbook duration limit {pb.max_duration_s}s"
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": pb.id})
+            return {"kind": "playbook_paused", "reason": reason}
+        approval_id = str(state.get("approval_id") or "")
+        if approval_id:
+            ap = self.store.approval(approval_id)
+            if not ap:
+                reason = "playbook approval disappeared"
+                self.store.pause_safety(acc, reason)
+                return {"kind": "playbook_paused", "reason": reason}
+            st = str(ap.get("status") or "")
+            if st in ("pending", "approved", "executing"):
+                return {"kind": "playbook_waiting", "approval_id": approval_id}
+            if st == "executed":
+                next_idx = int(state.get("step_index") or 0) + 1
+                if next_idx >= len(pb.steps) or next_idx >= pb.max_steps:
+                    await self._finish_playbook(acc, pb.id, str(state.get("run_id") or ""))
+                    return {"kind": "playbook_done", "playbook_id": pb.id}
+                self.store.update_playbook_state(
+                    acc, step_index=next_idx, approval_id="", status="running",
+                    last_error="")
+                self.store.update_account(acc, runner_state="IDLE", last_error="")
+                self.store.add_event(acc, "runner.playbook.step.done", {
+                    "playbook_id": pb.id, "step_index": next_idx - 1,
+                    "approval_id": approval_id})
+                return {"kind": "playbook_step_done", "step_index": next_idx}
+            reason = f"playbook step approval {st}: {ap.get('reason') or ''}"
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": pb.id,
+                "approval_id": approval_id})
+            return {"kind": "playbook_paused", "reason": reason}
+        step_idx = int(state.get("step_index") or 0)
+        if step_idx >= len(pb.steps) or step_idx >= pb.max_steps:
+            await self._finish_playbook(acc, pb.id, str(state.get("run_id") or ""))
+            return {"kind": "playbook_done", "playbook_id": pb.id}
+        step = pb.steps[step_idx]
+        action_id = step.action_id
+        if self.registry.get(action_id) is None:
+            reason = f"unknown playbook action: {action_id}"
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": pb.id})
+            return {"kind": "playbook_paused", "reason": reason}
+        try:
+            frame, result, shot = await self._capture(acc, kind="before")
+        except Exception as e:  # noqa: BLE001
+            reason = f"playbook capture failed: {e}"
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": pb.id})
+            return {"kind": "playbook_paused", "reason": reason}
+        self._record_observation(acc, result, shot)
+        if result.blocking or result.page == "page_unknown":
+            reason = ("blocking page: " + result.page if result.blocking
+                      else "unknown page in playbook")
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": pb.id, "step_index": step_idx})
+            return {"kind": "playbook_paused", "reason": reason}
+        resolved = self.registry.resolve(action_id, frame, result.page)
+        if resolved is None:
+            reason = f"playbook action unavailable on {result.page}: {action_id}"
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": reason, "playbook_id": pb.id, "step_index": step_idx})
+            return {"kind": "playbook_paused", "reason": reason}
+        expect = dict(resolved.get("expect") or {})
+        if step.expect_page:
+            expect["page"] = step.expect_page
+        resolved["expect"] = expect
+        allowed, limit_reason = self.store.action_allowed(acc, action_id)
+        if not allowed:
+            self.store.pause_safety(acc, limit_reason)
+            self.store.add_event(acc, "runner.playbook.paused", {
+                "reason": limit_reason, "playbook_id": pb.id})
+            return {"kind": "playbook_paused", "reason": limit_reason}
+        run_id = str(state.get("run_id") or account.get("run_id") or "")
+        run = self.store.run(run_id) if run_id else None
+        if not run or run.get("status") != "running":
+            run_id = self.store.start_run(
+                acc, str(account.get("mode") or "assist"), pb.id)
+            self.store.update_playbook_state(acc, run_id=run_id)
+        proposal = {
+            "action_id": action_id, "page": result.page,
+            "confidence": result.confidence, "point": resolved["point"],
+            "rect": resolved["rect"], "score": resolved["score"],
+            "risk": resolved["risk"], "expect": expect,
+            "kind": resolved["kind"], "swipe": resolved.get("swipe"),
+            "screenshot_before": shot, "playbook_id": pb.id,
+            "playbook_step_index": step_idx,
+        }
+        approval_id = self.store.create_approval(
+            acc, run_id=run_id, step_id=f"{pb.id}[{step_idx}]",
+            proposal=proposal, page=result.page,
+            confidence=result.confidence, risk=resolved["risk"],
+            ttl_s=self.approval_ttl_s)
+        self.store.add_run_step(
+            run_id, acc, action_id, page_before=result.page,
+            approval_id=approval_id, screenshot_before=shot)
+        self.store.update_playbook_state(
+            acc, step_index=step_idx, approval_id=approval_id,
+            status="waiting_approval", run_id=run_id, last_error="waiting approval")
+        self.store.update_account(
+            acc, runner_state="WAITING_APPROVAL", run_id=run_id,
+            playbook_id=pb.id, last_error="waiting approval")
+        self.store.add_event(acc, "runner.playbook.step.proposed", {
+            "playbook_id": pb.id, "step_index": step_idx,
+            "approval_id": approval_id, "action_id": action_id, **proposal,
+        })
+        return {"kind": "playbook_proposed", "approval_id": approval_id}
 
     async def _execute_approval(self, acc: str, approval: dict) -> None:
         aid = approval["id"]
@@ -522,6 +669,9 @@ class RunnerService:
         # until the human decision is handled.
         if await self._handle_approval(acc):
             return {"kind": "approval"}
+        pb_out = await self._process_playbook(acc, a)
+        if pb_out is not None:
+            return pb_out
         req = self.store.pending_request(acc)
         if req:
             if a.get("mode") != "assist":
@@ -603,7 +753,9 @@ class RunnerService:
                 continue
             if out.get("kind") in ("approval", "request", "request_rejected",
                                     "paused_safety", "serial_conflict",
-                                    "safety_paused"):
+                                    "safety_paused", "playbook_waiting",
+                                    "playbook_proposed", "playbook_step_done",
+                                    "playbook_done", "playbook_paused"):
                 await asyncio.sleep(0.25)
             else:
                 await asyncio.sleep(random.uniform(self.observe_min_s, self.observe_max_s))
