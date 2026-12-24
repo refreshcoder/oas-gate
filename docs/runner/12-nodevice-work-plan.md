@@ -10,6 +10,18 @@
 > - `RUNNER_ACTIONS_ENABLED` 保持 `0`，所有账号默认 disabled；
 > - 真机只用于最终 observe/单步动作验收，不能用模拟测试替代。
 
+## 执行进展
+
+```text
+2026-12-24：P0 第 1 批完成
+  - 急停事务化失效 pending/approved 审批与 requested 请求
+  - 审批/请求原子 claim、原子决定/过期、Runner 重启失败关闭
+  - 配额单事务检查+扣减
+  - serial 共享 Actor + 重复 serial 账号安全暂停/API 拒绝
+  - 对应并发/恢复/重复 serial 测试通过
+下一步：P1 Run/Trace/留存/备份
+```
+
 ## 0. 当前基线
 
 已完成：

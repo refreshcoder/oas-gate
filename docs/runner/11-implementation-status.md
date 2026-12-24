@@ -1,6 +1,6 @@
 # Runner 实施状态
 
-> 更新：2026-12-22
+> 更新：2026-12-24
 
 ## 已完成
 
@@ -93,6 +93,20 @@ I_UI_BACK_YELLOW
 
 `usage` 会随账号详情 API 返回，UI 展示今日动作、会话动作、每分钟计数和活跃时长。
 
+### P0 控制与动作安全加固（2026-12-24）
+
+- 急停在一个事务内：
+  - 设置 `emergency_stop=1`；
+  - 将 `pending/approved` 审批改为 `expired`；
+  - 取消 `requested` 请求；
+  - 将等待审批的账号改为 `PAUSED_SAFETY`；
+- 审批决定/过期/claim 使用单事务和条件更新，重复批准不会第二次执行；
+- Runner 重启后 `executing` 审批改为 `failed`、`processing` 请求取消，
+  对应账号进入 `PAUSED_SAFETY`，不恢复旧动作；
+- 动作配额在 `BEGIN IMMEDIATE` 事务内检查并扣减，并发审批最多消费一个配额；
+- 同一 serial 的设备 Actor 共享；重复 serial 账号在 API 和 Runner 层均被拒绝/安全暂停；
+- 暂停/禁用/账号启动会取消旧待审批和待处理请求。
+
 ## 默认安全开关
 
 ```text
@@ -156,14 +170,14 @@ POST /api/runner/accounts/{aid}/approvals/{approval_id}
 
 - 尚未在真机执行过动作；只做了模拟设备和单元测试；
 - 没有多步 Playbook；
-- 没有自动重试；没有 `runner_runs` 完整运行记录；
+- 没有 `runner_runs` 与 trace/留存清理（P1）；
 - 没有 OCR/VLM 辅助识别；
 - 没有验证/CAPTCHA/处罚页面的完整资产集合（已导入网络异常页）；
 - 没有定时自动冷却和跨天调度；
 - 没有视频/连续帧回放；
 - 没有动作执行前的人工确认二次口令；
 - 没有控制接口鉴权/CSRF 保护；
-- 没有动作级自动重试和多步验证。
+- 动作默认零重试；没有可配置的单次验证重试。
 
 在启用 `RUNNER_ACTIONS_ENABLED=1` 前，应先完成真机 observe 验证和
 至少一轮人工单步动作演练。

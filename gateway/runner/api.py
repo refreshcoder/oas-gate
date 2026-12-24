@@ -34,6 +34,27 @@ def _registry() -> ActionRegistry:
     return ActionRegistry(settings.ASSET_ROOT)
 
 
+def _serial_conflict(aid: str, s: RunnerStore) -> str | None:
+    serial = _serials().get(aid)
+    if not serial:
+        return None
+    for other in s.accounts():
+        if other["acc"] == aid or not other.get("enabled"):
+            continue
+        if _serials().get(other["acc"]) == serial:
+            return other["acc"]
+    return None
+
+
+def _reject_serial_conflict(aid: str, s: RunnerStore) -> None:
+    other = _serial_conflict(aid, s)
+    if other:
+        raise HTTPException(status_code=409, detail={
+            "code": "SERIAL_CONFLICT",
+            "message": f"账号 {aid} 与 {other} 配置了同一设备 serial；请先禁用另一个账号",
+        })
+
+
 def _require(aid: str) -> dict:
     s = _store()
     known = _serials()
@@ -126,6 +147,9 @@ async def account(aid: str):
 async def enable(aid: str):
     _require(aid)
     s = _store()
+    _reject_serial_conflict(aid, s)
+    s.cancel_pending(aid, "account enabled")
+    s.start_session(aid)
     a = s.update_account(aid, enabled=1, runner_state="IDLE", last_error="")
     s.add_event(aid, "runner.control.changed", {"field": "enabled", "value": True}, origin="api")
     return a
@@ -135,6 +159,8 @@ async def enable(aid: str):
 async def disable(aid: str):
     _require(aid)
     s = _store()
+    s.cancel_pending(aid, "account disabled")
+    s.end_session(aid)
     a = s.update_account(aid, enabled=0, runner_state="DISABLED", last_error="")
     s.add_event(aid, "runner.control.changed", {"field": "enabled", "value": False}, origin="api")
     return a
@@ -151,6 +177,9 @@ async def mode(aid: str, payload: dict = Body(default={})):
         raise HTTPException(status_code=409, detail={"code": "ACTIONS_DISABLED",
                             "message": "assist 需要先启用 RUNNER_ACTIONS_ENABLED=1"})
     s = _store()
+    cur = s.account(aid) or {}
+    if cur.get("enabled"):
+        _reject_serial_conflict(aid, s)
     if s.pending_approval(aid):
         raise HTTPException(status_code=409, detail={"code": "APPROVAL_PENDING",
                             "message": "有等待审批的动作，不能切换模式"})
@@ -170,6 +199,7 @@ async def start(aid: str, payload: dict = Body(default={})):
         raise HTTPException(status_code=409, detail={"code": "ACTIONS_DISABLED",
                             "message": "assist 需要先启用 RUNNER_ACTIONS_ENABLED=1"})
     s = _store()
+    _reject_serial_conflict(aid, s)
     try:
         a = s.start_account(aid, m)
     except ValueError as e:
@@ -194,6 +224,7 @@ async def pause(aid: str, payload: dict = Body(default={})):
 async def resume(aid: str):
     _require(aid)
     s = _store()
+    _reject_serial_conflict(aid, s)
     try:
         a = s.resume(aid)
     except ValueError as e:
@@ -206,6 +237,7 @@ async def resume(aid: str):
 async def safety_resume(aid: str, payload: dict = Body(default={})):
     _require(aid)
     s = _store()
+    _reject_serial_conflict(aid, s)
     try:
         a = s.safety_resume(aid, str(payload.get("reason") or ""))
     except ValueError as e:
@@ -269,23 +301,24 @@ async def decide_approval(aid: str, approval_id: str,
                           payload: dict = Body(default={})):
     _require(aid)
     s = _store()
-    a = s.approval(approval_id)
-    if not a or a.get("acc") != aid:
-        raise HTTPException(status_code=404, detail={"code": "NOT_FOUND"})
-    if a.get("status") != "pending":
-        raise HTTPException(status_code=409, detail={"code": "NOT_PENDING",
-                            "message": f"审批状态为 {a.get('status')}"})
     decision = str(payload.get("decision") or "")
     if decision not in ("approve", "reject"):
         raise HTTPException(status_code=400, detail={"code": "BAD_DECISION"})
-    status = "approved" if decision == "approve" else "rejected"
-    s.set_approval(approval_id, status, str(payload.get("reason") or ""))
-    if status == "rejected":
-        s.update_account(aid, runner_state="IDLE", last_error="approval rejected")
+    ok, ap, code = s.decide_approval_atomic(
+        approval_id, aid, decision, str(payload.get("reason") or ""))
+    if not ok:
+        raise HTTPException(status_code=404 if code == "NOT_FOUND" else 409, detail={
+            "code": code,
+            "message": {
+                "NOT_FOUND": "审批不存在",
+                "NOT_PENDING": "审批已不在 pending 状态",
+                "EXPIRED": "审批已过期并安全暂停",
+            }.get(code, code),
+        })
     s.add_event(aid, "runner.action.decision", {
         "approval_id": approval_id, "decision": decision,
         "reason": str(payload.get("reason") or "")}, origin="api")
-    return {"approval": s.approval(approval_id)}
+    return {"approval": ap}
 
 
 def _shot_root() -> Path:

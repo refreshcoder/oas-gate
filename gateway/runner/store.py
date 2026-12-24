@@ -165,7 +165,33 @@ class RunnerStore:
         return self.control()
 
     def emergency_stop(self, reason: str = "manual emergency stop") -> dict:
-        return self.set_control(emergency_stop=1, stop_reason=reason)
+        now = time.time()
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "UPDATE runner_control SET emergency_stop=1, stop_reason=?, updated_at=? WHERE id=1",
+                (str(reason)[:500], now))
+            # Pending/approved actions must never survive an emergency stop.
+            con.execute(
+                "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
+                "WHERE status IN ('pending','approved')",
+                (f"emergency stop: {str(reason)[:300]}", ts))
+            con.execute(
+                "UPDATE runner_requests SET status='cancelled', processed_at=? "
+                "WHERE status='requested'", (ts,))
+            con.execute(
+                "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
+                "last_error=?, updated_at=? WHERE runner_state='WAITING_APPROVAL'",
+                (f"emergency stop: {str(reason)[:300]}", now))
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+        return self.control()
 
     def emergency_resume(self) -> dict:
         return self.set_control(emergency_stop=0, stop_reason="")
@@ -219,6 +245,7 @@ class RunnerStore:
         return self.account(acc) or {}
 
     def pause(self, acc: str, reason: str = "manual pause") -> dict:
+        self.cancel_pending(acc, reason)
         self.end_session(acc)
         return self.update_account(acc, runner_state="PAUSED_MANUAL",
                                    last_error=reason)
@@ -228,6 +255,7 @@ class RunnerStore:
         if a.get("runner_state") == "PAUSED_SAFETY":
             # Safety pauses require an explicit separate acknowledgement.
             raise ValueError("PAUSED_SAFETY requires explicit safety resume")
+        self.cancel_pending(acc, "manual resume")
         self.start_session(acc)
         return self.update_account(acc, runner_state="IDLE", last_error="")
 
@@ -240,12 +268,14 @@ class RunnerStore:
             raise ValueError("PAUSED_SAFETY must be acknowledged before start")
         if mode not in ("observe", "assist"):
             raise ValueError("unsupported mode")
+        self.cancel_pending(acc, "account start")
         self.start_session(acc)
         return self.update_account(
             acc, enabled=1, mode=mode, playbook_id=("observe" if mode == "observe" else ""),
             runner_state="IDLE", last_error="")
 
     def pause_safety(self, acc: str, reason: str) -> dict:
+        self.cancel_pending(acc, str(reason))
         self.end_session(acc)
         return self.update_account(acc, runner_state="PAUSED_SAFETY",
                                    last_error=str(reason)[:500])
@@ -256,8 +286,31 @@ class RunnerStore:
             raise ValueError("account is not in PAUSED_SAFETY")
         if not reason.strip():
             raise ValueError("safety resume requires a reason")
+        self.cancel_pending(acc, "safety resume")
         self.start_session(acc)
         return self.update_account(acc, runner_state="IDLE", last_error="")
+
+    def cancel_pending(self, acc: str, reason: str = "cancelled") -> dict:
+        """Invalidate pending/approved approvals and queued requests."""
+        now = time.time()
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            cur_a = con.execute(
+                "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
+                "WHERE acc=? AND status IN ('pending','approved')",
+                (f"cancelled: {str(reason)[:300]}", ts, acc))
+            cur_r = con.execute(
+                "UPDATE runner_requests SET status='cancelled', processed_at=? "
+                "WHERE acc=? AND status='requested'", (ts, acc))
+            con.commit()
+            return {"approvals": cur_a.rowcount, "requests": cur_r.rowcount}
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
 
     # ---------- service heartbeat ----------
     def heartbeat(self, pid: int) -> None:
@@ -359,6 +412,22 @@ class RunnerStore:
         finally:
             con.close()
 
+    def claim_request(self, rid: int, acc: str) -> bool:
+        """Atomically move a request from requested -> processing."""
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            cur = con.execute(
+                "UPDATE runner_requests SET status='processing' "
+                "WHERE id=? AND acc=? AND status='requested'", (rid, acc))
+            con.commit()
+            return cur.rowcount == 1
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
     def finish_request(self, rid: int, status: str = "processed") -> None:
         con = self._con()
         try:
@@ -421,7 +490,7 @@ class RunnerStore:
             con.close()
 
     def set_approval(self, aid: str, status: str, reason: str = "") -> dict | None:
-        if status not in ("approved", "rejected", "expired", "executed", "failed"):
+        if status not in ("approved", "rejected", "expired", "executing", "executed", "failed"):
             raise ValueError("invalid approval status")
         con = self._con()
         try:
@@ -445,6 +514,182 @@ class RunnerStore:
                 except Exception:  # noqa: BLE001
                     d["proposal"] = {}
             return rows
+        finally:
+            con.close()
+
+    @staticmethod
+    def _expired(expires_at: str, now: float) -> bool:
+        if not expires_at:
+            return False
+        try:
+            return datetime.fromisoformat(expires_at).timestamp() <= float(now)
+        except Exception:  # noqa: BLE001
+            return False
+
+    def decide_approval_atomic(self, aid: str, acc: str, decision: str,
+                               reason: str = "", now: float | None = None
+                               ) -> tuple[bool, dict | None, str]:
+        """Approve/reject only if still pending and not expired.
+
+        Expiry and decision race in one SQLite write transaction. Rejecting or
+        expiring moves the account out of WAITING_APPROVAL; approving leaves
+        it waiting for the single Runner worker to execute.
+        """
+        if decision not in ("approve", "reject"):
+            return False, None, "BAD_DECISION"
+        now = time.time() if now is None else float(now)
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            r = con.execute("SELECT * FROM runner_approvals WHERE id=?", (aid,)).fetchone()
+            if not r or r["acc"] != acc:
+                con.rollback()
+                return False, None, "NOT_FOUND"
+            if r["status"] != "pending":
+                con.rollback()
+                return False, self.approval(aid), "NOT_PENDING"
+            if self._expired(str(r["expires_at"] or ""), now):
+                con.execute(
+                    "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
+                    "WHERE id=? AND status='pending'",
+                    ("approval TTL expired", ts, aid))
+                con.execute(
+                    "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
+                    "last_error=?, updated_at=? WHERE acc=?",
+                    ("approval TTL expired", now, acc))
+                con.commit()
+                return False, self.approval(aid), "EXPIRED"
+            new_status = "approved" if decision == "approve" else "rejected"
+            con.execute(
+                "UPDATE runner_approvals SET status=?, reason=?, decided_at=? "
+                "WHERE id=? AND status='pending'",
+                (new_status, str(reason)[:500], ts, aid))
+            if new_status == "rejected":
+                con.execute(
+                    "UPDATE runner_accounts SET runner_state='IDLE', last_error=?, "
+                    "updated_at=? WHERE acc=?",
+                    ("approval rejected", now, acc))
+            con.commit()
+            return True, self.approval(aid), ""
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def claim_approval(self, aid: str, now: float | None = None) -> bool:
+        """Atomically move approved -> executing, re-checking TTL."""
+        now = time.time() if now is None else float(now)
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            r = con.execute("SELECT * FROM runner_approvals WHERE id=?", (aid,)).fetchone()
+            if not r or r["status"] != "approved":
+                con.commit()
+                return False
+            if self._expired(str(r["expires_at"] or ""), now):
+                con.execute(
+                    "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
+                    "WHERE id=? AND status='approved'",
+                    ("approval TTL expired", ts, aid))
+                con.execute(
+                    "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
+                    "last_error=?, updated_at=? WHERE acc=?",
+                    ("approval TTL expired", now, r["acc"]))
+                con.commit()
+                return False
+            cur = con.execute(
+                "UPDATE runner_approvals SET status='executing', decided_at=? "
+                "WHERE id=? AND status='approved'", (ts, aid))
+            con.commit()
+            return cur.rowcount == 1
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def expire_if_due(self, aid: str, reason: str = "approval TTL expired",
+                      now: float | None = None) -> bool:
+        now = time.time() if now is None else float(now)
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            r = con.execute("SELECT * FROM runner_approvals WHERE id=?", (aid,)).fetchone()
+            if not r or r["status"] not in ("pending", "approved"):
+                con.commit()
+                return False
+            if not self._expired(str(r["expires_at"] or ""), now):
+                con.commit()
+                return False
+            con.execute(
+                "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
+                "WHERE id=? AND status IN ('pending','approved')",
+                (reason, ts, aid))
+            con.execute(
+                "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
+                "last_error=?, updated_at=? WHERE acc=?",
+                (reason, now, r["acc"]))
+            con.commit()
+            return True
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def recover_interrupted(self) -> dict:
+        """Fail closed after a Runner crash.
+
+        Executing approvals may or may not have reached the device, so they
+        become failed and their accounts require manual safety resume.
+        Processing requests never tapped; they are cancelled.
+        """
+        now = time.time()
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            executing = con.execute(
+                "SELECT id, acc FROM runner_approvals WHERE status='executing'").fetchall()
+            requests = con.execute(
+                "SELECT id, acc FROM runner_requests WHERE status='processing'").fetchall()
+            for r in executing:
+                con.execute(
+                    "UPDATE runner_approvals SET status='failed', reason=?, decided_at=? "
+                    "WHERE id=? AND status='executing'",
+                    ("runner restarted during execution", ts, r["id"]))
+                con.execute(
+                    "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
+                    "last_error=?, updated_at=? WHERE acc=?",
+                    ("runner restarted during execution", now, r["acc"]))
+                con.execute(
+                    "INSERT INTO runner_events(ts,acc,type,data,origin) VALUES(?,?,?,?,?)",
+                    (ts, r["acc"], "runner.safety_paused",
+                     json.dumps({"reason": "runner restarted during execution",
+                                 "approval_id": r["id"]}, ensure_ascii=False),
+                     "runner"))
+            for r in requests:
+                con.execute(
+                    "UPDATE runner_requests SET status='cancelled', processed_at=? "
+                    "WHERE id=? AND status='processing'",
+                    (ts, r["id"]))
+                con.execute(
+                    "INSERT INTO runner_events(ts,acc,type,data,origin) VALUES(?,?,?,?,?)",
+                    (ts, r["acc"], "runner.action.cancelled",
+                     json.dumps({"request_id": r["id"],
+                                 "reason": "runner restarted during request"},
+                                ensure_ascii=False),
+                     "runner"))
+            con.commit()
+            return {"executing_approvals": len(executing),
+                    "processing_requests": len(requests)}
+        except Exception:
+            con.rollback()
+            raise
         finally:
             con.close()
 
@@ -552,10 +797,14 @@ class RunnerStore:
         now = time.time() if now is None else float(now)
         con = self._con()
         try:
+            con.execute("BEGIN IMMEDIATE")
             u = self._usage(con, acc)
             ok, reason = self._action_check(dict(u), target, now)
             con.commit()
             return ok, reason
+        except Exception:
+            con.rollback()
+            raise
         finally:
             con.close()
 
@@ -563,6 +812,9 @@ class RunnerStore:
         now = time.time() if now is None else float(now)
         con = self._con()
         try:
+            # Check and decrement quota in one write transaction so two
+            # concurrent approvals cannot both consume the last slot.
+            con.execute("BEGIN IMMEDIATE")
             u = self._usage(con, acc)
             ok, reason = self._action_check(u, target, now)
             if not ok:
@@ -582,5 +834,8 @@ class RunnerStore:
                  int(u.get("session_actions") or 0) + 1, acc))
             con.commit()
             return True, ""
+        except Exception:
+            con.rollback()
+            raise
         finally:
             con.close()

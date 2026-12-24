@@ -61,12 +61,21 @@ class RunnerService:
         self.serials = discover_accounts(self.oas_root)
         for acc in self.serials:
             store.ensure_account(acc)
-        self.devices = devices or {
-            acc: DeviceActor(AdbDevice(
-                serial, timeout=settings.SCREENSHOT_TIMEOUT_S,
-                allow_actions=self.allow_actions))
-            for acc, serial in self.serials.items()
-        }
+        if devices is not None:
+            self.devices = devices
+        else:
+            # One actor per serial: even a misconfigured duplicate account
+            # must never get a second concurrent ADB command channel.
+            by_serial: dict[str, DeviceActor] = {}
+            self.devices = {}
+            for acc, serial in self.serials.items():
+                actor = by_serial.get(serial)
+                if actor is None:
+                    actor = DeviceActor(AdbDevice(
+                        serial, timeout=settings.SCREENSHOT_TIMEOUT_S,
+                        allow_actions=self.allow_actions))
+                    by_serial[serial] = actor
+                self.devices[acc] = actor
         self.classifier = classifier or PageClassifier(self.asset_root)
         self.registry = registry or ActionRegistry(self.asset_root)
         self.observe_min_s = float(
@@ -150,6 +159,8 @@ class RunnerService:
         req = self.store.pending_request(acc)
         if not req:
             return
+        if not self.store.claim_request(req["id"], acc):
+            return
         if not self.allow_actions:
             self.store.finish_request(req["id"], "rejected:actions_disabled")
             self.store.add_event(acc, "runner.action.rejected", {
@@ -174,6 +185,19 @@ class RunnerService:
                 "reason": f"proposal capture failed: {e}", "phase": "proposal"})
             return
         self._record_observation(acc, result, shot)
+        # A pause/disable/emergency/mode change may race the capture. Never
+        # create an approval from stale state; cancel the claimed request.
+        a = self.store.account(acc) or {}
+        ctl = self.store.control()
+        if (not a.get("enabled") or a.get("runner_state") in
+                ("PAUSED_SAFETY", "PAUSED_MANUAL", "DISABLED")
+                or a.get("mode") != "assist"
+                or ctl.get("emergency_stop") or not ctl.get("process_enabled")):
+            self.store.finish_request(req["id"], "cancelled:state_changed")
+            self.store.add_event(acc, "runner.action.cancelled", {
+                "request_id": req["id"], "action_id": action_id,
+                "reason": "account/control state changed during proposal"})
+            return
         resolved = self.registry.resolve(action_id, frame, result.page)
         if resolved is None:
             self.store.finish_request(req["id"], "rejected:page_or_target")
@@ -368,16 +392,24 @@ class RunnerService:
             return False
         aid = a["id"]
         status = a.get("status") or "pending"
-        if status in ("pending", "approved") and _is_expired(str(a.get("expires_at") or "")):
-            self.store.set_approval(aid, "expired", "approval TTL expired")
-            self.store.pause_safety(acc, "approval TTL expired")
-            self.store.add_event(acc, "runner.safety_paused", {
-                "reason": "approval TTL expired", "approval_id": aid})
-            return True
+        if status in ("pending", "approved"):
+            if self.store.expire_if_due(aid, "approval TTL expired"):
+                self.store.add_event(acc, "runner.safety_paused", {
+                    "reason": "approval TTL expired", "approval_id": aid})
+                return True
+            # Re-read after the atomic expiry check: human decision or
+            # another state transition may have won the race.
+            a = self.store.approval(aid) or a
+            status = a.get("status") or status
         if status == "pending":
             return True
         if status == "approved":
+            if not self.store.claim_approval(aid):
+                return True
+            a["status"] = "executing"
             await self._execute_approval(acc, a)
+            return True
+        if status == "executing":
             return True
         # rejected/expired/failed: no device operation; return to IDLE.
         if status == "rejected":
@@ -401,6 +433,16 @@ class RunnerService:
         a = self.store.account(acc) or {}
         if a.get("runner_state") == "PAUSED_SAFETY":
             return {"kind": "paused_safety"}
+        conflict = self._serial_conflict(acc)
+        if conflict:
+            reason = f"serial conflict: {acc} 与 {conflict} 共用同一设备"
+            self.store.pause_safety(acc, reason)
+            self.store.pause_safety(conflict, reason)
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": reason, "other": conflict, "phase": "serial_conflict"})
+            self.store.add_event(conflict, "runner.safety_paused", {
+                "reason": reason, "other": acc, "phase": "serial_conflict"})
+            return {"kind": "serial_conflict", "other": conflict}
         # Approval first: once proposed, no new capture/action may be made
         # until the human decision is handled.
         if await self._handle_approval(acc):
@@ -417,6 +459,26 @@ class RunnerService:
             return {"kind": "request"}
         res = await self.observe_once(acc)
         return {"kind": "observed", **res}
+
+    def _serial_conflict(self, acc: str) -> str | None:
+        serial = self.serials.get(acc)
+        if not serial:
+            device = getattr(self.devices.get(acc), "device", None)
+            serial = getattr(device, "serial", None)
+        if not serial:
+            return None
+        for other in self.store.accounts():
+            if other["acc"] == acc or not other.get("enabled"):
+                continue
+            if other.get("runner_state") in ("PAUSED_SAFETY", "PAUSED_MANUAL", "DISABLED"):
+                continue
+            oserial = self.serials.get(other["acc"])
+            if not oserial:
+                odevice = getattr(self.devices.get(other["acc"]), "device", None)
+                oserial = getattr(odevice, "serial", None)
+            if oserial == serial:
+                return other["acc"]
+        return None
 
     async def _account_loop(self, acc: str) -> None:
         while not self._stop.is_set():
@@ -454,12 +516,16 @@ class RunnerService:
                     "reason": reason[:500], "phase": "loop"})
                 await asyncio.sleep(1.0)
                 continue
-            if out.get("kind") in ("approval", "request", "request_rejected", "paused_safety"):
+            if out.get("kind") in ("approval", "request", "request_rejected",
+                                    "paused_safety", "serial_conflict"):
                 await asyncio.sleep(0.25)
             else:
                 await asyncio.sleep(random.uniform(self.observe_min_s, self.observe_max_s))
 
     async def run(self) -> None:
+        recovered = self.store.recover_interrupted()
+        if recovered.get("executing_approvals") or recovered.get("processing_requests"):
+            self.store.add_event("__service__", "runner.service.recovered", recovered)
         self.store.heartbeat(os.getpid())
         self.store.add_event("__service__", "runner.service.started", {
             "pid": os.getpid(), "accounts": sorted(self.serials),

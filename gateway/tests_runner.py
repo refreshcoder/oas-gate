@@ -265,6 +265,139 @@ def test_usage_limits():
         assert ok
 
 
+def test_emergency_stop_invalidates_pending_work():
+    with tempfile.TemporaryDirectory() as d:
+        s = RunnerStore(Path(d) / "r.db")
+        s.start_account("A", "assist")
+        s.request_action("A", "x")
+        rid = s.pending_request("A")["id"]
+        s.claim_request(rid, "A")
+        s.finish_request(rid, "processed")
+        ap = s.create_approval("A", run_id="r1", step_id="x",
+                               proposal={"action_id": "x"}, page="page_main",
+                               confidence=0.9, risk="low", ttl_s=300)
+        s.update_account("A", runner_state="WAITING_APPROVAL")
+        s.request_action("A", "y")
+        assert s.pending_approval("A")
+        assert s.pending_request("A")
+        s.emergency_stop("test emergency")
+        assert s.control()["emergency_stop"] == 1
+        assert s.approval(ap)["status"] == "expired"
+        assert s.pending_request("A") is None
+        assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
+        s.emergency_resume()
+        assert s.pending_approval("A") is None
+        assert s.pending_request("A") is None
+
+
+def test_atomic_approval_decision_and_expiry():
+    with tempfile.TemporaryDirectory() as d:
+        s = RunnerStore(Path(d) / "r.db")
+        s.ensure_account("A")
+        ap = s.create_approval("A", run_id="r1", step_id="x",
+                               proposal={}, page="page_main",
+                               confidence=0.9, risk="low", ttl_s=300)
+        ok, got, code = s.decide_approval_atomic(ap, "A", "approve", "ok")
+        assert ok and got["status"] == "approved"
+        ok, got, code = s.decide_approval_atomic(ap, "A", "reject", "late")
+        assert not ok and code == "NOT_PENDING"
+        assert s.approval(ap)["status"] == "approved"
+        # Expired pending approval is rejected atomically and pauses safety.
+        ap2 = s.create_approval("A", run_id="r2", step_id="x",
+                                proposal={}, page="page_main",
+                                confidence=0.9, risk="low", ttl_s=0)
+        ok, got, code = s.decide_approval_atomic(ap2, "A", "approve", "ok")
+        assert not ok and code == "EXPIRED"
+        assert s.approval(ap2)["status"] == "expired"
+        assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
+        # Approved-but-expired claim fails safely.
+        s2 = RunnerStore(Path(d) / "r2.db")
+        s2.ensure_account("B")
+        ap3 = s2.create_approval("B", run_id="r3", step_id="x",
+                                 proposal={}, page="page_main",
+                                 confidence=0.9, risk="low", ttl_s=300)
+        s2.set_approval(ap3, "approved", "ok")
+        assert not s2.claim_approval(ap3, now=4102444800)
+        assert s2.approval(ap3)["status"] == "expired"
+        assert s2.account("B")["runner_state"] == "PAUSED_SAFETY"
+
+
+def test_recover_interrupted_fails_closed():
+    with tempfile.TemporaryDirectory() as d:
+        s = RunnerStore(Path(d) / "r.db")
+        s.ensure_account("A")
+        ap = s.create_approval("A", run_id="r1", step_id="x",
+                               proposal={}, page="page_main",
+                               confidence=0.9, risk="low", ttl_s=300)
+        s.set_approval(ap, "approved", "ok")
+        assert s.claim_approval(ap)
+        s.request_action("A", "y")
+        rid = s.pending_request("A")["id"]
+        assert s.claim_request(rid, "A")
+        res = s.recover_interrupted()
+        assert res == {"executing_approvals": 1, "processing_requests": 1}
+        assert s.approval(ap)["status"] == "failed"
+        assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
+        assert s.pending_request("A") is None
+        assert any(e["type"] == "runner.safety_paused" for e in s.events("A"))
+
+
+def test_concurrent_quota_is_atomic():
+    from concurrent.futures import ThreadPoolExecutor
+    from runner import settings as st
+    old = (st.MAX_ACTIONS_PER_MIN, st.MIN_ACTION_INTERVAL_S,
+           st.SAME_TARGET_COOLDOWN_S, st.DAILY_ACTIONS_MAX,
+           st.SESSION_ACTIONS_MAX, st.SESSION_MAX_MINUTES,
+           st.DAILY_ACTIVE_MAX_MINUTES)
+    try:
+        st.MAX_ACTIONS_PER_MIN = 8
+        st.MIN_ACTION_INTERVAL_S = 0.0
+        st.SAME_TARGET_COOLDOWN_S = 0.0
+        st.DAILY_ACTIONS_MAX = 100
+        st.SESSION_ACTIONS_MAX = 100
+        st.SESSION_MAX_MINUTES = 50
+        st.DAILY_ACTIVE_MAX_MINUTES = 120
+        with tempfile.TemporaryDirectory() as d:
+            s = RunnerStore(Path(d) / "r.db")
+            s.ensure_account("A")
+            s.start_session("A", now=3000)
+            def hit(i):
+                return s.consume_action("A", f"t{i}", now=3000)[0]
+            with ThreadPoolExecutor(max_workers=16) as ex:
+                out = list(ex.map(hit, range(24)))
+            assert sum(1 for x in out if x) == 8
+            assert s.usage("A")["day_actions"] == 8
+    finally:
+        (st.MAX_ACTIONS_PER_MIN, st.MIN_ACTION_INTERVAL_S,
+         st.SAME_TARGET_COOLDOWN_S, st.DAILY_ACTIONS_MAX,
+         st.SESSION_ACTIONS_MAX, st.SESSION_MAX_MINUTES,
+         st.DAILY_ACTIVE_MAX_MINUTES) = old
+
+
+def test_duplicate_serial_pauses_both_accounts():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "config").mkdir()
+        for name in ("A", "B"):
+            (root / "config" / f"{name}.json").write_text(json.dumps({
+                "script": {"device": {"serial": "mock"}}
+            }))
+        s = RunnerStore(root / "r.db")
+        s.start_account("A", "observe")
+        s.start_account("B", "observe")
+        frame = Frame(128, 128, Image.new("RGB", (128, 128), (1, 2, 3)), 0)
+        svc = RunnerService(
+            s, oas_root=str(root), asset_root=str(root / "none"),
+            devices={"A": DeviceActor(_MockDevice(frame)),
+                     "B": DeviceActor(_MockDevice(frame))},
+            classifier=_MockClassifier(), allow_actions=False)
+        out = asyncio.run(svc.process_once("A"))
+        assert out["kind"] == "serial_conflict"
+        assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
+        assert s.account("B")["runner_state"] == "PAUSED_SAFETY"
+        assert any(e["type"] == "runner.safety_paused" for e in s.events("A"))
+
+
 if __name__ == "__main__":
     for fn in [v for k, v in sorted(globals().items()) if k.startswith("test_")]:
         fn()
