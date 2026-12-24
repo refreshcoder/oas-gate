@@ -107,6 +107,43 @@ I_UI_BACK_YELLOW
 - 同一 serial 的设备 Actor 共享；重复 serial 账号在 API 和 Runner 层均被拒绝/安全暂停；
 - 暂停/禁用/账号启动会取消旧待审批和待处理请求。
 
+### P1 Run/Trace、留存与备份（2026-12-24）
+
+- 新增 `runner_runs` 和 `runner_run_steps`；
+- 账号 start/enable/resume/safety-resume 生成新 run；
+- pause/disable/safety-pause/急停结束当前 run；
+- 动作提议写入 step，执行/验证/拒绝/过期/阻塞更新 step 结果、
+  前后页面、耗时和截图路径；
+- Runner 重启后把 `running` run 标记 `aborted`；
+- 新增 API：
+
+```text
+GET /api/runner/runs
+GET /api/runner/runs/{run_id}
+GET /api/runner/runs/{run_id}/trace
+GET /api/runner/accounts/{aid}/runs
+GET /api/runner/accounts/{aid}/trace
+```
+
+- 新增 `runner/retention.py`：
+
+```text
+截图保留 7 天          RUNNER_SHOT_RETENTION_DAYS
+事件保留 30 天         RUNNER_EVENT_RETENTION_DAYS
+动作/审批保留 30 天    RUNNER_ACTION_RETENTION_DAYS
+Run/步骤保留 30 天     RUNNER_RUN_RETENTION_DAYS
+清理间隔 3600s         RUNNER_RETENTION_INTERVAL_S
+```
+
+  Runner 进程启动后会周期清理；先删截图，再删数据库记录；被近期动作
+  引用的截图不会删。
+
+- 新增 `runner/backup.py`：SQLite 在线备份 + integrity_check + 保留最近 N 份：
+
+```bash
+python -m runner.backup --db /data/cockpit.db --out-dir /data/backups --keep 7
+```
+
 ## 默认安全开关
 
 ```text
@@ -170,7 +207,7 @@ POST /api/runner/accounts/{aid}/approvals/{approval_id}
 
 - 尚未在真机执行过动作；只做了模拟设备和单元测试；
 - 没有多步 Playbook；
-- 没有 `runner_runs` 与 trace/留存清理（P1）；
+- 没有 trace 页面 UI（API 已提供）；
 - 没有 OCR/VLM 辅助识别；
 - 没有验证/CAPTCHA/处罚页面的完整资产集合（已导入网络异常页）；
 - 没有定时自动冷却和跨天调度；

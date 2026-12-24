@@ -194,6 +194,15 @@ def test_action_registry_and_approval_flow():
         assert aps and aps[0]["status"] == "executed"
         acts = store.actions("A")
         assert acts and acts[0]["result"] == "ok" and acts[0]["page_after"] == "page_daily"
+        run_id = store.account("A")["run_id"]
+        run = store.run(run_id)
+        assert run and run["status"] == "running"
+        assert run["step_count"] == 1 and run["action_count"] == 1
+        steps = store.run_steps(run_id)
+        assert len(steps) == 1 and steps[0]["result"] == "ok"
+        assert steps[0]["approval_id"] == ap["id"] and steps[0]["page_after"] == "page_daily"
+        store.pause("A", "test done")
+        assert store.run(run_id)["status"] == "paused"
 
 
 def test_any_of_priority_and_assets():
@@ -335,7 +344,7 @@ def test_recover_interrupted_fails_closed():
         rid = s.pending_request("A")["id"]
         assert s.claim_request(rid, "A")
         res = s.recover_interrupted()
-        assert res == {"executing_approvals": 1, "processing_requests": 1}
+        assert res == {"executing_approvals": 1, "processing_requests": 1, "running_runs": 0}
         assert s.approval(ap)["status"] == "failed"
         assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
         assert s.pending_request("A") is None
@@ -396,6 +405,54 @@ def test_duplicate_serial_pauses_both_accounts():
         assert s.account("A")["runner_state"] == "PAUSED_SAFETY"
         assert s.account("B")["runner_state"] == "PAUSED_SAFETY"
         assert any(e["type"] == "runner.safety_paused" for e in s.events("A"))
+
+
+def test_retention_cleanup_and_backup():
+    import os
+    import sqlite3
+    import time as _time
+    from runner.retention import cleanup
+    from runner.backup import backup_db
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        db = root / "r.db"
+        s = RunnerStore(db)
+        s.ensure_account("A")
+        shots = root / "shots"
+        shots.mkdir()
+        old_shot = shots / "old.png"
+        recent_shot = shots / "recent.png"
+        old_shot.write_bytes(b"old")
+        recent_shot.write_bytes(b"recent")
+        now = _time.time()
+        os.utime(old_shot, (now - 40 * 86400, now - 40 * 86400))
+        os.utime(recent_shot, (now - 40 * 86400, now - 40 * 86400))
+        # Old action references old screenshot; recent action protects an old-mtime file.
+        old_aid = s.add_action("A", kind="tap", result="ok", screenshot_before=str(old_shot))
+        s.add_action("A", kind="tap", result="ok", screenshot_before=str(recent_shot))
+        old_ev = s.add_event("A", "old.event", {})
+        con = sqlite3.connect(db)
+        old_ts = _time.strftime("%Y-%m-%dT%H:%M:%S.000+08:00", _time.gmtime(now - 40 * 86400 + 8 * 3600))
+        con.execute("UPDATE runner_actions SET ts=? WHERE id=?", (old_ts, old_aid))
+        con.execute("UPDATE runner_events SET ts=? WHERE id=?", (old_ts, old_ev))
+        con.commit(); con.close()
+        res = cleanup(s, shots, now=now, shot_days=7, event_days=30,
+                      action_days=30, run_days=30)
+        assert not old_shot.exists()
+        assert recent_shot.exists()
+        assert res["screenshots"] == 1
+        assert res["actions"] == 1 and res["events"] == 1
+        # Backup uses SQLite online backup + integrity check.
+        out = root / "backups"
+        b1 = backup_db(db, out, keep=2, now=now)
+        assert b1["integrity"] == "ok" and Path(b1["path"]).is_file()
+        b2 = backup_db(db, out, keep=2, now=now + 1)
+        b3 = backup_db(db, out, keep=2, now=now + 2)
+        assert len(list(out.glob("runner-*.db"))) == 2
+        assert b3["removed"]
+        con = sqlite3.connect(b3["path"])
+        assert con.execute("SELECT COUNT(*) FROM runner_accounts").fetchone()[0] == 1
+        con.close()
 
 
 if __name__ == "__main__":

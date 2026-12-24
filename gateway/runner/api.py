@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 
 from fastapi import APIRouter, Body, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from . import settings
 from .actions import ActionRegistry
@@ -119,6 +119,11 @@ async def emergency_stop(payload: dict = Body(default={})):
 async def emergency_resume(payload: dict = Body(default={})):
     s = _store()
     s.emergency_resume()
+    for a in s.accounts():
+        if (a.get("enabled") and a.get("runner_state") not in
+                ("PAUSED_SAFETY", "PAUSED_MANUAL", "DISABLED", "WAITING_APPROVAL")):
+            s.start_run(a["acc"], str(a.get("mode") or "observe"),
+                        str(a.get("playbook_id") or ""))
     s.add_event("__service__", "runner.control.changed", {
         "field": "emergency_stop", "value": False,
         "reason": str(payload.get("reason") or "manual resume")}, origin="api")
@@ -150,6 +155,9 @@ async def enable(aid: str):
     _reject_serial_conflict(aid, s)
     s.cancel_pending(aid, "account enabled")
     s.start_session(aid)
+    cur = s.account(aid) or {}
+    mode = str(cur.get("mode") or "observe")
+    s.start_run(aid, mode, "observe" if mode == "observe" else "")
     a = s.update_account(aid, enabled=1, runner_state="IDLE", last_error="")
     s.add_event(aid, "runner.control.changed", {"field": "enabled", "value": True}, origin="api")
     return a
@@ -161,6 +169,7 @@ async def disable(aid: str):
     s = _store()
     s.cancel_pending(aid, "account disabled")
     s.end_session(aid)
+    s.end_current_run(aid, "disabled", "account disabled")
     a = s.update_account(aid, enabled=0, runner_state="DISABLED", last_error="")
     s.add_event(aid, "runner.control.changed", {"field": "enabled", "value": False}, origin="api")
     return a
@@ -258,6 +267,63 @@ async def events(aid: str, limit: int = 100):
 async def actions(aid: str, limit: int = 100):
     _require(aid)
     return {"actions": _store().actions(aid, limit)}
+
+
+def _trace_data(s: RunnerStore, run: dict) -> dict:
+    started = str(run.get("started_at") or "")
+    ended = str(run.get("ended_at") or "")
+    evs = list(reversed(s.events(str(run["acc"]), 1000)))
+    evs = [e for e in evs if str(e.get("ts") or "") >= started
+           and (not ended or str(e.get("ts") or "") <= ended)]
+    return {
+        "run": run,
+        "steps": s.run_steps(str(run["id"])),
+        "actions": s.run_actions(str(run["id"])),
+        "approvals": s.run_approvals(str(run["id"])),
+        "events": evs,
+    }
+
+
+@router.get("/runs")
+async def runs(acc: str | None = None, limit: int = 100):
+    return {"runs": _store().runs(acc, limit)}
+
+
+@router.get("/runs/{run_id}")
+async def run_detail(run_id: str):
+    s = _store()
+    run = s.run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+    return _trace_data(s, run)
+
+
+@router.get("/runs/{run_id}/trace")
+async def run_trace(run_id: str):
+    s = _store()
+    run = s.run(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+    return JSONResponse(
+        content=_trace_data(s, run),
+        headers={"Content-Disposition": f'attachment; filename="{run_id}.trace.json"'},
+    )
+
+
+@router.get("/accounts/{aid}/runs")
+async def account_runs(aid: str, limit: int = 50):
+    _require(aid)
+    return {"runs": _store().runs(aid, limit)}
+
+
+@router.get("/accounts/{aid}/trace")
+async def account_trace(aid: str, run_id: str | None = None):
+    _require(aid)
+    s = _store()
+    run = s.run(run_id) if run_id else (s.runs(aid, 1) or [None])[0]
+    if not run or run.get("acc") != aid:
+        raise HTTPException(status_code=404, detail={"code": "RUN_NOT_FOUND"})
+    return _trace_data(s, run)
 
 
 @router.get("/actions")

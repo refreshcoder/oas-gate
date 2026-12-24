@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import settings
+from . import retention as RETENTION
 from .actions import ActionRegistry
 from .device import AdbDevice, DeviceActor, DeviceError, discover_accounts
 from .perception import PageClassifier, PageResult
@@ -155,6 +156,13 @@ class RunnerService:
         }
 
     # ---------- Phase 2 manual action ----------
+    def _finish_step(self, approval_id: str, result: str, **fields) -> None:
+        try:
+            self.store.finish_run_step(approval_id, result, **fields)
+        except Exception:  # noqa: BLE001
+            # Trace bookkeeping must never break safety handling.
+            pass
+
     async def _handle_request(self, acc: str) -> None:
         req = self.store.pending_request(acc)
         if not req:
@@ -232,13 +240,23 @@ class RunnerService:
             "kind": resolved["kind"],
             "screenshot_before": shot,
         }
+        run_id = str(a.get("run_id") or "")
+        run = self.store.run(run_id) if run_id else None
+        if not run or run.get("status") != "running":
+            run_id = self.store.start_run(
+                acc, str(a.get("mode") or "assist"),
+                str(a.get("playbook_id") or action_id))
+            self.store.update_account(acc, run_id=run_id)
         approval_id = self.store.create_approval(
-            acc, run_id=f"run-{req['id']}", step_id=action_id,
+            acc, run_id=run_id, step_id=action_id,
             proposal=proposal, page=result.page,
             confidence=result.confidence, risk=resolved["risk"],
             ttl_s=self.approval_ttl_s)
+        self.store.add_run_step(
+            run_id, acc, action_id, page_before=result.page,
+            approval_id=approval_id, screenshot_before=shot)
         self.store.update_account(
-            acc, runner_state="WAITING_APPROVAL", run_id=f"run-{req['id']}",
+            acc, runner_state="WAITING_APPROVAL", run_id=run_id,
             step_index=0, playbook_id=action_id, last_error="waiting approval")
         self.store.finish_request(req["id"], "processed")
         self.store.add_event(acc, "runner.action.proposed", {
@@ -252,11 +270,13 @@ class RunnerService:
         run_id = str(approval.get("run_id") or f"run-{aid}")
         if not self.allow_actions:
             self.store.set_approval(aid, "failed", "actions disabled")
+            self._finish_step(aid, "failed", error="actions disabled")
             self.store.pause_safety(acc, "actions disabled at execution")
             return
         ctl = self.store.control()
         if ctl.get("emergency_stop") or not ctl.get("process_enabled"):
             self.store.set_approval(aid, "failed", "control stopped")
+            self._finish_step(aid, "failed", error="control stopped before execution")
             self.store.pause_safety(acc, "control stopped before execution")
             self.store.add_event(acc, "runner.safety_paused", {
                 "reason": "control stopped before execution", "approval_id": aid})
@@ -266,6 +286,7 @@ class RunnerService:
             frame, result, before_shot = await self._capture(acc, kind="before")
         except Exception as e:  # noqa: BLE001
             self.store.set_approval(aid, "failed", f"capture failed: {e}")
+            self._finish_step(aid, "failed", error=f"execution capture failed: {e}")
             self.store.pause_safety(acc, f"execution capture failed: {e}")
             return
         self._record_observation(acc, result, before_shot)
@@ -275,6 +296,11 @@ class RunnerService:
             resolved = self.registry.resolve(action_id, frame, result.page)
         if resolved is None:
             self.store.set_approval(aid, "failed", "page or target changed")
+            self._finish_step(
+                aid, "blocked", page_before=result.page, page_after=result.page,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                screenshot_before=before_shot, screenshot_after=before_shot,
+                error="page or target changed before execution")
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=str(prop.get("kind") or "tap"),
                 target=str(prop.get("point") or ""), risk=str(prop.get("risk") or "low"),
@@ -292,6 +318,11 @@ class RunnerService:
         allowed, limit_reason = self.store.consume_action(acc, action_id)
         if not allowed:
             self.store.set_approval(aid, "failed", limit_reason)
+            self._finish_step(
+                aid, "blocked", page_before=result.page, page_after=result.page,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                screenshot_before=before_shot, screenshot_after=before_shot,
+                error=limit_reason)
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=kind,
                 target=str(prop.get("point") or ""), risk=str(prop.get("risk") or "low"),
@@ -310,6 +341,11 @@ class RunnerService:
         ctl = self.store.control()
         if ctl.get("emergency_stop") or not ctl.get("process_enabled"):
             self.store.set_approval(aid, "failed", "stopped before tap")
+            self._finish_step(
+                aid, "blocked", page_before=result.page, page_after=result.page,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                screenshot_before=before_shot, screenshot_after=before_shot,
+                error="stopped before tap")
             self.store.pause_safety(acc, "stopped before tap")
             return
         actor = self.devices[acc]
@@ -320,6 +356,11 @@ class RunnerService:
                 await actor.tap(int(point[0]), int(point[1]))
         except Exception as e:  # noqa: BLE001
             self.store.set_approval(aid, "failed", f"device action failed: {e}")
+            self._finish_step(
+                aid, "failed", page_before=result.page, page_after=result.page,
+                duration_ms=int((time.monotonic() - start) * 1000),
+                screenshot_before=before_shot, screenshot_after="",
+                error=f"device action failed: {e}")
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=kind,
                 target=str(point), risk=str(prop.get("risk") or "low"),
@@ -356,6 +397,10 @@ class RunnerService:
         duration_ms = int((time.monotonic() - start) * 1000)
         if verified:
             self.store.set_approval(aid, "executed", "page verified")
+            self._finish_step(
+                aid, "ok", page_before=result.page, page_after=after_page,
+                duration_ms=duration_ms, screenshot_before=before_shot,
+                screenshot_after=after_shot, error="")
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=kind,
                 target=str(point), risk=str(prop.get("risk") or "low"),
@@ -371,6 +416,10 @@ class RunnerService:
                 "duration_ms": duration_ms})
             return
         self.store.set_approval(aid, "failed", "expected page not reached")
+        self._finish_step(
+            aid, "failed", page_before=result.page, page_after=after_page,
+            duration_ms=duration_ms, screenshot_before=before_shot,
+            screenshot_after=after_shot, error="expected page not reached")
         self.store.add_action(
             acc, run_id=run_id, step_id=action_id, kind=kind,
             target=str(point), risk=str(prop.get("risk") or "low"),
@@ -394,6 +443,7 @@ class RunnerService:
         status = a.get("status") or "pending"
         if status in ("pending", "approved"):
             if self.store.expire_if_due(aid, "approval TTL expired"):
+                self._finish_step(aid, "expired", error="approval TTL expired")
                 self.store.add_event(acc, "runner.safety_paused", {
                     "reason": "approval TTL expired", "approval_id": aid})
                 return True
@@ -413,10 +463,12 @@ class RunnerService:
             return True
         # rejected/expired/failed: no device operation; return to IDLE.
         if status == "rejected":
+            self._finish_step(aid, "rejected", error=a.get("reason") or "rejected")
             self.store.update_account(acc, runner_state="IDLE", last_error="approval rejected")
             self.store.add_event(acc, "runner.action.rejected", {
                 "approval_id": aid, "reason": a.get("reason") or "rejected"})
         elif status == "expired":
+            self._finish_step(aid, "expired", error=a.get("reason") or "approval expired")
             self.store.update_account(acc, runner_state="IDLE", last_error="approval expired")
             self.store.add_event(acc, "runner.safety_paused", {
                 "approval_id": aid, "reason": "approval expired"})
@@ -533,6 +585,8 @@ class RunnerService:
         })
         tasks = [asyncio.create_task(self._account_loop(acc))
                  for acc in self.serials]
+        retention_task = asyncio.create_task(RETENTION.retention_loop(
+            self.store, self._shot_root()))
         try:
             while not self._stop.is_set():
                 self.store.heartbeat(os.getpid())
@@ -541,7 +595,9 @@ class RunnerService:
             self._stop.set()
             for t in tasks:
                 t.cancel()
+            retention_task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            await asyncio.gather(retention_task, return_exceptions=True)
 
 
 async def _main() -> None:

@@ -22,6 +22,14 @@
 下一步：P1 Run/Trace/留存/备份
 ```
 
+```text
+2026-12-24：P1 Run/Trace/留存/备份 已完成
+  - runner_runs / runner_run_steps / run API / trace JSON 导出
+  - 留存清理（截图先删、近期引用保护、定时循环）
+  - SQLite 在线备份、完整性检查和保留份数
+下一步：OAS transition 动作导入 + swipe + 异常页面框架，或 Playbook 状态机
+```
+
 ## 0. 当前基线
 
 已完成：

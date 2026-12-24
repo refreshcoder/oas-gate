@@ -125,6 +125,39 @@ class RunnerStore:
                 session_started_at REAL NOT NULL DEFAULT 0,
                 last_tick_at REAL NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS runner_runs (
+                id TEXT PRIMARY KEY,
+                acc TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                playbook_id TEXT NOT NULL DEFAULT '',
+                started_at TEXT NOT NULL,
+                ended_at TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'running',
+                step_count INTEGER NOT NULL DEFAULT 0,
+                action_count INTEGER NOT NULL DEFAULT 0,
+                stop_reason TEXT NOT NULL DEFAULT '',
+                last_event_at TEXT NOT NULL DEFAULT ''
+            );
+            CREATE INDEX IF NOT EXISTS idx_runner_runs_acc
+                ON runner_runs(acc, started_at DESC);
+            CREATE TABLE IF NOT EXISTS runner_run_steps (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT NOT NULL,
+                acc TEXT NOT NULL,
+                step_index INTEGER NOT NULL,
+                action_id TEXT NOT NULL DEFAULT '',
+                approval_id TEXT NOT NULL DEFAULT '',
+                page_before TEXT NOT NULL DEFAULT '',
+                page_after TEXT NOT NULL DEFAULT '',
+                result TEXT NOT NULL DEFAULT 'proposed',
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                screenshot_before TEXT NOT NULL DEFAULT '',
+                screenshot_after TEXT NOT NULL DEFAULT '',
+                error TEXT NOT NULL DEFAULT '',
+                ts TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_runner_run_steps_run
+                ON runner_run_steps(run_id, step_index);
             """)
             # Lightweight migration for DBs created before screenshot paths
             # were added to runner_actions.
@@ -173,6 +206,10 @@ class RunnerStore:
             con.execute(
                 "UPDATE runner_control SET emergency_stop=1, stop_reason=?, updated_at=? WHERE id=1",
                 (str(reason)[:500], now))
+            con.execute(
+                "UPDATE runner_run_steps SET result='expired', error='emergency stop' "
+                "WHERE result='proposed' AND approval_id IN "
+                "(SELECT id FROM runner_approvals WHERE status IN ('pending','approved'))")
             # Pending/approved actions must never survive an emergency stop.
             con.execute(
                 "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
@@ -185,6 +222,10 @@ class RunnerStore:
                 "UPDATE runner_accounts SET runner_state='PAUSED_SAFETY', "
                 "last_error=?, updated_at=? WHERE runner_state='WAITING_APPROVAL'",
                 (f"emergency stop: {str(reason)[:300]}", now))
+            con.execute(
+                "UPDATE runner_runs SET status='emergency_stop', ended_at=?, "
+                "stop_reason=? WHERE status='running'",
+                (ts, f"emergency stop: {str(reason)[:300]}"))
             con.commit()
         except Exception:
             con.rollback()
@@ -245,6 +286,7 @@ class RunnerStore:
         return self.account(acc) or {}
 
     def pause(self, acc: str, reason: str = "manual pause") -> dict:
+        self.end_current_run(acc, "paused", reason)
         self.cancel_pending(acc, reason)
         self.end_session(acc)
         return self.update_account(acc, runner_state="PAUSED_MANUAL",
@@ -257,6 +299,8 @@ class RunnerStore:
             raise ValueError("PAUSED_SAFETY requires explicit safety resume")
         self.cancel_pending(acc, "manual resume")
         self.start_session(acc)
+        self.start_run(acc, str(a.get("mode") or "observe"),
+                       str(a.get("playbook_id") or ""))
         return self.update_account(acc, runner_state="IDLE", last_error="")
 
     def start_observe(self, acc: str) -> dict:
@@ -268,13 +312,16 @@ class RunnerStore:
             raise ValueError("PAUSED_SAFETY must be acknowledged before start")
         if mode not in ("observe", "assist"):
             raise ValueError("unsupported mode")
+        self.end_current_run(acc, "restarted", "new start")
         self.cancel_pending(acc, "account start")
         self.start_session(acc)
+        self.start_run(acc, mode, "observe" if mode == "observe" else "")
         return self.update_account(
             acc, enabled=1, mode=mode, playbook_id=("observe" if mode == "observe" else ""),
             runner_state="IDLE", last_error="")
 
     def pause_safety(self, acc: str, reason: str) -> dict:
+        self.end_current_run(acc, "paused_safety", reason)
         self.cancel_pending(acc, str(reason))
         self.end_session(acc)
         return self.update_account(acc, runner_state="PAUSED_SAFETY",
@@ -288,6 +335,8 @@ class RunnerStore:
             raise ValueError("safety resume requires a reason")
         self.cancel_pending(acc, "safety resume")
         self.start_session(acc)
+        self.start_run(acc, str(a.get("mode") or "observe"),
+                       str(a.get("playbook_id") or ""))
         return self.update_account(acc, runner_state="IDLE", last_error="")
 
     def cancel_pending(self, acc: str, reason: str = "cancelled") -> dict:
@@ -297,6 +346,11 @@ class RunnerStore:
         con = self._con()
         try:
             con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "UPDATE runner_run_steps SET result='expired', error=? "
+                "WHERE result='proposed' AND approval_id IN "
+                "(SELECT id FROM runner_approvals WHERE acc=? AND status IN ('pending','approved'))",
+                (f"cancelled: {str(reason)[:300]}", acc))
             cur_a = con.execute(
                 "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
                 "WHERE acc=? AND status IN ('pending','approved')",
@@ -517,6 +571,185 @@ class RunnerStore:
         finally:
             con.close()
 
+    # ---------- runs / trace ----------
+    def start_run(self, acc: str, mode: str = "observe",
+                  playbook_id: str = "") -> str:
+        run_id = "run-" + uuid.uuid4().hex[:12]
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            con.execute(
+                "INSERT OR IGNORE INTO runner_accounts(acc,updated_at) VALUES(?,?)",
+                (acc, time.time()))
+            con.execute(
+                "UPDATE runner_runs SET status='superseded', ended_at=?, "
+                "stop_reason='new run' WHERE acc=? AND status='running'",
+                (ts, acc))
+            con.execute(
+                "INSERT INTO runner_runs(id,acc,mode,playbook_id,started_at,"
+                "last_event_at) VALUES(?,?,?,?,?,?)",
+                (run_id, acc, mode, playbook_id, ts, ts))
+            con.execute(
+                "UPDATE runner_accounts SET run_id=?, playbook_id=?, updated_at=? "
+                "WHERE acc=?", (run_id, playbook_id, time.time(), acc))
+            con.commit()
+            return run_id
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def end_current_run(self, acc: str, status: str = "stopped",
+                        reason: str = "") -> str | None:
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            row = con.execute(
+                "SELECT run_id FROM runner_accounts WHERE acc=?", (acc,)).fetchone()
+            run_id = row["run_id"] if row and row["run_id"] else None
+            if run_id:
+                con.execute(
+                    "UPDATE runner_runs SET status=?, ended_at=?, stop_reason=? "
+                    "WHERE id=? AND status='running'",
+                    (status, ts, str(reason)[:500], run_id))
+            con.commit()
+            return run_id
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def add_run_step(self, run_id: str, acc: str, action_id: str,
+                     page_before: str = "", approval_id: str = "",
+                     screenshot_before: str = "") -> int:
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            r = con.execute("SELECT * FROM runner_runs WHERE id=?", (run_id,)).fetchone()
+            if not r:
+                con.rollback()
+                return 0
+            row = con.execute(
+                "SELECT COALESCE(MAX(step_index),0)+1 AS n FROM runner_run_steps "
+                "WHERE run_id=?", (run_id,)).fetchone()
+            idx = int(row["n"])
+            cur = con.execute(
+                "INSERT INTO runner_run_steps(run_id,acc,step_index,action_id,"
+                "approval_id,page_before,result,screenshot_before,ts) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (run_id, acc, idx, action_id, approval_id, page_before,
+                 "proposed", screenshot_before, ts))
+            con.execute(
+                "UPDATE runner_runs SET step_count=?, last_event_at=? WHERE id=?",
+                (idx, ts, run_id))
+            con.commit()
+            return int(cur.lastrowid)
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def finish_run_step(self, approval_id: str, result: str,
+                        **fields) -> bool:
+        allowed = {
+            "page_before", "page_after", "duration_ms", "screenshot_before",
+            "screenshot_after", "error", "action_id",
+        }
+        ts = _now()
+        con = self._con()
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            r = con.execute(
+                "SELECT * FROM runner_run_steps WHERE approval_id=? "
+                "ORDER BY id DESC LIMIT 1", (approval_id,)).fetchone()
+            if not r:
+                con.rollback()
+                return False
+            vals = {k: fields[k] for k in fields if k in allowed}
+            vals["result"] = str(result)[:40]
+            sets = ", ".join(f"{k}=?" for k in vals)
+            con.execute(
+                f"UPDATE runner_run_steps SET {sets} WHERE id=?",
+                (*vals.values(), r["id"]))
+            # Count an action only once, when it leaves proposed/rejected.
+            if r["result"] == "proposed" and result in ("ok", "failed", "blocked"):
+                con.execute(
+                    "UPDATE runner_runs SET action_count=action_count+1, "
+                    "last_event_at=? WHERE id=?", (ts, r["run_id"]))
+            else:
+                con.execute(
+                    "UPDATE runner_runs SET last_event_at=? WHERE id=?",
+                    (ts, r["run_id"]))
+            con.commit()
+            return True
+        except Exception:
+            con.rollback()
+            raise
+        finally:
+            con.close()
+
+    def runs(self, acc: str | None = None, limit: int = 100) -> list[dict]:
+        con = self._con()
+        try:
+            if acc:
+                rows = con.execute(
+                    "SELECT * FROM runner_runs WHERE acc=? ORDER BY started_at DESC LIMIT ?",
+                    (acc, max(1, min(500, int(limit))))).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT * FROM runner_runs ORDER BY started_at DESC LIMIT ?",
+                    (max(1, min(500, int(limit))),)).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            con.close()
+
+    def run(self, run_id: str) -> dict | None:
+        con = self._con()
+        try:
+            r = con.execute("SELECT * FROM runner_runs WHERE id=?", (run_id,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            con.close()
+
+    def run_steps(self, run_id: str) -> list[dict]:
+        con = self._con()
+        try:
+            return [dict(r) for r in con.execute(
+                "SELECT * FROM runner_run_steps WHERE run_id=? ORDER BY step_index",
+                (run_id,)).fetchall()]
+        finally:
+            con.close()
+
+    def run_actions(self, run_id: str) -> list[dict]:
+        con = self._con()
+        try:
+            return [dict(r) for r in con.execute(
+                "SELECT * FROM runner_actions WHERE run_id=? ORDER BY id",
+                (run_id,)).fetchall()]
+        finally:
+            con.close()
+
+    def run_approvals(self, run_id: str) -> list[dict]:
+        con = self._con()
+        try:
+            rows = [dict(r) for r in con.execute(
+                "SELECT * FROM runner_approvals WHERE run_id=? ORDER BY created_at",
+                (run_id,)).fetchall()]
+            for d in rows:
+                try:
+                    d["proposal"] = json.loads(d.get("proposal_json") or "{}")
+                except Exception:  # noqa: BLE001
+                    d["proposal"] = {}
+            return rows
+        finally:
+            con.close()
+
     @staticmethod
     def _expired(expires_at: str, now: float) -> bool:
         if not expires_at:
@@ -551,6 +784,10 @@ class RunnerStore:
                 return False, self.approval(aid), "NOT_PENDING"
             if self._expired(str(r["expires_at"] or ""), now):
                 con.execute(
+                    "UPDATE runner_run_steps SET result='expired', "
+                    "error='approval TTL expired' WHERE approval_id=? AND result='proposed'",
+                    (aid,))
+                con.execute(
                     "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
                     "WHERE id=? AND status='pending'",
                     ("approval TTL expired", ts, aid))
@@ -566,6 +803,10 @@ class RunnerStore:
                 "WHERE id=? AND status='pending'",
                 (new_status, str(reason)[:500], ts, aid))
             if new_status == "rejected":
+                con.execute(
+                    "UPDATE runner_run_steps SET result='rejected', error=? "
+                    "WHERE approval_id=? AND result='proposed'",
+                    (str(reason)[:500] or "approval rejected", aid))
                 con.execute(
                     "UPDATE runner_accounts SET runner_state='IDLE', last_error=?, "
                     "updated_at=? WHERE acc=?",
@@ -590,6 +831,10 @@ class RunnerStore:
                 con.commit()
                 return False
             if self._expired(str(r["expires_at"] or ""), now):
+                con.execute(
+                    "UPDATE runner_run_steps SET result='expired', "
+                    "error='approval TTL expired' WHERE approval_id=? AND result='proposed'",
+                    (aid,))
                 con.execute(
                     "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
                     "WHERE id=? AND status='approved'",
@@ -626,6 +871,9 @@ class RunnerStore:
                 con.commit()
                 return False
             con.execute(
+                "UPDATE runner_run_steps SET result='expired', error=? "
+                "WHERE approval_id=? AND result='proposed'", (reason, aid))
+            con.execute(
                 "UPDATE runner_approvals SET status='expired', reason=?, decided_at=? "
                 "WHERE id=? AND status IN ('pending','approved')",
                 (reason, ts, aid))
@@ -659,6 +907,10 @@ class RunnerStore:
                 "SELECT id, acc FROM runner_requests WHERE status='processing'").fetchall()
             for r in executing:
                 con.execute(
+                    "UPDATE runner_run_steps SET result='failed', error=? "
+                    "WHERE approval_id=? AND result='proposed'",
+                    ("runner restarted during execution", r["id"]))
+                con.execute(
                     "UPDATE runner_approvals SET status='failed', reason=?, decided_at=? "
                     "WHERE id=? AND status='executing'",
                     ("runner restarted during execution", ts, r["id"]))
@@ -684,9 +936,17 @@ class RunnerStore:
                                  "reason": "runner restarted during request"},
                                 ensure_ascii=False),
                      "runner"))
+            runs = con.execute(
+                "SELECT id FROM runner_runs WHERE status='running'").fetchall()
+            for r in runs:
+                con.execute(
+                    "UPDATE runner_runs SET status='aborted', ended_at=?, "
+                    "stop_reason=? WHERE id=? AND status='running'",
+                    (ts, "runner restarted", r["id"]))
             con.commit()
             return {"executing_approvals": len(executing),
-                    "processing_requests": len(requests)}
+                    "processing_requests": len(requests),
+                    "running_runs": len(runs)}
         except Exception:
             con.rollback()
             raise
