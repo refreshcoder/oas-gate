@@ -120,9 +120,61 @@ def _load_pages(oas_root: Path, rules: dict[tuple[str, str], dict]) -> list[dict
     return pages
 
 
+def _load_transition_candidates(oas_root: Path,
+                                rules: dict[tuple[str, str], dict]) -> list[dict]:
+    """Extract page.connect(target, ActionAsset, ...) edges as review-only
+    action candidates. Nothing here is added to actions.json automatically."""
+    fp = oas_root / "tasks/GameUi/default_pages.py"
+    tree = ast.parse(fp.read_text(encoding="utf-8"))
+    out: list[dict] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        f = node.func
+        if not (isinstance(f, ast.Attribute) and f.attr == "connect"
+                and isinstance(f.value, ast.Name)):
+            continue
+        source = f.value.id
+        if not source.startswith("page_") or len(node.args) < 2:
+            continue
+        dest = node.args[0]
+        if not (isinstance(dest, ast.Name) and dest.id.startswith("page_")):
+            continue
+        action = node.args[1]
+        if not (isinstance(action, ast.Attribute)
+                and isinstance(action.value, ast.Name)):
+            continue
+        cls, var = action.value.id, action.attr
+        rule = rules.get((cls, var))
+        if not rule:
+            continue
+        key = (source, dest.id, cls, var)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({
+            "id": f"{source}->{dest.id}:{var}",
+            "page": source,
+            "expect_page": dest.id,
+            "kind": "tap",
+            "risk": "unreviewed",
+            "requires_approval": True,
+            "source": f"{cls}.{var}",
+            "method": rule["method"],
+            "roi": rule["roi"],
+            "roi_back": rule["roi_back"],
+            "threshold": rule["threshold"],
+            "_src": rule["file"],
+        })
+    out.sort(key=lambda x: (x["page"], x["expect_page"], x["source"]))
+    return out
+
+
 def import_oas(oas_root: Path, asset_root: Path, only: set[str] | None = None) -> dict:
     rules = _load_asset_rules(oas_root)
     pages = _load_pages(oas_root, rules)
+    transitions = _load_transition_candidates(oas_root, rules)
     if only:
         pages = [p for p in pages if p["id"] in only]
     old = {}
@@ -173,7 +225,34 @@ def import_oas(oas_root: Path, asset_root: Path, only: set[str] | None = None) -
         "pages": out_pages,
     }
     cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Candidate actions are for human review only. They are never merged into
+    # actions.json by the importer.
+    candidates: list[dict] = []
+    for c in transitions:
+        if only and c["page"] not in only:
+            continue
+        src = (oas_root / str(c["_src"]).lstrip("./")).resolve()
+        if not src.is_file():
+            continue
+        dst = asset_root / "oas_actions" / c["page"] / f"{c['source'].split('.')[-1]}.png"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        rel = str(dst.relative_to(asset_root)).replace("\\", "/")
+        clean = {k: v for k, v in c.items() if not k.startswith("_")}
+        clean["target"] = {
+            "asset": rel, "roi": c["roi"], "roi_back": c["roi_back"],
+            "threshold": c["threshold"],
+        }
+        for k in ("roi", "roi_back", "threshold", "method"):
+            clean.pop(k, None)
+        candidates.append(clean)
+    (asset_root / "actions_candidates.json").write_text(json.dumps({
+        "_note": "Review-only transition candidates from OAS default_pages.py. "
+                 "Not loaded by ActionRegistry; copy approved entries into actions.json manually.",
+        "actions": candidates,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"rules": len(rules), "pages": len(out_pages),
+            "candidates": len(candidates),
             "asset_root": str(asset_root)}
 
 

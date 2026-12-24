@@ -150,6 +150,11 @@ class DeviceActor:
         async with self._lock:
             await self.device.back()
 
+    async def swipe(self, x1: int, y1: int, x2: int, y2: int,
+                    duration_ms: int = 300) -> None:
+        async with self._lock:
+            await self.device.swipe(x1, y1, x2, y2, duration_ms)
+
 
 def discover_accounts(config_root: str | os.PathLike) -> dict[str, str]:
     """Return account -> serial from OAS config/*.json without loading OAS."""

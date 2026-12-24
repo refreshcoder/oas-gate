@@ -89,6 +89,7 @@ class _MockDevice:
     def __init__(self, frame):
         self.frame = frame
         self.tapped = False
+        self.swipes = []
 
     async def screenshot(self):
         return self.frame
@@ -97,6 +98,10 @@ class _MockDevice:
         self.tapped = True
 
     async def back(self):
+        self.tapped = True
+
+    async def swipe(self, x1, y1, x2, y2, duration_ms=300):
+        self.swipes.append((x1, y1, x2, y2, duration_ms))
         self.tapped = True
 
 
@@ -246,6 +251,10 @@ def test_any_of_priority_and_assets():
             assert (base / rule["asset"]).is_file(), rule["asset"]
     reward = next(p for p in cfg["pages"] if p["id"] == "page_reward")
     assert len(reward.get("any_of") or []) >= 2
+    cand = json.loads((base / "actions_candidates.json").read_text())
+    assert len(cand.get("actions") or []) > 0
+    for c in cand["actions"]:
+        assert (base / c["target"]["asset"]).is_file(), c["id"]
 
 
 def test_usage_limits():
@@ -453,6 +462,85 @@ def test_retention_cleanup_and_backup():
         con = sqlite3.connect(b3["path"])
         assert con.execute("SELECT COUNT(*) FROM runner_accounts").fetchone()[0] == 1
         con.close()
+
+
+def test_swipe_action_flow_and_blocking_pages():
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "config").mkdir()
+        (root / "config" / "A.json").write_text(json.dumps({
+            "script": {"device": {"serial": "mock"}}
+        }))
+        (root / "config" / "B.json").write_text(json.dumps({
+            "script": {"device": {"serial": "mock2"}}
+        }))
+        assets = root / "assets"
+        assets.mkdir()
+        (assets / "actions.json").write_text(json.dumps({"actions": [{
+            "id": "swipe_mail", "page": "page_main", "kind": "swipe",
+            "risk": "low", "requires_approval": True,
+            "target": {"swipe": {"rect": [10, 10, 100, 100],
+                                 "from": [20, 20], "to": [80, 80],
+                                 "duration_ms": 300}},
+            "expect": {"page": "page_daily", "timeout_s": 0.2},
+        }]}))
+        frame = Frame(128, 128, Image.new("RGB", (128, 128), (1, 2, 3)), 0)
+        dev = _MockDevice(frame)
+        store = RunnerStore(root / "r.db")
+        store.start_account("A", "assist")
+        store.set_control(process_enabled=1)
+        reg = ActionRegistry(assets)
+        svc = RunnerService(
+            store, oas_root=str(root), asset_root=str(assets),
+            devices={"A": DeviceActor(dev)},
+            classifier=_MockClassifier(dev), allow_actions=True, registry=reg,
+            action_delay_min_s=0, action_delay_max_s=0,
+            verify_min_s=0.001, verify_max_s=0.002)
+        store.request_action("A", "swipe_mail")
+        assert asyncio.run(svc.process_once("A"))["kind"] == "request"
+        ap = store.pending_approval("A")
+        store.set_approval(ap["id"], "approved", "ok")
+        assert asyncio.run(svc.process_once("A"))["kind"] == "approval"
+        assert dev.swipes and dev.swipes[0][:4] == (20, 20, 80, 80)
+        assert store.run_steps(store.account("A")["run_id"])[0]["result"] == "ok"
+
+        # Unknown page in assist mode pauses safety without any device action.
+        store2 = RunnerStore(root / "r2.db")
+        store2.start_account("B", "assist")
+        store2.set_control(process_enabled=1)
+        dev2 = _MockDevice(frame)
+
+        class _Unknown:
+            def classify(self, frame):
+                return PageResult(page="page_unknown", unknown_reason="test unknown")
+
+        svc2 = RunnerService(
+            store2, oas_root=str(root), asset_root=str(assets),
+            devices={"B": DeviceActor(dev2)},
+            classifier=_Unknown(), allow_actions=True, registry=reg)
+        out = asyncio.run(svc2.process_once("B"))
+        assert out["kind"] == "safety_paused"
+        assert store2.account("B")["runner_state"] == "PAUSED_SAFETY"
+        assert not dev2.tapped and dev2.swipes == []
+
+        # Blocking page pauses safety even in observe mode.
+        store3 = RunnerStore(root / "r3.db")
+        store3.start_account("A", "observe")
+        store3.set_control(process_enabled=1)
+        dev3 = _MockDevice(frame)
+
+        class _Blocking:
+            def classify(self, frame):
+                return PageResult(page="page_verification", blocking=True)
+
+        svc3 = RunnerService(
+            store3, oas_root=str(root), asset_root=str(assets),
+            devices={"A": DeviceActor(dev3)},
+            classifier=_Blocking(), allow_actions=False, registry=reg)
+        out3 = asyncio.run(svc3.process_once("A"))
+        assert out3["kind"] == "safety_paused"
+        assert store3.account("A")["runner_state"] == "PAUSED_SAFETY"
+        assert any(e["type"] == "runner.safety_paused" for e in store3.events("A"))
 
 
 if __name__ == "__main__":

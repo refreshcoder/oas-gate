@@ -52,7 +52,7 @@ class ActionRegistry:
                     requires_approval=bool(raw.get("requires_approval", True)),
                     source=str(raw.get("source", "")),
                 )
-                if not spec.id or spec.kind not in ("tap", "back"):
+                if not spec.id or spec.kind not in ("tap", "back", "swipe"):
                     raise ValueError(f"invalid action: {raw.get('id')}")
                 self.actions[spec.id] = spec
         except Exception as e:  # noqa: BLE001
@@ -77,6 +77,31 @@ class ActionRegistry:
             return {"action_id": spec.id, "kind": "back", "point": None,
                     "score": 1.0, "risk": spec.risk, "expect": spec.expect,
                     "rect": None}
+        if spec.kind == "swipe":
+            sw = spec.target.get("swipe") if isinstance(spec.target.get("swipe"), dict) else spec.target
+            rect = sw.get("rect")
+            if not rect or len(rect) != 4:
+                return None
+            x, y, w, h = [int(v) for v in rect]
+            if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 4096 or y + h > 4096:
+                return None
+            def _pt(name):
+                v = sw.get(name)
+                if not v or len(v) != 2:
+                    return None
+                px, py = int(v[0]), int(v[1])
+                if not (x <= px <= x + w and y <= py <= y + h):
+                    return None
+                return [px, py]
+            p1, p2 = _pt("from"), _pt("to")
+            if p1 is None or p2 is None:
+                return None
+            dur = max(100, min(3000, int(sw.get("duration_ms") or 300)))
+            return {"action_id": spec.id, "kind": "swipe", "point": None,
+                    "swipe": {"x1": p1[0], "y1": p1[1], "x2": p2[0], "y2": p2[1],
+                              "duration_ms": dur},
+                    "score": 1.0, "risk": spec.risk, "expect": spec.expect,
+                    "rect": [x, y, w, h]}
         tgt = spec.target
         asset = self.asset_root / str(tgt.get("asset") or "")
         try:

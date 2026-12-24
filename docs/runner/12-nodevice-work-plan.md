@@ -30,6 +30,14 @@
 下一步：OAS transition 动作导入 + swipe + 异常页面框架，或 Playbook 状态机
 ```
 
+```text
+2026-12-24：OAS transition 候选 + swipe + 异常页面框架 已完成
+  - 77 条 OAS transition 候选输出到 actions_candidates.json（不自动启用）
+  - swipe 动作解析、安全矩形校验、MockDevice 执行测试
+  - blocking 页面与 assist 未知页面 fail-closed 安全暂停
+下一步：Playbook 状态机，或 UI Run/Trace/审批页面
+```
+
 ## 0. 当前基线
 
 已完成：

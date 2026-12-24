@@ -1,0 +1,1930 @@
+{
+  "_note": "Review-only transition candidates from OAS default_pages.py. Not loaded by ActionRegistry; copy approved entries into actions.json manually.",
+  "actions": [
+    {
+      "id": "page_act_list->page_main:I_UI_BACK_YELLOW",
+      "page": "page_act_list",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_act_list/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_area_boss->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_area_boss",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_area_boss/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_awake_zones->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_awake_zones",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_awake_zones/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_battle_team->page_battle_team_exit:I_UI_BACK_YELLOW",
+      "page": "page_battle_team",
+      "expect_page": "page_battle_team_exit",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_battle_team/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_battle_team_exit->page_battle_team:I_UI_CANCEL",
+      "page": "page_battle_team_exit",
+      "expect_page": "page_battle_team",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_CANCEL",
+      "target": {
+        "asset": "oas_actions/page_battle_team_exit/I_UI_CANCEL.png",
+        "roi": [
+          438,
+          407,
+          177,
+          62
+        ],
+        "roi_back": [
+          356,
+          384,
+          275,
+          256
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_bondling_fairyland->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_bondling_fairyland",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_bondling_fairyland/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_collection->page_main:I_UI_BACK_YELLOW",
+      "page": "page_collection",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_collection/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_daily->page_main:I_UI_BACK_YELLOW",
+      "page": "page_daily",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_daily/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_delegation->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_delegation",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_delegation/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_demon_encounter->page_demon_encounter_realworld:I_DEMON_ENCOUNTER_REALWORLD_GOTO",
+      "page": "page_demon_encounter",
+      "expect_page": "page_demon_encounter_realworld",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_DEMON_ENCOUNTER_REALWORLD_GOTO",
+      "target": {
+        "asset": "oas_actions/page_demon_encounter/I_DEMON_ENCOUNTER_REALWORLD_GOTO.png",
+        "roi": [
+          994,
+          485,
+          106,
+          30
+        ],
+        "roi_back": [
+          994,
+          485,
+          106,
+          30
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_demon_encounter->page_town:I_UI_BACK_YELLOW",
+      "page": "page_demon_encounter",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_demon_encounter/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_demon_encounter_realworld->page_demon_encounter:I_UI_BACK_YELLOW",
+      "page": "page_demon_encounter_realworld",
+      "expect_page": "page_demon_encounter",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_demon_encounter_realworld/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_draft_duel->page_town:I_UI_BACK_YELLOW",
+      "page": "page_draft_duel",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_draft_duel/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_duel->page_town:I_UI_BACK_YELLOW",
+      "page": "page_duel",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_duel/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_entertainment->page_town:I_UI_BACK_YELLOW",
+      "page": "page_entertainment",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_entertainment/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_area_boss:I_EXPLORATION_GOTO_AREA_BOSS",
+      "page": "page_exploration",
+      "expect_page": "page_area_boss",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_AREA_BOSS",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_AREA_BOSS.png",
+        "roi": [
+          642,
+          638,
+          50,
+          38
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_awake_zones:I_EXPLORATION_GOTO_AWAKE_ZONE",
+      "page": "page_exploration",
+      "expect_page": "page_awake_zones",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_AWAKE_ZONE",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_AWAKE_ZONE.png",
+        "roi": [
+          161,
+          633,
+          47,
+          44
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_bondling_fairyland:I_EXPLORATION_GOTO_BONDLING_FAIRYLAND",
+      "page": "page_exploration",
+      "expect_page": "page_bondling_fairyland",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_BONDLING_FAIRYLAND",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_BONDLING_FAIRYLAND.png",
+        "roi": [
+          1024,
+          635,
+          52,
+          47
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_delegation:I_EXPLORATION_GOTO_DELEGATION",
+      "page": "page_exploration",
+      "expect_page": "page_delegation",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_DELEGATION",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_DELEGATION.png",
+        "roi": [
+          448,
+          634,
+          54,
+          39
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_goryou_realm:I_EXPLORATION_GOTO_GORYOU_REALM",
+      "page": "page_exploration",
+      "expect_page": "page_goryou_realm",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_GORYOU_REALM",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_GORYOU_REALM.png",
+        "roi": [
+          353,
+          639,
+          47,
+          45
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_exploration->page_heian_kitan:I_EXPLORATION_GOTO_HEIAN_KITAN",
+      "page": "page_exploration",
+      "expect_page": "page_heian_kitan",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_HEIAN_KITAN",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_HEIAN_KITAN.png",
+        "roi": [
+          739,
+          643,
+          52,
+          44
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_hero_test:I_EXPLORATION_GOTO_HERO_TEST",
+      "page": "page_exploration",
+      "expect_page": "page_hero_test",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_HERO_TEST",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_HERO_TEST.png",
+        "roi": [
+          829,
+          634,
+          58,
+          56
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_main:I_UI_BACK_YELLOW",
+      "page": "page_exploration",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_realm_raid:I_EXPLORATION_GOTO_REALM_RAID",
+      "page": "page_exploration",
+      "expect_page": "page_realm_raid",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_REALM_RAID",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_REALM_RAID.png",
+        "roi": [
+          354,
+          636,
+          49,
+          38
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_secret_zones:I_EXPLORATION_GOTO_SECRET_ZONES",
+      "page": "page_exploration",
+      "expect_page": "page_secret_zones",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_SECRET_ZONES",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_SECRET_ZONES.png",
+        "roi": [
+          546,
+          635,
+          51,
+          42
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_exploration->page_soul_zones:I_EXPLORATION_GOTO_SOUL_ZONE",
+      "page": "page_exploration",
+      "expect_page": "page_soul_zones",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_EXPLORATION_GOTO_SOUL_ZONE",
+      "target": {
+        "asset": "oas_actions/page_exploration/I_EXPLORATION_GOTO_SOUL_ZONE.png",
+        "roi": [
+          69,
+          633,
+          46,
+          39
+        ],
+        "roi_back": [
+          33,
+          619,
+          1150,
+          99
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_friends->page_main:I_UI_BACK_RED",
+      "page": "page_friends",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_RED",
+      "target": {
+        "asset": "oas_actions/page_friends/I_UI_BACK_RED.png",
+        "roi": [
+          1041,
+          111,
+          34,
+          38
+        ],
+        "roi_back": [
+          877,
+          15,
+          383,
+          254
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_goryou_realm->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_goryou_realm",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_goryou_realm/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_guild->page_main:I_UI_BACK_YELLOW",
+      "page": "page_guild",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_guild/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_guild->page_shirin:I_GUILD_TO_SHRIN",
+      "page": "page_guild",
+      "expect_page": "page_shirin",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_GUILD_TO_SHRIN",
+      "target": {
+        "asset": "oas_actions/page_guild/I_GUILD_TO_SHRIN.png",
+        "roi": [
+          877,
+          629,
+          49,
+          53
+        ],
+        "roi_back": [
+          840,
+          602,
+          302,
+          113
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_guild->page_touch_fish:I_GUILD_GOTO_TF",
+      "page": "page_guild",
+      "expect_page": "page_touch_fish",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "WeeklyTriflesAssets.I_GUILD_GOTO_TF",
+      "target": {
+        "asset": "oas_actions/page_guild/I_GUILD_GOTO_TF.png",
+        "roi": [
+          30,
+          433,
+          88,
+          30
+        ],
+        "roi_back": [
+          7,
+          153,
+          227,
+          329
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_heian_kitan->page_exploration:I_CHECK_HEIAN_KITAN",
+      "page": "page_heian_kitan",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_CHECK_HEIAN_KITAN",
+      "target": {
+        "asset": "oas_actions/page_heian_kitan/I_CHECK_HEIAN_KITAN.png",
+        "roi": [
+          27,
+          48,
+          47,
+          39
+        ],
+        "roi_back": [
+          27,
+          48,
+          47,
+          39
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_hero_test->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_hero_test",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_hero_test/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_hunt->page_town:I_UI_BACK_YELLOW",
+      "page": "page_hunt",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_hunt/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_hunt_kirin->page_town:I_UI_BACK_YELLOW",
+      "page": "page_hunt_kirin",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_hunt_kirin/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_hyakkiyakou->page_town:I_UI_BACK_RED",
+      "page": "page_hyakkiyakou",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_RED",
+      "target": {
+        "asset": "oas_actions/page_hyakkiyakou/I_UI_BACK_RED.png",
+        "roi": [
+          1041,
+          111,
+          34,
+          38
+        ],
+        "roi_back": [
+          877,
+          15,
+          383,
+          254
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_kekkai_toppa->page_exploration:I_UI_BACK_RED",
+      "page": "page_kekkai_toppa",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_RED",
+      "target": {
+        "asset": "oas_actions/page_kekkai_toppa/I_UI_BACK_RED.png",
+        "roi": [
+          1041,
+          111,
+          34,
+          38
+        ],
+        "roi_back": [
+          877,
+          15,
+          383,
+          254
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_kekkai_toppa->page_realm_raid:I_RYOUTOPPA_GOTO_REALMRAID",
+      "page": "page_kekkai_toppa",
+      "expect_page": "page_realm_raid",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_RYOUTOPPA_GOTO_REALMRAID",
+      "target": {
+        "asset": "oas_actions/page_kekkai_toppa/I_RYOUTOPPA_GOTO_REALMRAID.png",
+        "roi": [
+          1201,
+          234,
+          62,
+          105
+        ],
+        "roi_back": [
+          1201,
+          234,
+          62,
+          105
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_kekkai_toppa->page_shikigami_records:I_REALM_RAID_GOTO_SHIKIGAMI_RECORDS",
+      "page": "page_kekkai_toppa",
+      "expect_page": "page_shikigami_records",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_REALM_RAID_GOTO_SHIKIGAMI_RECORDS",
+      "target": {
+        "asset": "oas_actions/page_kekkai_toppa/I_REALM_RAID_GOTO_SHIKIGAMI_RECORDS.png",
+        "roi": [
+          1208,
+          610,
+          45,
+          44
+        ],
+        "roi_back": [
+          1166,
+          520,
+          112,
+          198
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_main->page_act_list:I_ACT_LIST_EXPAND",
+      "page": "page_main",
+      "expect_page": "page_act_list",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_ACT_LIST_EXPAND",
+      "target": {
+        "asset": "oas_actions/page_main/I_ACT_LIST_EXPAND.png",
+        "roi": [
+          1186,
+          141,
+          40,
+          41
+        ],
+        "roi_back": [
+          1162,
+          110,
+          92,
+          103
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_main->page_collection:I_MAIN_GOTO_COLLECTION",
+      "page": "page_main",
+      "expect_page": "page_collection",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_COLLECTION",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_COLLECTION.png",
+        "roi": [
+          70,
+          590,
+          36,
+          41
+        ],
+        "roi_back": [
+          70,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_daily:I_MAIN_GOTO_DAILY",
+      "page": "page_main",
+      "expect_page": "page_daily",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_DAILY",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_DAILY.png",
+        "roi": [
+          790,
+          618,
+          49,
+          40
+        ],
+        "roi_back": [
+          735,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_exploration:I_MAIN_GOTO_EXPLORATION",
+      "page": "page_main",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_EXPLORATION",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_EXPLORATION.png",
+        "roi": [
+          493,
+          116,
+          45,
+          75
+        ],
+        "roi_back": [
+          243,
+          100,
+          933,
+          211
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_main->page_friends:I_MAIN_GOTO_FRIENDS",
+      "page": "page_main",
+      "expect_page": "page_friends",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_FRIENDS",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_FRIENDS.png",
+        "roi": [
+          845,
+          590,
+          55,
+          55
+        ],
+        "roi_back": [
+          845,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_guild:I_MAIN_GOTO_GUILD",
+      "page": "page_main",
+      "expect_page": "page_guild",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_GUILD",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_GUILD.png",
+        "roi": [
+          494,
+          591,
+          49,
+          32
+        ],
+        "roi_back": [
+          473,
+          588,
+          196,
+          127
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_mall_recommend:I_MAIN_GOTO_MALL",
+      "page": "page_main",
+      "expect_page": "page_mall_recommend",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_MALL",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_MALL.png",
+        "roi": [
+          664,
+          661,
+          40,
+          18
+        ],
+        "roi_back": [
+          601,
+          613,
+          163,
+          78
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_onmyodo:I_MAIN_GOTO_ONMYODO",
+      "page": "page_main",
+      "expect_page": "page_onmyodo",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_ONMYODO",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_ONMYODO.png",
+        "roi": [
+          960,
+          590,
+          39,
+          36
+        ],
+        "roi_back": [
+          960,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_pet:I_PET_HOUSE",
+      "page": "page_main",
+      "expect_page": "page_pet",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "PetsAssets.I_PET_HOUSE",
+      "target": {
+        "asset": "oas_actions/page_main/I_PET_HOUSE.png",
+        "roi": [
+          1012,
+          414,
+          56,
+          25
+        ],
+        "roi_back": [
+          952,
+          412,
+          144,
+          60
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_shikigami_records:I_MAIN_GOTO_SHIKIGAMI_RECORDS",
+      "page": "page_main",
+      "expect_page": "page_shikigami_records",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_SHIKIGAMI_RECORDS",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_SHIKIGAMI_RECORDS.png",
+        "roi": [
+          1080,
+          590,
+          56,
+          64
+        ],
+        "roi_back": [
+          1080,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_summon:I_MAIN_GOTO_SUMMON",
+      "page": "page_main",
+      "expect_page": "page_summon",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_SUMMON",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_SUMMON.png",
+        "roi": [
+          1073,
+          174,
+          57,
+          65
+        ],
+        "roi_back": [
+          571,
+          153,
+          586,
+          124
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_team:I_MAIN_GOTO_TEAM",
+      "page": "page_main",
+      "expect_page": "page_team",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_TEAM",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_TEAM.png",
+        "roi": [
+          395,
+          590,
+          38,
+          48
+        ],
+        "roi_back": [
+          395,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_main->page_town:I_MAIN_GOTO_TOWN",
+      "page": "page_main",
+      "expect_page": "page_town",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_TOWN",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_TOWN.png",
+        "roi": [
+          706,
+          249,
+          61,
+          57
+        ],
+        "roi_back": [
+          200,
+          120,
+          951,
+          298
+        ],
+        "threshold": 0.6
+      }
+    },
+    {
+      "id": "page_main->page_travel:I_MAIN_GOTO_TRAVEL",
+      "page": "page_main",
+      "expect_page": "page_travel",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_MAIN_GOTO_TRAVEL",
+      "target": {
+        "asset": "oas_actions/page_main/I_MAIN_GOTO_TRAVEL.png",
+        "roi": [
+          170,
+          590,
+          64,
+          61
+        ],
+        "roi_back": [
+          170,
+          590,
+          120,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_mall->page_main:I_UI_BACK_YELLOW",
+      "page": "page_mall",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_mall/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_mall_recommend->page_mall:I_UI_BACK_YELLOW",
+      "page": "page_mall_recommend",
+      "expect_page": "page_mall",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_mall_recommend/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_onmyodo->page_main:I_UI_BACK_YELLOW",
+      "page": "page_onmyodo",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_onmyodo/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_pet->page_main:I_UI_BACK_CIRCLE",
+      "page": "page_pet",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_CIRCLE",
+      "target": {
+        "asset": "oas_actions/page_pet/I_UI_BACK_CIRCLE.png",
+        "roi": [
+          24,
+          21,
+          36,
+          39
+        ],
+        "roi_back": [
+          0,
+          0,
+          95,
+          101
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_realm_raid->page_exploration:I_UI_BACK_RED",
+      "page": "page_realm_raid",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_RED",
+      "target": {
+        "asset": "oas_actions/page_realm_raid/I_UI_BACK_RED.png",
+        "roi": [
+          1041,
+          111,
+          34,
+          38
+        ],
+        "roi_back": [
+          877,
+          15,
+          383,
+          254
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_realm_raid->page_kekkai_toppa:I_RYOU_TOPPA",
+      "page": "page_realm_raid",
+      "expect_page": "page_kekkai_toppa",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "RyouToppaAssets.I_RYOU_TOPPA",
+      "target": {
+        "asset": "oas_actions/page_realm_raid/I_RYOU_TOPPA.png",
+        "roi": [
+          1191,
+          352,
+          78,
+          116
+        ],
+        "roi_back": [
+          1161,
+          323,
+          118,
+          193
+        ],
+        "threshold": 0.6
+      }
+    },
+    {
+      "id": "page_realm_raid->page_shikigami_records:I_REALM_RAID_GOTO_SHIKIGAMI_RECORDS",
+      "page": "page_realm_raid",
+      "expect_page": "page_shikigami_records",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_REALM_RAID_GOTO_SHIKIGAMI_RECORDS",
+      "target": {
+        "asset": "oas_actions/page_realm_raid/I_REALM_RAID_GOTO_SHIKIGAMI_RECORDS.png",
+        "roi": [
+          1208,
+          610,
+          45,
+          44
+        ],
+        "roi_back": [
+          1166,
+          520,
+          112,
+          198
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_secret_zones->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_secret_zones",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_secret_zones/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_shikigami_records->page_main:I_UI_BACK_YELLOW",
+      "page": "page_shikigami_records",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_shikigami_records/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_shirin->page_guild:I_UI_BACK_YELLOW",
+      "page": "page_shirin",
+      "expect_page": "page_guild",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_shirin/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_six_gates->page_exploration:I_UI_BACK_BLUE",
+      "page": "page_six_gates",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_BLUE",
+      "target": {
+        "asset": "oas_actions/page_six_gates/I_UI_BACK_BLUE.png",
+        "roi": [
+          32,
+          37,
+          51,
+          45
+        ],
+        "roi_back": [
+          2,
+          1,
+          133,
+          119
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_soul_zones->page_exploration:I_UI_BACK_YELLOW",
+      "page": "page_soul_zones",
+      "expect_page": "page_exploration",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_soul_zones/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_summon->page_main:I_UI_BACK_YELLOW",
+      "page": "page_summon",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_summon/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_team->page_main:I_UI_BACK_YELLOW",
+      "page": "page_team",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_team/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_touch_fish->page_main:I_WT_TF_GOTO_MAIN",
+      "page": "page_touch_fish",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "WeeklyTriflesAssets.I_WT_TF_GOTO_MAIN",
+      "target": {
+        "asset": "oas_actions/page_touch_fish/I_WT_TF_GOTO_MAIN.png",
+        "roi": [
+          93,
+          17,
+          42,
+          39
+        ],
+        "roi_back": [
+          0,
+          0,
+          198,
+          82
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_town->page_demon_encounter:I_TOWN_GOTO_DEMON_ENCOUNTER",
+      "page": "page_town",
+      "expect_page": "page_demon_encounter",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_DEMON_ENCOUNTER",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_DEMON_ENCOUNTER.png",
+        "roi": [
+          617,
+          135,
+          51,
+          75
+        ],
+        "roi_back": [
+          232,
+          121,
+          873,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_town->page_draft_duel:I_TOWN_GOTO_DRAFT_DUEL",
+      "page": "page_town",
+      "expect_page": "page_draft_duel",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_DRAFT_DUEL",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_DRAFT_DUEL.png",
+        "roi": [
+          335,
+          159,
+          55,
+          72
+        ],
+        "roi_back": [
+          170,
+          145,
+          567,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_town->page_duel:I_TOWN_GOTO_DUEL",
+      "page": "page_town",
+      "expect_page": "page_duel",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_DUEL",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_DUEL.png",
+        "roi": [
+          756,
+          142,
+          48,
+          68
+        ],
+        "roi_back": [
+          357,
+          126,
+          657,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_town->page_entertainment:I_TOWN_GOTO_ENTERTAINMENT",
+      "page": "page_town",
+      "expect_page": "page_entertainment",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_ENTERTAINMENT",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_ENTERTAINMENT.png",
+        "roi": [
+          201,
+          144,
+          35,
+          26
+        ],
+        "roi_back": [
+          201,
+          144,
+          35,
+          26
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_town->page_hunt:I_TOWN_GOTO_HUNT",
+      "page": "page_town",
+      "expect_page": "page_hunt",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_HUNT",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_HUNT.png",
+        "roi": [
+          475,
+          138,
+          46,
+          69
+        ],
+        "roi_back": [
+          275,
+          122,
+          520,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_town->page_hunt_kirin:I_TOWN_GOTO_HUNT",
+      "page": "page_town",
+      "expect_page": "page_hunt_kirin",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_HUNT",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_HUNT.png",
+        "roi": [
+          475,
+          138,
+          46,
+          69
+        ],
+        "roi_back": [
+          275,
+          122,
+          520,
+          100
+        ],
+        "threshold": 0.7
+      }
+    },
+    {
+      "id": "page_town->page_hyakkiyakou:I_TOWN_GOTO_HYAKKIYAKOU",
+      "page": "page_town",
+      "expect_page": "page_hyakkiyakou",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_HYAKKIYAKOU",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_HYAKKIYAKOU.png",
+        "roi": [
+          880,
+          165,
+          53,
+          69
+        ],
+        "roi_back": [
+          827,
+          149,
+          148,
+          100
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_town->page_main:I_TOWN_GOTO_MAIN",
+      "page": "page_town",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GameUiAssets.I_TOWN_GOTO_MAIN",
+      "target": {
+        "asset": "oas_actions/page_town/I_TOWN_GOTO_MAIN.png",
+        "roi": [
+          1017,
+          231,
+          78,
+          73
+        ],
+        "roi_back": [
+          302,
+          216,
+          868,
+          127
+        ],
+        "threshold": 0.8
+      }
+    },
+    {
+      "id": "page_travel->page_main:I_UI_BACK_YELLOW",
+      "page": "page_travel",
+      "expect_page": "page_main",
+      "kind": "tap",
+      "risk": "unreviewed",
+      "requires_approval": true,
+      "source": "GlobalGameAssets.I_UI_BACK_YELLOW",
+      "target": {
+        "asset": "oas_actions/page_travel/I_UI_BACK_YELLOW.png",
+        "roi": [
+          26,
+          17,
+          47,
+          46
+        ],
+        "roi_back": [
+          0,
+          0,
+          100,
+          100
+        ],
+        "threshold": 0.8
+      }
+    }
+  ]
+}

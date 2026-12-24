@@ -151,6 +151,7 @@ class RunnerService:
         return {
             "acc": acc, "page": result.page,
             "confidence": result.confidence,
+            "blocking": result.blocking,
             "unknown_reason": result.unknown_reason,
             "screenshot": shot,
         }
@@ -206,6 +207,17 @@ class RunnerService:
                 "request_id": req["id"], "action_id": action_id,
                 "reason": "account/control state changed during proposal"})
             return
+        if result.blocking or result.page == "page_unknown":
+            reason = ("blocking page: " + result.page if result.blocking
+                      else "unknown page during action proposal")
+            self.store.finish_request(req["id"], f"rejected:{reason}")
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.action.rejected", {
+                "request_id": req["id"], "action_id": action_id,
+                "page": result.page, "reason": reason})
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": reason, "page": result.page, "phase": "perception"})
+            return
         resolved = self.registry.resolve(action_id, frame, result.page)
         if resolved is None:
             self.store.finish_request(req["id"], "rejected:page_or_target")
@@ -238,6 +250,7 @@ class RunnerService:
             "risk": resolved["risk"],
             "expect": resolved["expect"],
             "kind": resolved["kind"],
+            "swipe": resolved.get("swipe"),
             "screenshot_before": shot,
         }
         run_id = str(a.get("run_id") or "")
@@ -303,7 +316,8 @@ class RunnerService:
                 error="page or target changed before execution")
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=str(prop.get("kind") or "tap"),
-                target=str(prop.get("point") or ""), risk=str(prop.get("risk") or "low"),
+                target=str(prop.get("swipe") or prop.get("point") or ""),
+                risk=str(prop.get("risk") or "low"),
                 approval_id=aid, source="human", page_before=result.page,
                 page_after=result.page, result="blocked",
                 duration_ms=int((time.monotonic() - start) * 1000),
@@ -315,6 +329,9 @@ class RunnerService:
             return
         point = resolved.get("point") or prop.get("point")
         kind = str(resolved.get("kind") or prop.get("kind") or "tap")
+        swipe = resolved.get("swipe") or prop.get("swipe")
+        target_label = (f"swipe:{swipe['x1']},{swipe['y1']}->{swipe['x2']},{swipe['y2']}"
+                        if kind == "swipe" and swipe else str(point or ""))
         allowed, limit_reason = self.store.consume_action(acc, action_id)
         if not allowed:
             self.store.set_approval(aid, "failed", limit_reason)
@@ -325,7 +342,7 @@ class RunnerService:
                 error=limit_reason)
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=kind,
-                target=str(prop.get("point") or ""), risk=str(prop.get("risk") or "low"),
+                target=target_label, risk=str(prop.get("risk") or "low"),
                 approval_id=aid, source="human", page_before=result.page,
                 page_after=result.page, result="blocked",
                 duration_ms=int((time.monotonic() - start) * 1000),
@@ -352,6 +369,12 @@ class RunnerService:
         try:
             if kind == "back":
                 await actor.back()
+            elif kind == "swipe":
+                if not swipe:
+                    raise DeviceError("swipe proposal missing coordinates")
+                await actor.swipe(int(swipe["x1"]), int(swipe["y1"]),
+                                  int(swipe["x2"]), int(swipe["y2"]),
+                                  int(swipe.get("duration_ms") or 300))
             else:
                 await actor.tap(int(point[0]), int(point[1]))
         except Exception as e:  # noqa: BLE001
@@ -363,7 +386,7 @@ class RunnerService:
                 error=f"device action failed: {e}")
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=kind,
-                target=str(point), risk=str(prop.get("risk") or "low"),
+                target=target_label, risk=str(prop.get("risk") or "low"),
                 approval_id=aid, source="human", page_before=result.page,
                 page_after=result.page, result="failed",
                 duration_ms=int((time.monotonic() - start) * 1000),
@@ -375,7 +398,7 @@ class RunnerService:
             return
         self.store.add_event(acc, "runner.action.executed", {
             "approval_id": aid, "action_id": action_id, "point": point,
-            "kind": kind, "page_before": result.page})
+            "swipe": swipe, "kind": kind, "page_before": result.page})
         # Verify expected page within timeout.
         expect = prop.get("expect") or {}
         timeout_s = float(expect.get("timeout_s") or 10)
@@ -403,7 +426,7 @@ class RunnerService:
                 screenshot_after=after_shot, error="")
             self.store.add_action(
                 acc, run_id=run_id, step_id=action_id, kind=kind,
-                target=str(point), risk=str(prop.get("risk") or "low"),
+                target=target_label, risk=str(prop.get("risk") or "low"),
                 approval_id=aid, source="human", page_before=result.page,
                 page_after=after_page, result="ok", duration_ms=duration_ms,
                 screenshot_before=before_shot, screenshot_after=after_shot)
@@ -422,7 +445,7 @@ class RunnerService:
             screenshot_after=after_shot, error="expected page not reached")
         self.store.add_action(
             acc, run_id=run_id, step_id=action_id, kind=kind,
-            target=str(point), risk=str(prop.get("risk") or "low"),
+            target=target_label, risk=str(prop.get("risk") or "low"),
             approval_id=aid, source="human", page_before=result.page,
             page_after=after_page, result="failed", duration_ms=duration_ms,
             error="expected page not reached",
@@ -510,6 +533,16 @@ class RunnerService:
             await self._handle_request(acc)
             return {"kind": "request"}
         res = await self.observe_once(acc)
+        if res.get("blocking") or (res.get("page") == "page_unknown"
+                                   and a.get("mode") == "assist"):
+            reason = ("blocking page: " + str(res.get("page"))
+                      if res.get("blocking")
+                      else "unknown page in assist mode")
+            self.store.pause_safety(acc, reason)
+            self.store.add_event(acc, "runner.safety_paused", {
+                "reason": reason, "page": res.get("page"), "phase": "perception"})
+            return {"kind": "safety_paused", **res,
+                    "reason": reason}
         return {"kind": "observed", **res}
 
     def _serial_conflict(self, acc: str) -> str | None:
@@ -569,7 +602,8 @@ class RunnerService:
                 await asyncio.sleep(1.0)
                 continue
             if out.get("kind") in ("approval", "request", "request_rejected",
-                                    "paused_safety", "serial_conflict"):
+                                    "paused_safety", "serial_conflict",
+                                    "safety_paused"):
                 await asyncio.sleep(0.25)
             else:
                 await asyncio.sleep(random.uniform(self.observe_min_s, self.observe_max_s))

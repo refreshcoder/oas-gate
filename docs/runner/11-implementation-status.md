@@ -144,6 +144,21 @@ Run/步骤保留 30 天     RUNNER_RUN_RETENTION_DAYS
 python -m runner.backup --db /data/cockpit.db --out-dir /data/backups --keep 7
 ```
 
+### P1 OAS transition 候选、swipe 与异常页面（2026-12-24）
+
+- `runner.import_oas` 额外解析 `page.connect(...)` 边，生成
+  `assets/actions_candidates.json`（当前 77 条候选）；
+- 候选动作只用于人工 review，不自动进入 `actions.json`；
+- 新增 `kind=swipe` 动作：
+  - 起止点必须位于配置安全矩形内；
+  - 时长限制 100–3000ms；
+  - 仍需人工审批、配额和页面验证；
+- 页面规则支持 `blocking`，并识别 `page_warning*`、
+  `page_verification*`、`page_captcha*`、`page_limit*` 前缀；
+- assist 遇到未知页面、任何模式遇到 blocking 页面、动作提议遇到
+  未知/blocking 页面时进入 `PAUSED_SAFETY` 并写事件；
+- 增加 swipe、未知页面和 blocking 页面测试。
+
 ## 默认安全开关
 
 ```text
@@ -209,7 +224,7 @@ POST /api/runner/accounts/{aid}/approvals/{approval_id}
 - 没有多步 Playbook；
 - 没有 trace 页面 UI（API 已提供）；
 - 没有 OCR/VLM 辅助识别；
-- 没有验证/CAPTCHA/处罚页面的完整资产集合（已导入网络异常页）；
+- 没有验证/CAPTCHA/处罚页面的真实截图/模板（已具备 blocking 框架）；
 - 没有定时自动冷却和跨天调度；
 - 没有视频/连续帧回放；
 - 没有动作执行前的人工确认二次口令；

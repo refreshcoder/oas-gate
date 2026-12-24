@@ -27,6 +27,7 @@ class PageResult:
     page: str = "page_unknown"
     confidence: float = 0.0
     priority: int = 0
+    blocking: bool = False
     matches: list[Match] = field(default_factory=list)
     unknown_reason: str | None = None
 
@@ -189,5 +190,9 @@ class PageClassifier:
             return PageResult(unknown_reason="ambiguous page match",
                               matches=results[0][3])
         priority, conf, pid, matches = results[0]
+        blocking = bool(next(
+            (p.get("blocking") for p in self.pages if p.get("id") == pid), False
+        )) or pid.startswith(("page_warning", "page_verification",
+                              "page_captcha", "page_limit"))
         return PageResult(page=pid, confidence=round(conf, 4),
-                          priority=priority, matches=matches)
+                          priority=priority, blocking=blocking, matches=matches)
