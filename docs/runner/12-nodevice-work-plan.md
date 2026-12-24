@@ -61,6 +61,31 @@
 下一步：全量回归 + 构建镜像 + 真机验收门槛
 ```
 
+## 无真机计划完成情况
+
+```text
+P0 控制/动作安全加固             完成
+P0 验证重试策略（默认0，可选1）  完成（仅延长验证窗口，不重复输入）
+P1 Run/Trace/留存/备份           完成
+P1 OAS transition 候选/swipe     完成（候选 77 条，仅 review，不自动启用）
+P1 Playbook 状态机               完成（示例 daily_roundtrip）
+P2 Runner UI/审批/Run/Trace     完成
+P2 可选 Runner Token/CORS/旧 OAS 隔离 完成（全局登录仍建议反向代理）
+P2 API/并发/故障/恢复测试        完成（Mock/单元/API）
+P3 健康检查/配置校验/运维手册     完成
+```
+
+未完成但属于评审/真机门槛：
+
+```text
+从 77 条候选中人工 allowlist 更多动作
+claim_mail / collect_rewards 的实际 Playbook
+warning/verification/captcha/处罚页面真实样本
+真实 OAS 模板在当前游戏版本命中率
+真实 ADB observe 和单步动作
+真正的浏览器端 UI 自动化测试（当前构建和 API 测试通过）
+```
+
 ## 0. 当前基线
 
 已完成：

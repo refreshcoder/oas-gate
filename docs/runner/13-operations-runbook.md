@@ -175,6 +175,21 @@ GET 请求也支持 ?token= 作为图片/下载链接附带方式
 该 Token 只保护 Runner API；正式暴露前还应对整个 Gateway 增加反向代理
 鉴权或访问控制。不要把 token 写入公开日志或仓库。
 
+CORS 默认只允许同源；如需独立前端来源，显式配置：
+
+```text
+OAS_ALLOWED_ORIGINS=https://your-ui.example
+```
+
+验证重试默认关闭；如确需一次额外验证窗口：
+
+```text
+RUNNER_VERIFY_RETRY_MAX=1
+```
+
+该重试不会重复点击设备，只延长验证窗口；遇到 blocking/unknown 页面、
+急停或 process 关闭时不重试。
+
 旧 OAS 行为：
 
 ```text

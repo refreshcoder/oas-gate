@@ -63,6 +63,7 @@ class RunnerService:
                  action_delay_max_s: float | None = None,
                  verify_min_s: float | None = None,
                  verify_max_s: float | None = None,
+                 verify_retry_max: int | None = None,
                  approval_ttl_s: int | None = None):
         self.store = store
         self.oas_root = Path(oas_root or settings.OAS_ROOT)
@@ -99,6 +100,8 @@ class RunnerService:
             settings.ACTION_DELAY_MAX_S if action_delay_max_s is None else action_delay_max_s)
         self.verify_min_s = float(settings.VERIFY_MIN_S if verify_min_s is None else verify_min_s)
         self.verify_max_s = float(settings.VERIFY_MAX_S if verify_max_s is None else verify_max_s)
+        self.verify_retry_max = max(0, min(1, int(
+            settings.VERIFY_RETRY_MAX if verify_retry_max is None else verify_retry_max)))
         self.approval_ttl_s = int(
             settings.APPROVAL_TTL_S if approval_ttl_s is None else approval_ttl_s)
         self._stop = asyncio.Event()
@@ -546,24 +549,44 @@ class RunnerService:
         self.store.add_event(acc, "runner.action.executed", {
             "approval_id": aid, "action_id": action_id, "point": point,
             "swipe": swipe, "kind": kind, "page_before": result.page})
-        # Verify expected page within timeout.
+        # Verify expected page within timeout. A configured retry extends the
+        # verification window once; it never repeats the tap/device input.
         expect = prop.get("expect") or {}
         timeout_s = float(expect.get("timeout_s") or 10)
-        deadline = time.monotonic() + timeout_s
         verified = False
         after_page = result.page
         after_shot = ""
-        while time.monotonic() < deadline:
-            await asyncio.sleep(random.uniform(self.verify_min_s, self.verify_max_s))
-            try:
-                _, vres, vshot = await self._capture(acc, kind="after")
-            except Exception:  # noqa: BLE001
-                continue
-            after_page, after_shot = vres.page, vshot
-            self._record_observation(acc, vres, vshot)
-            if _expect_ok(expect, vres.page):
-                verified = True
+        retries = 0
+        blocking_seen = False
+        while not verified:
+            deadline = time.monotonic() + timeout_s
+            while time.monotonic() < deadline:
+                await asyncio.sleep(random.uniform(self.verify_min_s, self.verify_max_s))
+                try:
+                    _, vres, vshot = await self._capture(acc, kind="after")
+                except Exception:  # noqa: BLE001
+                    continue
+                after_page, after_shot = vres.page, vshot
+                self._record_observation(acc, vres, vshot)
+                if vres.blocking:
+                    blocking_seen = True
+                    break
+                if _expect_ok(expect, vres.page):
+                    verified = True
+                    break
+            if verified:
                 break
+            if blocking_seen or after_page == "page_unknown":
+                break
+            if retries >= self.verify_retry_max:
+                break
+            ctl = self.store.control()
+            if ctl.get("emergency_stop") or not ctl.get("process_enabled"):
+                break
+            retries += 1
+            self.store.add_event(acc, "runner.action.verify_retry", {
+                "approval_id": aid, "action_id": action_id,
+                "page": after_page, "retry": retries})
         duration_ms = int((time.monotonic() - start) * 1000)
         if verified:
             self.store.set_approval(aid, "executed", "page verified")

@@ -144,6 +144,14 @@ Run/步骤保留 30 天     RUNNER_RUN_RETENTION_DAYS
 python -m runner.backup --db /data/cockpit.db --out-dir /data/backups --keep 7
 ```
 
+### P0 验证重试策略（2026-12-24）
+
+- 默认 `RUNNER_VERIFY_RETRY_MAX=0`（零重试）；
+- 可配置为 `1`，语义仅是**延长一次验证窗口**，不会重复 tap/swipe/back，
+  也不会绕过审批或配额；
+- 遇到 blocking / unknown 页面、急停或 process 关闭时不重试；
+- 重试写 `runner.action.verify_retry` 事件；仍然默认零重试。
+
 ### P1 OAS transition 候选、swipe 与异常页面（2026-12-24）
 
 - `runner.import_oas` 额外解析 `page.connect(...)` 边，生成
@@ -358,7 +366,7 @@ POST /api/runner/accounts/{aid}/approvals/{approval_id}
 - 没有视频/连续帧回放；
 - 没有动作执行前的人工确认二次口令；
 - 没有控制接口鉴权/CSRF 保护；
-- 动作默认零重试；没有可配置的单次验证重试。
+- 没有自动重试失败动作；验证重试可选最多一次，且不重复设备输入。
 
 在启用 `RUNNER_ACTIONS_ENABLED=1` 前，应先完成真机 observe 验证和
 至少一轮人工单步动作演练。
